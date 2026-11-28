@@ -2,6 +2,7 @@ import {useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import {toast} from 'sonner'
 import {ThemeToggle} from '@/components/theme-toggle'
+import {StartupScreen} from '@/components/core-gate'
 import {SessionItem} from '@/components/session-item'
 import {cn} from '@/lib/utils'
 import type {ApprovalStatus, RunView, TimelineItem} from '@/lib/session-view'
@@ -819,7 +820,12 @@ export function ComponentCatalog() {
         </Section>
 
         <Section id="settings-appearance" title="外观设置">
-          <State label="字号与工作台宽度" source="合成" className="w-full max-w-[680px]"><AppearanceFixture/></State>
+          <State label="主题、配色方案、字号与工作台宽度" source="合成" className="w-full max-w-[680px]"><AppearanceFixture/></State>
+          <State label="启动画面（极简 Logo + Loading）" source="合成" className="w-full max-w-[680px]">
+            <div className="h-72 overflow-hidden rounded-xl border">
+              <StartupScreen embedded/>
+            </div>
+          </State>
         </Section>
 
         <Section id="settings-providers" title="模型提供商">

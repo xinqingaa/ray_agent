@@ -4,11 +4,12 @@ import {BrandMark} from '@/components/brand-mark'
 import {Button} from '@/components/ui/button'
 import {setCoreConnection} from '@/lib/core-client'
 import {isDesktop, readCoreConnection, restartCore, type HostConnection} from '@/lib/platform'
+import {cn} from '@/lib/utils'
 
 const STARTING_POLL_MS = 250
 const READY_POLL_MS = 2000
-/** 启动通常很快，短于这段时间不显示启动画面，避免闪烁 */
-const STARTING_NOTICE_DELAY_MS = 400
+/** 热启动极快时跳过闪现；略微延迟再展示极简启动画面 */
+const STARTING_NOTICE_DELAY_MS = 180
 
 const TITLES: Record<Exclude<HostConnection['state'], 'starting'>, string> = {
   ready: '核心连接不完整',
@@ -20,6 +21,21 @@ const TITLES: Record<Exclude<HostConnection['state'], 'starting'>, string> = {
 
 function readyKey(connection: HostConnection | null) {
   return connection?.state === 'ready' && connection.base_url && connection.token ? connection.token : null
+}
+
+/** 极简启动画面：仅保留 Logo 与轻量 Loading，辅以克制渐变与毛玻璃层次。 */
+export function StartupScreen({embedded = false}: {embedded?: boolean}) {
+  return (
+    <main className={cn('startup-screen flex items-center justify-center overflow-hidden px-6 py-10', embedded ? 'h-full' : 'h-screen')}>
+      <div className="startup-glass-card flex flex-col items-center gap-5 px-9 py-8">
+        <img src="/app-logo.svg" alt="" aria-hidden="true" draggable={false} className="size-24 select-none"/>
+        <div className="startup-loader" role="status" aria-label="正在启动 RayAgent">
+          <span className="startup-loader-bar" aria-hidden="true"/>
+          <span className="sr-only">正在启动 RayAgent</span>
+        </div>
+      </div>
+    </main>
+  )
 }
 
 /** 核心就绪前不渲染应用；核心退出或重启后换用新连接重新挂载，草稿保存在会话存储中不受影响。 */
@@ -69,7 +85,7 @@ export function CoreGate({children}: {children: ReactNode}) {
   if (key) return <Fragment key={key}>{children}</Fragment>
 
   if (!connection || connection.state === 'starting') {
-    return showStarting ? <GateFrame title="正在启动核心" busy/> : null
+    return showStarting ? <StartupScreen/> : null
   }
 
   const {state, error, detail, logs} = connection
@@ -95,13 +111,13 @@ export function CoreGate({children}: {children: ReactNode}) {
   )
 }
 
-function GateFrame({title, busy, children}: {title: string; busy?: boolean; children?: ReactNode}) {
+function GateFrame({title, children}: {title: string; children?: ReactNode}) {
   return (
-    <main className="flex h-screen items-center justify-center overflow-y-auto px-6 py-10">
-      <section aria-busy={busy || undefined} className="w-full max-w-(--reading-column) space-y-4">
+    <main className="startup-screen flex h-screen items-center justify-center overflow-y-auto px-6 py-10">
+      <section className="startup-glass-card w-full max-w-(--reading-column) space-y-4 p-6 sm:p-7">
         <div className="flex items-center gap-3">
-          <BrandMark className="size-7"/>
-          <h1 role={busy ? 'status' : undefined} className="text-lg font-semibold">{title}</h1>
+          <BrandMark className="size-8"/>
+          <h1 className="text-lg font-semibold">{title}</h1>
         </div>
         {children}
       </section>

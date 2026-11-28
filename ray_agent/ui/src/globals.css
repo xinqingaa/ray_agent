@@ -88,19 +88,19 @@
 
 }
 
-/* 暖灰画布、浅纸面与低饱和暮蓝。 */
+/* 默认「澄蓝」浅色：明亮雪白淡暖底、深海靛蓝主色与清透宝石蓝点缀，与下方「暖纸」气质明确区分。 */
 :root {
     /* 1 对应 14px 阅读字号；设置里的选择会在元素上覆盖这个值 */
     --font-scale: 1;
     --radius: 0.5rem;
     /* 对话时间线、输入框和开发者视图共用这一条上限 */
     --reading-column: 44rem;
-    --canvas: #ecebe7;
-    --rail: #fdfdfc;
-    --paper-shadow: 0 0 0 1px rgb(31 35 40 / 4%), 0 1px 2px rgb(31 35 40 / 4%), 0 8px 24px -12px rgb(31 35 40 / 8%);
-    --float-shadow: 0 0 0 1px rgb(31 35 40 / 6%), 0 10px 30px -8px rgb(31 35 40 / 18%);
-    /* 弹框遮罩，与原型的 scrim 一致 */
-    --scrim: rgb(24 26 30 / 22%);
+    --canvas: #f6f6f5;
+    --rail: #ffffff;
+    --paper-shadow: 0 0 0 1px rgb(29 53 87 / 5%), 0 1px 2px rgb(29 53 87 / 4%), 0 8px 24px -12px rgb(29 53 87 / 9%);
+    --float-shadow: 0 0 0 1px rgb(29 53 87 / 7%), 0 10px 30px -8px rgb(29 53 87 / 16%);
+    /* 弹框遮罩 */
+    --scrim: rgb(20 28 42 / 22%);
     /* 动效 token：时长三档、一条缓出曲线与一条弹性曲线，与原型一致 */
     --motion-fast: 160ms;
     --motion-mid: 300ms;
@@ -109,6 +109,137 @@
     --motion-spring: cubic-bezier(.34, 1.45, .55, 1);
     --shell-ease: var(--motion-ease);
     --shell-spring: var(--motion-spring);
+
+    --background: #ffffff;
+    --foreground: #1b222c;
+    --card: #ffffff;
+    --card-foreground: #1b222c;
+    --popover: #ffffff;
+    --popover-foreground: #1b222c;
+    --primary: #1d3557;
+    --primary-foreground: #f8fafc;
+    --secondary: #f3f4f6;
+    --secondary-foreground: #1b222c;
+    --muted: #f3f4f6;
+    --muted-foreground: #586270;
+    --faint: #757f8e;
+    --accent: #eef0f4;
+    --accent-foreground: #1b222c;
+    --destructive: #bc3d34;
+    --border: #e5e7ec;
+    --input: #d5d9e2;
+    --ring: #2463cc;
+
+    --signal: #2463cc;
+    --signal-soft: #edf3fc;
+    --signal-foreground: #ffffff;
+
+    --state-running: #2463cc;
+    --state-running-soft: #edf3fc;
+    --state-waiting: #946012;
+    --state-waiting-soft: #fbf1dc;
+    --state-success: #257552;
+    --state-success-soft: #e3f3eb;
+    --state-failed: #bc3d34;
+    --state-failed-soft: #fae6e4;
+    --state-stopped: #586270;
+    --state-stopped-soft: #eef0f4;
+    --state-interrupted: #7e429c;
+    --state-interrupted-soft: #f3eaf9;
+
+    --terminal: #141922;
+    --terminal-foreground: #dce2ea;
+
+    /* 工作簿纸面保留源文件颜色，不随界面深色主题反转。 */
+    --preview-sheet: #ffffff;
+    --preview-sheet-foreground: #1b222c;
+
+    --chart-1: #2463cc;
+    --chart-2: #257552;
+    --chart-3: #946012;
+    --chart-4: #7e429c;
+    --chart-5: #586270;
+
+    --sidebar: #f6f6f5;
+    --sidebar-foreground: #1b222c;
+    --sidebar-primary: #1d3557;
+    --sidebar-primary-foreground: #f8fafc;
+    --sidebar-accent: #ffffff;
+    --sidebar-accent-foreground: #1b222c;
+    --sidebar-border: #e5e7ec;
+    --sidebar-ring: #2463cc;
+}
+
+/* 「澄蓝」深色：深邃午夜墨蓝灰基底 + 清透天蓝点缀，与「暖纸」深石墨明确区分 */
+.dark {
+    --canvas: #11151d;
+    --rail: #191f2b;
+    --paper-shadow: 0 0 0 1px rgb(191 219 254 / 6%), 0 8px 24px -12px rgb(0 0 0 / 55%);
+    --float-shadow: 0 0 0 1px rgb(191 219 254 / 9%), 0 14px 34px -8px rgb(0 0 0 / 65%);
+    --scrim: rgb(6 10 18 / 46%);
+    --background: #171c26;
+    --foreground: #edf1f7;
+    --card: #1d2330;
+    --card-foreground: #edf1f7;
+    --popover: #222938;
+    --popover-foreground: #edf1f7;
+    --primary: #edf1f7;
+    --primary-foreground: #171c26;
+    --secondary: #242c3d;
+    --secondary-foreground: #edf1f7;
+    --muted: #1e2533;
+    --muted-foreground: #98a4b8;
+    --faint: #7d899e;
+    --accent: #242c3d;
+    --accent-foreground: #edf1f7;
+    --destructive: #ee887f;
+    --border: #2a3346;
+    --input: #364158;
+    --ring: #6ea8fe;
+
+    --signal: #6ea8fe;
+    --signal-soft: #1e3354;
+    --signal-foreground: #0b1424;
+
+    --state-running: #6ea8fe;
+    --state-running-soft: #1e3354;
+    --state-waiting: #e0b05c;
+    --state-waiting-soft: #3a2d17;
+    --state-success: #66c496;
+    --state-success-soft: #153528;
+    --state-failed: #ee887f;
+    --state-failed-soft: #3f2022;
+    --state-stopped: #98a4b8;
+    --state-stopped-soft: #242c3d;
+    --state-interrupted: #d296f2;
+    --state-interrupted-soft: #332046;
+
+    --terminal: #0c1018;
+    --terminal-foreground: #dce2ea;
+
+    --chart-1: #6ea8fe;
+    --chart-2: #66c496;
+    --chart-3: #e0b05c;
+    --chart-4: #d296f2;
+    --chart-5: #98a4b8;
+
+    --sidebar: #11151d;
+    --sidebar-foreground: #edf1f7;
+    --sidebar-primary: #edf1f7;
+    --sidebar-primary-foreground: #171c26;
+    --sidebar-accent: #242c3d;
+    --sidebar-accent-foreground: #edf1f7;
+    --sidebar-border: #252e40;
+    --sidebar-ring: #6ea8fe;
+}
+
+/* 「暖纸」浅色：完整保留原暖灰画布、浅纸面与低饱和暮蓝 */
+:root[data-palette="warm"] {
+    --canvas: #ecebe7;
+    --rail: #fdfdfc;
+    --paper-shadow: 0 0 0 1px rgb(31 35 40 / 4%), 0 1px 2px rgb(31 35 40 / 4%), 0 8px 24px -12px rgb(31 35 40 / 8%);
+    --float-shadow: 0 0 0 1px rgb(31 35 40 / 6%), 0 10px 30px -8px rgb(31 35 40 / 18%);
+    --scrim: rgb(24 26 30 / 22%);
 
     --background: #fbfbf9;
     --foreground: #1f2328;
@@ -150,7 +281,6 @@
     --terminal: #1b1f24;
     --terminal-foreground: #d8dde3;
 
-    /* 工作簿纸面保留源文件颜色，不随界面深色主题反转。 */
     --preview-sheet: #ffffff;
     --preview-sheet-foreground: #1f2328;
 
@@ -170,8 +300,8 @@
     --sidebar-ring: #4d679c;
 }
 
-/* 深色：深石墨而非纯黑，面与面之间靠明度台阶区分，状态色整体提亮以保持 AA 对比度 */
-.dark {
+/* 「暖纸」深色：深石墨而非纯黑，完整保留原深色色阶 */
+:root[data-palette="warm"].dark {
     --canvas: #1a1c1f;
     --rail: #26292d;
     --paper-shadow: 0 0 0 1px rgb(255 255 255 / 5%), 0 8px 24px -12px rgb(0 0 0 / 50%);
@@ -450,7 +580,7 @@
 .rail-new {
     background: var(--signal);
     color: var(--signal-foreground);
-    box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--signal) 70%, transparent);
+    box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--signal) 26%, transparent);
 }
 
 .rail-new:hover { background: var(--signal); transform: scale(1.04); }
@@ -782,8 +912,7 @@ button.reply-citation-number { font-size: calc(10px * var(--font-scale)); }
 .file-type-badge[data-tone="rose"] { color: var(--state-failed); background: var(--state-failed-soft); }
 .file-type-badge[data-tone="green"] { color: var(--state-success); background: var(--state-success-soft); }
 .file-type-badge[data-tone="blue"] { color: var(--signal); background: var(--signal-soft); }
-.file-type-badge[data-tone="violet"] { color: #7a5c9c; background: #eee7f4; }
-.dark .file-type-badge[data-tone="violet"] { color: #c0a6dc; background: rgb(192 166 220 / 14%); }
+.file-type-badge[data-tone="violet"] { color: var(--state-interrupted); background: var(--state-interrupted-soft); }
 .file-type-badge[data-tone="amber"] { color: var(--state-waiting); background: var(--state-waiting-soft); }
 .folder-row-tag { flex: none; border-radius: 5px; padding-inline: 6px; font-size: 11px; }
 .folder-entry-draft { animation: folder-entry-draft var(--motion-fast) var(--motion-ease) both; }
@@ -1352,4 +1481,79 @@ button.reply-citation-number { font-size: calc(10px * var(--font-scale)); }
     .component-water-fill { transition: none; animation: none !important; }
     .component-water-wave { animation: none; opacity: 0; }
     .component-water-body { top: 0; }
+}
+
+/* 外观设置配色方案预览色点。 */
+.palette-swatch {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
+    background: linear-gradient(135deg, var(--swatch-bg) 0 50%, var(--swatch-accent) 50% 100%);
+}
+.palette-swatch[data-palette="azure"] {
+    --swatch-bg: #f6f6f5;
+    --swatch-accent: #2463cc;
+}
+.palette-swatch[data-palette="warm"] {
+    --swatch-bg: #ecebe7;
+    --swatch-accent: #4d679c;
+}
+.dark .palette-swatch[data-palette="azure"] {
+    --swatch-bg: #11151d;
+    --swatch-accent: #6ea8fe;
+}
+.dark .palette-swatch[data-palette="warm"] {
+    --swatch-bg: #1a1c1f;
+    --swatch-accent: #8ea6d6;
+}
+
+/* 极简启动画面：柔和环境渐变与克制毛玻璃卡片承载 Logo 与轻量 Loading。 */
+.startup-screen {
+    background:
+        radial-gradient(64% 52% at 50% 42%, color-mix(in srgb, var(--signal) 7%, transparent) 0%, color-mix(in srgb, var(--signal-soft) 32%, transparent) 42%, transparent 76%),
+        var(--canvas);
+}
+.startup-glass-card {
+    border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+    border-radius: 26px;
+    background: color-mix(in srgb, var(--background) 74%, transparent);
+    box-shadow: var(--float-shadow);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    animation: startup-card-enter var(--motion-mid) var(--motion-ease) both;
+}
+.startup-loader {
+    position: relative;
+    width: 88px;
+    height: 3.5px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--signal) 18%, var(--border));
+}
+.startup-loader-bar {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 42%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--signal), color-mix(in srgb, var(--signal) 55%, var(--chart-1)));
+    animation: startup-loader-sweep 1.35s var(--motion-ease) infinite;
+}
+@keyframes startup-card-enter {
+    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes startup-loader-sweep {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(255%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .startup-glass-card { animation: none; }
+    .startup-loader-bar {
+        left: 29%;
+        animation: none;
+    }
 }

@@ -12,6 +12,7 @@ const load = createLoader({
 });
 const {AppearanceSection} = load('src/components/settings/appearance-section.tsx');
 const {FONT_SIZE_KEY, readFontSize} = load('src/lib/font-size.ts');
+const {PALETTE_KEY, PALETTE_DEFAULT, readPalette} = load('src/lib/theme.ts');
 
 const input = () => document.getElementById('appearance-size-input');
 const storedSize = () => window.localStorage.getItem(FONT_SIZE_KEY);
@@ -93,13 +94,36 @@ async function main() {
   const radios = Array.from(document.querySelectorAll('#appearance-theme [role="radio"]'));
   assert.deepEqual(radios.map(item => item.getAttribute('aria-label')), ['跟随系统', '浅色', '深色']);
   assert.ok(radios.every(item => item.querySelector('svg') && !item.textContent), '主题使用图标及可访问名称');
+
+  const paletteRadios = Array.from(document.querySelectorAll('#appearance-palette [role="radio"]'));
+  assert.deepEqual(paletteRadios.map(item => item.textContent), ['澄蓝', '暖纸']);
+  assert.equal(paletteRadios[0].getAttribute('aria-checked'), 'true');
+  assert.equal(paletteRadios[1].getAttribute('aria-checked'), 'false');
+
+  act(() => paletteRadios[1].click());
+  assert.equal(document.documentElement.dataset.palette, 'warm');
+  assert.equal(window.localStorage.getItem(PALETTE_KEY), 'warm');
+  assert.equal(paletteRadios[1].getAttribute('aria-checked'), 'true');
+
+  act(() => root.unmount());
+  root = mount(container);
+  const remountedPalettes = Array.from(document.querySelectorAll('#appearance-palette [role="radio"]'));
+  assert.equal(remountedPalettes[1].getAttribute('aria-checked'), 'true', '重开后保留所选配色方案');
+  key(remountedPalettes[1], 'ArrowLeft');
+  assert.equal(document.documentElement.dataset.palette, 'azure');
+  assert.equal(window.localStorage.getItem(PALETTE_KEY), 'azure');
+  assert.ok(document.activeElement === remountedPalettes[0], '方向键切换配色方案后焦点跟随');
   act(() => root.unmount());
 
   window.localStorage.setItem(FONT_SIZE_KEY, '99');
   assert.equal(readFontSize(), 14);
   window.localStorage.setItem(FONT_SIZE_KEY, 'abc');
   assert.equal(readFontSize(), 14);
-  console.log('PASS: 字号预设、键盘、自定义图标及合法值校验、即时生效、重开持久化、恢复默认及主题图标');
+  window.localStorage.setItem(PALETTE_KEY, 'neon');
+  assert.equal(readPalette(), PALETTE_DEFAULT);
+  window.localStorage.setItem(PALETTE_KEY, '');
+  assert.equal(readPalette(), PALETTE_DEFAULT);
+  console.log('PASS: 字号预设、键盘、自定义图标及合法值校验、即时生效、重开持久化、恢复默认、主题图标及双套配色切换');
 }
 
 main().catch(error => {console.error(error); process.exitCode = 1;});

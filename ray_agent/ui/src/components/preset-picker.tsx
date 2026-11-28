@@ -67,12 +67,12 @@ export function PresetCapsule({
         'inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border pl-2.5 pr-1 text-xs font-medium transition-colors duration-(--motion-fast)',
         inactive
           ? 'border-state-waiting/35 bg-state-waiting-soft/80 text-state-waiting'
-          : 'border-signal/25 bg-signal-soft/75 text-signal',
+          : 'border-border bg-muted/75 text-foreground',
         className,
       )}
       title={inactive ? (preset.inactive_reason ?? '该场景预设已停用，可点击退出回自由模式') : `当前场景：${preset.title}`}
     >
-      <PresetIcon name={preset.icon} className="size-3.5"/>
+      <PresetIcon name={preset.icon} className={cn('size-3.5', !inactive && 'text-signal')}/>
       <span className="truncate">{preset.title}</span>
       {inactive && <span className="shrink-0 text-[11px] font-normal opacity-90">（已停用）</span>}
       {onClear && (
@@ -86,7 +86,7 @@ export function PresetCapsule({
             'inline-flex size-5 shrink-0 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
             inactive
               ? 'text-state-waiting/80 hover:bg-state-waiting/15 hover:text-state-waiting'
-              : 'text-signal/75 hover:bg-signal/15 hover:text-signal',
+              : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
           )}
         >
           <X className="size-3" aria-hidden/>
@@ -123,11 +123,11 @@ export function PresetStarters({
             className={cn(
               'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors duration-(--motion-fast) outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
               active
-                ? 'border-signal/40 bg-signal-soft/75 font-medium text-signal'
-                : 'border-border/80 bg-background/85 text-muted-foreground hover:border-signal/35 hover:bg-signal-soft/35 hover:text-foreground',
+                ? 'border-foreground/20 bg-muted font-medium text-foreground'
+                : 'border-border/80 bg-background/85 text-muted-foreground hover:border-foreground/18 hover:bg-muted/60 hover:text-foreground',
             )}
           >
-            {active && <Check className="size-3 shrink-0" aria-hidden/>}
+            {active && <Check className="size-3 shrink-0 text-signal" aria-hidden/>}
             <span>{starter.label}</span>
           </button>
         )
@@ -163,8 +163,8 @@ export function PresetPicker({
               className={cn(
                 'group flex flex-col rounded-xl border px-3.5 py-2.5 text-left transition-[border-color,background-color,box-shadow] duration-(--motion-fast) motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
                 selected
-                  ? 'border-signal/45 bg-signal-soft/40 ring-1 ring-signal/15'
-                  : 'border-border/75 bg-card/75 hover:border-signal/35 hover:bg-card',
+                  ? 'border-foreground/22 bg-card shadow-(--paper-shadow)'
+                  : 'border-border/80 bg-card/80 hover:border-foreground/16 hover:bg-card',
               )}
             >
               <span className="flex w-full items-center justify-between gap-2">
@@ -173,10 +173,10 @@ export function PresetPicker({
                     name={item.icon}
                     className={cn(
                       'size-3.5 transition-colors duration-(--motion-fast)',
-                      selected ? 'text-signal' : 'text-muted-foreground group-hover:text-signal',
+                      selected ? 'text-signal' : 'text-muted-foreground group-hover:text-foreground',
                     )}
                   />
-                  <span className={cn('truncate text-xs font-medium leading-5', selected ? 'text-signal' : 'text-foreground')}>
+                  <span className="truncate text-xs font-medium leading-5 text-foreground">
                     {item.title}
                   </span>
                 </span>

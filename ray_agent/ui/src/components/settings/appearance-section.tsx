@@ -1,14 +1,15 @@
-import {useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
 import {useTheme} from 'next-themes'
 import {Button} from '@/components/ui/button'
 import {Check, Pencil, X} from '@/components/ui/icons'
 import {Input} from '@/components/ui/input'
+import {SegmentThumb, useSegmentThumb} from '@/components/ui/segment-thumb'
 import {cn} from '@/lib/utils'
 import {Select} from '@/components/ui/select'
 import {useWorkbenchWidth, writeWorkbenchWidth} from '@/components/workbench/resize-handle'
 import {useMounted} from '@/hooks/use-mounted'
 import {FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN, applyFontSize, readFontSize} from '@/lib/font-size'
-import {THEME_OPTIONS} from '@/lib/theme'
+import {PALETTE_OPTIONS, THEME_OPTIONS, useColorPalette} from '@/lib/theme'
 import {WORKBENCH_DEFAULT_PX, workbenchPresets} from '@/lib/workbench-width'
 import {SectionHeader} from './form'
 import {SettingsRow, SettingsSegment} from './settings-row'
@@ -130,6 +131,56 @@ function WorkbenchWidthControl() {
     value={width} min={min} max={max} defaultValue={WORKBENCH_DEFAULT_PX} presets={presets} onChange={writeWorkbenchWidth}/>
 }
 
+function PaletteControl() {
+  const [palette, setPalette] = useColorPalette()
+  const mounted = useMounted()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const active = mounted ? palette : null
+  const thumb = useSegmentThumb(rootRef, active, PALETTE_OPTIONS.map(option => option.value).join('\u0000'))
+  const focusable = Math.max(0, PALETTE_OPTIONS.findIndex(option => option.value === active))
+
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']
+    if (!keys.includes(event.key)) return
+    event.preventDefault()
+    const last = PALETTE_OPTIONS.length - 1
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+      : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? (index === 0 ? last : index - 1) : (index === last ? 0 : index + 1)
+    setPalette(PALETTE_OPTIONS[next].value)
+    refs.current[next]?.focus()
+  }
+
+  return <SettingsRow id="appearance-palette" title="配色方案" description="每套配色均包含浅色与深色模式。"
+    control={<div ref={rootRef} role="radiogroup" aria-label="配色方案" className="relative isolate inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] bg-muted p-0.5">
+      <SegmentThumb thumb={thumb} className="rounded-[8px] bg-card shadow-(--paper-shadow)"/>
+      {PALETTE_OPTIONS.map((option, index) => {
+        const selected = option.value === active
+        return (
+          <button
+            key={option.value}
+            ref={node => {refs.current[index] = node}}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={index === focusable ? 0 : -1}
+            disabled={!mounted}
+            onClick={() => {if (!selected) setPalette(option.value)}}
+            onKeyDown={event => move(event, index)}
+            className={cn(
+              'relative inline-flex min-h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 text-meta outline-none transition-colors duration-(--motion-fast) ease-(--motion-ease)',
+              'focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
+              selected ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span className="palette-swatch" data-palette={option.value} aria-hidden="true"/>
+            <span>{option.label}</span>
+          </button>
+        )
+      })}
+    </div>}/>
+}
+
 export function AppearanceSection() {
   const {theme, setTheme} = useTheme()
   const mounted = useMounted()
@@ -140,6 +191,7 @@ export function AppearanceSection() {
       <SettingsRow id="appearance-theme" title="主题"
         control={<SettingsSegment label="主题" value={mounted ? theme ?? 'system' : null}
           options={THEME_OPTIONS} disabled={!mounted} onChange={setTheme}/>}/>
+      <PaletteControl/>
       <FontSizeControl/>
       <WorkbenchWidthControl/>
     </div>
