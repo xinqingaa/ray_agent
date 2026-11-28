@@ -115,10 +115,13 @@
 
 | 机制 | 主要入口 |
 |---|---|
-| 用例、材料与交付断言 | [evaluation_cases.py](../ray_agent/api/app/application/services/evaluation_cases.py) |
-| 本机批次、双版本条件和成果保留 | [evaluation_service.py](../ray_agent/api/app/application/services/evaluation_service.py)、[评测接口](../ray_agent/api/app/interfaces/endpoints/evaluation_routes.py) |
-| 独立核心进程与任务调用 | [评测 sidecar 适配](../ray_agent/api/app/infrastructure/external/evaluation/sidecar.py) |
-| 设置入口与证据页面 | [设置导航](../ray_agent/ui/src/components/settings/settings-view.tsx)、[评测页面](../ray_agent/ui/src/pages/evaluation.tsx)、[用例详情](../ray_agent/ui/src/components/evaluation/evaluation-detail.tsx) |
+| 用例分组、合成夹具与 L1 断言 | [evaluation_cases.py](../ray_agent/api/app/application/services/evaluation_cases.py)、[evaluation_fixtures.py](../ray_agent/api/app/application/services/evaluation_fixtures.py) |
+| 本机批次、纯文件产物、盲评遮蔽、重跑与跨模式编排 | [evaluation_service.py](../ray_agent/api/app/application/services/evaluation_service.py)、[evaluation.py](../ray_agent/api/app/domain/models/evaluation.py)、[评测接口](../ray_agent/api/app/interfaces/endpoints/evaluation_routes.py) |
+| 可选 LLM-as-Judge 单侧 Rubric 与对调双评 | [evaluation_judge.py](../ray_agent/api/app/application/services/evaluation_judge.py) |
+| 独立核心进程、环境隔离与受管 Git Tag Worktree 池 | [评测 sidecar 适配](../ray_agent/api/app/infrastructure/external/evaluation/sidecar.py)、[worktree.py](../ray_agent/api/app/infrastructure/external/evaluation/worktree.py) |
+| 统一 CLI 与版本号同步工具 | [scripts/eval/__main__.py](../ray_agent/api/scripts/eval/__main__.py)、[bump_version.py](../ray_agent/scripts/bump_version.py)、[build_identity.py](../ray_agent/api/build_identity.py) |
+| 全局轨道入口与三区评测工作台（列表、概览、趋势、4 页签检查器） | [app-shell.tsx](../ray_agent/ui/src/components/app-shell.tsx)、[evaluation.tsx](../ray_agent/ui/src/pages/evaluation.tsx)、[evaluation-sidebar.tsx](../ray_agent/ui/src/components/evaluation/evaluation-sidebar.tsx)、[evaluation-overview-cards.tsx](../ray_agent/ui/src/components/evaluation/evaluation-overview-cards.tsx)、[evaluation-detail.tsx](../ray_agent/ui/src/components/evaluation/evaluation-detail.tsx)、[evaluation-trends.tsx](../ray_agent/ui/src/components/evaluation/evaluation-trends.tsx)、[evaluation-start.tsx](../ray_agent/ui/src/components/evaluation/evaluation-start.tsx)、[context-bar.tsx](../ray_agent/ui/src/components/run/context-bar.tsx) |
+| 汇总推导与回归检查 | [evaluation-summary.ts](../ray_agent/ui/src/lib/evaluation-summary.ts)、[evaluation-summary 检查](../ray_agent/ui/scripts/check-evaluation-summary.cjs)、[test_evaluation.py](../ray_agent/api/tests/core/test_evaluation.py)、[test_eval_script.py](../ray_agent/api/tests/core/test_eval_script.py) |
 
 ## 状态与持久化
 

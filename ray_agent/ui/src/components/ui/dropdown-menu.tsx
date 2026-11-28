@@ -4,6 +4,7 @@ import {CheckIcon, ChevronRightIcon, CircleIcon} from "@/components/ui/icons"
 
 import { cn } from "@/lib/utils"
 import {MENU_ITEM, MENU_SEPARATOR, MENU_SURFACE} from "./menu-styles"
+import { useOverlayContainer } from "./portal-container"
 
 function DropdownMenu({
   ...props
@@ -33,10 +34,14 @@ function DropdownMenuTrigger({
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  container,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  container?: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>["container"]
+}) {
+  const overlayContainer = useOverlayContainer()
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={container ?? overlayContainer ?? undefined}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}

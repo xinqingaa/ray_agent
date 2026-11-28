@@ -23,7 +23,7 @@ export function SettingsRow({title, description, control, htmlFor, id, error, cl
     <div id={id} className={cn('flex flex-wrap items-center gap-x-6 gap-y-2 py-3.5', className)}>
       <div className="min-w-0 flex-1 basis-64">
         {htmlFor
-          ? <label id={titleId} htmlFor={htmlFor} className="block text-sm font-medium">{title}</label>
+          ? <label id={titleId} htmlFor={htmlFor} className="inline-block w-fit text-sm font-medium">{title}</label>
           : <div id={titleId} className="text-sm font-medium">{title}</div>}
         {description && <div className="mt-0.5 text-meta leading-5 text-muted-foreground">{description}</div>}
         {error && <div role="alert" className="mt-1.5 flex items-start gap-1 text-meta text-destructive">

@@ -1,8 +1,10 @@
-"""附件与工作区文件的预览协调，不调用模型、不准备执行环境。"""
+"""附件、工作区文件与评测本地产物的预览协调，不调用模型、不准备执行环境。"""
 import hashlib
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from app.application.errors.exceptions import BadRequestError, ConflictError
+from app.application.errors.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.application.errors.workspace_files import app_error
 from app.domain.external.workspace_files import FileKind, WorkspaceFileError
 from app.domain.models.identity import RootedPath
@@ -15,13 +17,31 @@ def root_preview_revision(root_id, entry) -> str:
     return 'root:' + hashlib.sha256(identity.encode()).hexdigest()[:32]
 
 
+def local_preview_revision(path: Path, stat_result: os.stat_result) -> str:
+    identity = f'{path}\0{stat_result.st_ino}\0{stat_result.st_size}\0{stat_result.st_mtime_ns}'
+    return 'eval:' + hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
 class FilePreviewService:
     def __init__(self, files, roots=None):
         self.files = files
         self.roots = roots  # WorkspaceFiles：按 root_id 加相对路径读取工作区文件
 
     @asynccontextmanager
-    async def source(self, *, file_id=None, root_id=None, relative_path=None):
+    async def source(self, *, file_id=None, root_id=None, relative_path=None, local_path: Path | None = None, filename: str | None = None):
+        if local_path is not None:
+            if local_path.is_symlink() or not local_path.is_file():
+                raise NotFoundError('评测交付件不存在')
+            try:
+                st = local_path.stat()
+                handle = local_path.open('rb')
+            except OSError as error:
+                raise NotFoundError('评测交付件不存在') from error
+            try:
+                yield handle, filename or local_path.name, st.st_size, local_preview_revision(local_path, st)
+            finally:
+                handle.close()
+            return
         if root_id is None:
             handle, file = await self.files.download_file(file_id)
             try:

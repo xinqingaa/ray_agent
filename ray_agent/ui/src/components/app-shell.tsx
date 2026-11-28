@@ -4,7 +4,8 @@ import {Link, useRouter} from '@/lib/navigation'
 import {SidebarProvider, useSidebar} from '@/components/ui/sidebar'
 import {Button} from '@/components/ui/button'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
-import {Folder, MessagesSquare, Package, Plus, Settings, Sparkles} from '@/components/ui/icons'
+import {Activity, Folder, MessagesSquare, Package, Plus, Settings, Sparkles} from '@/components/ui/icons'
+import {useDeveloperMode} from '@/hooks/use-developer-mode'
 import {SessionsProvider} from '@/providers/sessions-provider'
 import {WorkspacesProvider, useWorkspace} from '@/providers/workspaces-provider'
 import {parseWorkspaceRoute, workspaceBackgroundHref, workspaceHref} from '@/lib/workspace-route'
@@ -16,10 +17,11 @@ import {isSettingsPath, OPEN_SETTINGS_EVENT, settingsEntry, settingsHref, settin
 import {skillsHref} from '@/lib/skill-route'
 import {ThemeToggle} from '@/components/theme-toggle'
 
-type RailSection = 'independent' | 'workspaces' | 'skills' | 'components' | 'settings'
+type RailSection = 'independent' | 'workspaces' | 'skills' | 'components' | 'evaluation' | 'settings'
 
 function NavigationRail({workspaceId, section}: {workspaceId: string | null; section: RailSection}) {
   const {setOpenMobile} = useSidebar()
+  const {enabled: developerMode} = useDeveloperMode()
   const currentLocation = useLocation()
   const router = useRouter()
   const inSettings = section === 'settings'
@@ -39,8 +41,11 @@ function NavigationRail({workspaceId, section}: {workspaceId: string | null; sec
   const newHref = workspaceId ? workspaceHref(workspaceId) : '/'
   const groups = [
     [{key: 'independent', label: '独立对话', Icon: MessagesSquare, href: '/'}, {key: 'workspaces', label: '工作区', Icon: Folder, href: '/workspaces'}],
-    [{key: 'skills', label: 'Skill', Icon: Sparkles, href: section === 'skills' ? currentLocation.pathname + currentLocation.search : skillsHref(workspaceId)},
-      {key: 'components', label: '运行组件', Icon: Package, href: '/components'}],
+    [
+      {key: 'skills', label: 'Skill', Icon: Sparkles, href: section === 'skills' ? currentLocation.pathname + currentLocation.search : skillsHref(workspaceId)},
+      {key: 'components', label: '运行组件', Icon: Package, href: '/components'},
+      ...(developerMode ? [{key: 'evaluation', label: '评测', Icon: Activity, href: '/evaluation'}] : []),
+    ],
   ] as const
 
   return <nav className="app-rail" aria-label="全局导航">
@@ -94,7 +99,7 @@ export function AppShell({children}: {children: ReactNode}) {
   useEffect(() => {
     if (workspaceId) setExpanded(current => Object.hasOwn(current, workspaceId) ? current : {...current, [workspaceId]: true})
   }, [workspaceId])
-  const section: RailSection = inSettings || pathname === '/evaluation' ? 'settings' : pathname === '/skills' ? 'skills' : pathname === '/components' ? 'components' : pathname.startsWith('/workspaces') ? 'workspaces' : 'independent'
+  const section: RailSection = inSettings ? 'settings' : pathname === '/evaluation' ? 'evaluation' : pathname === '/skills' ? 'skills' : pathname === '/components' ? 'components' : pathname.startsWith('/workspaces') ? 'workspaces' : 'independent'
   const listAvailable = section === 'independent' || section === 'workspaces'
 
   return <WorkspacesProvider>
@@ -103,7 +108,7 @@ export function AppShell({children}: {children: ReactNode}) {
       <WorkspacePendingProvider workspaceId={workspaceId} background={workspaceId != null && pathname === workspaceBackgroundHref(workspaceId)}>
         <NavigationRail workspaceId={workspaceId} section={section}/>
         <SessionsProvider workspaceId={workspaceId}>
-          {section === 'skills' ? children : <>
+          {(section === 'skills' || section === 'evaluation') ? children : <>
             {listAvailable && <LeftPanel scope={section} expanded={expanded}
               onExpand={(id, open) => setExpanded(current => ({...current, [id]: open}))}/>}
             <MainShell listAvailable={listAvailable}>{children}</MainShell>

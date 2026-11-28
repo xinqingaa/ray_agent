@@ -127,6 +127,9 @@ class StaticMountRecord:
     parent_origin: Optional[str]
     expires_mono: float
     expires_at_ms: int
+    batch_id: Optional[str] = None
+    artifact_id: Optional[str] = None
+    local_path: Optional[str] = None
 
 
 @dataclass
@@ -228,12 +231,14 @@ class StaticPreviewService:
         root_bindings: Callable[[str], object],
         port_provider: Callable[[], Optional[int]],
         settings_provider: Callable[[], Settings] = get_settings,
+        eval_artifact_resolver: Optional[Callable[[str, str], tuple[Path, str]]] = None,
     ) -> None:
         self._file_service = file_service
         self._root_files = root_files
         self._root_bindings = root_bindings
         self._port_provider = port_provider
         self._settings_provider = settings_provider
+        self._eval_artifact_resolver = eval_artifact_resolver
         self._mounts: OrderedDict[str, StaticMountRecord] = OrderedDict()
 
     def _files(self):
@@ -302,6 +307,9 @@ class StaticPreviewService:
 
         validated_origin = validate_parent_origin(parent_origin)
         export_zip_path: Optional[str] = None
+        batch_id: Optional[str] = None
+        artifact_id: Optional[str] = None
+        local_path: Optional[str] = None
         if request.kind == "attachment":
             handle, file = await self._files().download_file(request.file_id)
             try:
@@ -317,6 +325,23 @@ class StaticPreviewService:
             root_id = None
             relative_path = ""
             file_id = request.file_id
+        elif request.kind == "eval_artifact":
+            if self._eval_artifact_resolver is None:
+                raise AppException(ErrorCode.UNAVAILABLE, "评测产物静态预览未启用")
+            resolved_path, filename = self._eval_artifact_resolver(request.batch_id or "", request.artifact_id or "")
+            if Path(filename).suffix.lower() not in HTML_EXTENSIONS:
+                raise BadRequestError("静态预览仅支持 HTML 文件")
+            try:
+                entry_path = safe_filename(filename)
+            except ValueError:
+                entry_path = "index.html"
+            title = filename
+            root_id = None
+            relative_path = ""
+            file_id = None
+            batch_id = request.batch_id
+            artifact_id = request.artifact_id
+            local_path = str(resolved_path)
         elif request.kind == "root_file":
             parts = relative_parts(request.relative_path)
             _check_safe_parts(parts)
@@ -373,6 +398,9 @@ class StaticPreviewService:
             parent_origin=validated_origin,
             expires_mono=expires_mono,
             expires_at_ms=expires_at_ms,
+            batch_id=batch_id,
+            artifact_id=artifact_id,
+            local_path=local_path,
         )
         self._mounts[token] = record
         origin = f"http://127.0.0.1:{port}"
@@ -413,6 +441,27 @@ class StaticPreviewService:
                 filename=file.filename,
                 size=file.size,
                 media_type=guess_static_mime(file.filename),
+                is_html=ext in HTML_EXTENSIONS,
+                mount=mount,
+            )
+
+        if mount.kind == "eval_artifact":
+            if normalized not in ("", mount.entry_path) or trailing_slash:
+                raise NotFoundError("静态资源不存在")
+            target_path = Path(mount.local_path or "")
+            if target_path.is_symlink() or not target_path.is_file():
+                raise NotFoundError("静态资源不存在")
+            try:
+                size = target_path.stat().st_size
+                handle = target_path.open("rb")
+            except OSError as error:
+                raise NotFoundError("静态资源不存在") from error
+            ext = Path(mount.title).suffix.lower()
+            return StaticAsset(
+                handle=handle,
+                filename=mount.title,
+                size=size,
+                media_type=guess_static_mime(mount.title),
                 is_html=ext in HTML_EXTENSIONS,
                 mount=mount,
             )

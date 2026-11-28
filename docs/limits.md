@@ -314,3 +314,13 @@ API 设置来自 `core/config.py`，环境变量使用对应大写名称；正�
 | 大小、时长、格式 | 8 MiB、120 秒、16 kHz 单声道 16 位 PCM WAV | [语音契约](../ray_agent/api/app/domain/models/voice.py)、[转写校验](../ray_agent/api/app/application/services/transcription_service.py) |
 | 等待期限 | 本机和 DeepSeek 转写均为 135 秒 | [本机适配](../ray_agent/api/app/infrastructure/external/voice/whisper.py)、[DeepSeek 接入](../ray_agent/api/app/infrastructure/external/llm/deepseek_asr.py) |
 | 本机转写组件 | macOS 14 为构建目标，要求 arm64。同时处理一笔，模型下载 190085487 字节 | [本机适配](../ray_agent/api/app/infrastructure/external/voice/whisper.py)、[组件清单](../ray_agent/api/resources/component_manifest.json) |
+
+## 开发者评测
+
+| 项 | 当前默认值 | 来源 |
+|---|---|---|
+| 批次列表保留上限 | 最近 60 批（不限制总数落盘，列表读取最近 60 项） | [evaluation_service.py](../ray_agent/api/app/application/services/evaluation_service.py) 的 `BATCH_LIST_LIMIT` |
+| 单用例执行超时 | 420 秒 | [sidecar.py](../ray_agent/api/app/infrastructure/external/evaluation/sidecar.py) 的 `CASE_TIMEOUT` |
+| Git Tag Worktree 缓存上限 | 按 LRU 保留最近 3 个版本工作树 | [worktree.py](../ray_agent/api/app/infrastructure/external/evaluation/worktree.py) 的 `WORKTREE_LRU_LIMIT` |
+| 长程压缩测试安全窗口探测门槛 | 首个使净可用上下文 `limit >= 16000` tokens 的窗口 | [sidecar.py](../ray_agent/api/app/infrastructure/external/evaluation/sidecar.py) 的 `probe_compact_window()` |
+| Judge 交付件摘录读取上限 | 单文件最多读取 2 MiB、汇总截断至 3200 字符 | [evaluation_service.py](../ray_agent/api/app/application/services/evaluation_service.py)、[evaluation_judge.py](../ray_agent/api/app/application/services/evaluation_judge.py) |

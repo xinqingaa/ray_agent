@@ -3,12 +3,16 @@
 const assert = require('node:assert/strict')
 const {createLoader} = require('./workspace-loader.cjs')
 
-const {caseSummary, elapsed, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
+const {batchKpis, blindReviewSummary, caseSummary, elapsed, groupStats, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
 const run = (side, repetition, elapsedMs, outcome = 'passed', extra = {}) => ({
   case_id: 'ppt', side, repetition, outcome,
   ...(elapsedMs == null ? {} : {metrics: {elapsed_ms: elapsedMs}}), ...extra,
 })
-const batch = (results, repeats = 1, state = 'completed', baseline = 'old') => ({baseline, repeats, state, results})
+const batch = (results, repeats = 1, state = 'completed', baseline = 'old') => ({
+  id: '00000000-0000-0000-0000-000000000002',
+  cases: ['ppt'],
+  baseline, repeats, state, results,
+})
 
 const complete = caseSummary(batch([run('baseline', 1, 232200), run('candidate', 1, 181100)]), 'ppt')
 assert.equal(complete.label, '两版通过')
@@ -44,4 +48,189 @@ const partial = caseSummary(batch([run('baseline', 1, 4000)], 1, 'running'), 'pp
 assert.equal(partial.label, '已记录 1/2')
 assert.equal(partial.delta, null)
 assert.equal(caseSummary(batch([run('candidate', 1, 4000)], 1, 'completed', null), 'ppt').label, '通过')
-console.log('评测汇总口径检查通过')
+
+const kpiBatch = {
+  id: '00000000-0000-0000-0000-000000000002',
+  cases: ['ppt', 'excel'],
+  repeats: 1,
+  state: 'completed',
+  baseline: 'v0.0.1',
+  revealed: false,
+  reviews: [{case_id: 'ppt', repetition: 1, vote: 'A', resolved_winner: 'candidate'}],
+  results: [
+    run('baseline', 1, 10000, 'passed', {metrics: {elapsed_ms: 10000}}),
+    run('candidate', 1, 8000, 'passed', {
+      metrics: {
+        elapsed_ms: 8000, first_model_ms: 500, output_tps: 40,
+        input_tokens: 1000, cached_tokens: 600, first_turn_input_tokens: 800, cost_nano_usd: 2000000,
+      },
+      judge: {judge_model: 'j', overall: 4.5},
+    }),
+    run('baseline', 1, 9000, 'passed', {case_id: 'excel'}),
+    run('candidate', 1, 7000, 'failed', {case_id: 'excel', metrics: {elapsed_ms: 7000, input_tokens: 1000, cached_tokens: 200}}),
+  ],
+}
+const kpi = batchKpis(kpiBatch)
+assert.equal(kpi.candPassed, 1)
+assert.equal(kpi.candFailed, 1)
+assert.equal(kpi.passDelta, -1)
+assert.equal(kpi.cacheHitRate, 0.4)
+assert.equal(kpi.judgeAvg, 4.5)
+assert.equal(kpi.blind.revealed, false)
+assert.equal(kpi.blind.candidateWins, 0)
+assert.equal(blindReviewSummary({...kpiBatch, revealed: true}).candidateWins, 1)
+
+const groups = groupStats(kpiBatch, {
+  cases: [
+    {id: 'ppt', title: 'PPT', criteria: '', group: 'production'},
+    {id: 'excel', title: 'Excel', criteria: '', group: 'ablation'},
+  ],
+  groups: [
+    {id: 'production', title: '制作', description: '', order: 1},
+    {id: 'ablation', title: '消融', description: '', order: 2},
+  ],
+})
+assert.equal(groups.length, 2)
+assert.equal(groups[0].passed, 1)
+assert.equal(groups[1].failed, 1)
+
+// 验证 Dialog 与 Sheet 内的 <Select> 下拉菜单挂载在模态容器内部、1 次点击空白即关闭、父滚动即关闭且 Dialog 不再使用 translate 偏移
+const React = require('react')
+const {setupDom} = require('./dom-env.cjs')
+
+async function checkOverlaySelects() {
+  const {document, window, act, flush, createRoot} = setupDom()
+  const load = createLoader({'./settings-row.css': {}})
+  const {Dialog, DialogContent, DialogDescription, DialogTitle, DIALOG_PANEL_CLASS} = load('src/components/ui/dialog.tsx')
+  const {Sheet, SheetContent, SheetDescription, SheetTitle} = load('src/components/ui/sheet.tsx')
+  const {SettingsRow} = load('src/components/settings/settings-row.tsx')
+  const {Select} = load('src/components/ui/select.tsx')
+
+  assert.ok(!DIALOG_PANEL_CLASS.includes('translate-x-[-50%]'), 'Dialog 面板不应残留 translate 偏移以防 fixed 下拉错位')
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  let selectedInDialog = 'model-a'
+  await act(async () => {
+    root.render(
+      React.createElement(Dialog, {open: true},
+        React.createElement(DialogContent, {onInteractOutside: e => e.preventDefault()},
+          React.createElement(DialogTitle, null, 't'),
+          React.createElement(DialogDescription, null, 'd'),
+          React.createElement('div', {id: 'dialog-scroll', style: {overflowY: 'auto'}},
+            React.createElement('div', {id: 'dialog-blank'}, 'blank'),
+            React.createElement(SettingsRow, {
+              id: 'eval-model-row',
+              htmlFor: 'eval-dialog-select',
+              title: '候选模型',
+              control: React.createElement(Select, {
+                id: 'eval-dialog-select',
+                label: '候选模型',
+                value: selectedInDialog,
+                options: [{id: 'model-a', label: 'model-a'}, {id: 'model-b', label: 'model-b'}],
+                onChange: next => { selectedInDialog = next },
+              }),
+            }),
+          ),
+        ),
+      ),
+    )
+    await flush()
+  })
+
+  const rowLabel = document.getElementById('eval-model-row-title')
+  assert.ok(rowLabel && rowLabel.className.includes('inline-block'), 'SettingsRow label 应为 inline-block 避免整行空白吞掉点击')
+
+  const dialogTrigger = document.getElementById('eval-dialog-select')
+  assert.ok(dialogTrigger)
+  await act(async () => {
+    dialogTrigger.click()
+    await flush()
+  })
+  const dialogPopover = document.querySelector('[data-slot="dialog-content"] [data-slot="popover-content"]')
+  assert.ok(dialogPopover, 'Dialog 内的 Select 下拉列表应挂载在 dialog-content 容器内部')
+
+  // 点击关联 label 模拟真实浏览器 pointerdown + label click 链：应关闭而不是先关后重开
+  await act(async () => {
+    rowLabel.dispatchEvent(new window.PointerEvent('pointerdown', {bubbles: true, pointerType: 'mouse'}))
+    rowLabel.click()
+    await flush()
+  })
+  assert.equal(document.querySelector('[data-slot="popover-content"]'), null, '点击关联 label 应一次关闭 Select 而不重开')
+
+  // 再次打开后点击弹窗内部空白：1 次点击即关闭
+  await act(async () => { dialogTrigger.click(); await flush() })
+  assert.ok(document.querySelector('[data-slot="popover-content"]'))
+  await act(async () => {
+    document.getElementById('dialog-blank').dispatchEvent(new window.PointerEvent('pointerdown', {bubbles: true, pointerType: 'mouse'}))
+    await flush()
+  })
+  assert.equal(document.querySelector('[data-slot="popover-content"]'), null, '点击弹窗内空白应一次关闭 Select')
+
+  // 再次打开并模拟父容器滚动：立即关闭，防止漂移溢出
+  await act(async () => { dialogTrigger.click(); await flush() })
+  assert.ok(document.querySelector('[data-slot="popover-content"]'))
+  await act(async () => {
+    document.getElementById('dialog-scroll').dispatchEvent(new window.Event('scroll', {bubbles: false}))
+    await flush()
+  })
+  assert.equal(document.querySelector('[data-slot="popover-content"]'), null, '滚动外层容器应关闭 Select')
+
+  // 再次打开并选择 model-b
+  await act(async () => { dialogTrigger.click(); await flush() })
+  const reopenedPopover = document.querySelector('[data-slot="dialog-content"] [data-slot="popover-content"]')
+  const optionB = Array.from(reopenedPopover.querySelectorAll('[role="option"]')).find(el => el.textContent === 'model-b')
+  assert.ok(optionB)
+  await act(async () => {
+    optionB.click()
+    await flush()
+  })
+  assert.equal(selectedInDialog, 'model-b')
+
+  let selectedInSheet = 'A1'
+  await act(async () => {
+    root.render(
+      React.createElement(Sheet, {open: true},
+        React.createElement(SheetContent, {side: 'right'},
+          React.createElement(SheetTitle, null, 's'),
+          React.createElement(SheetDescription, null, 'd'),
+          React.createElement(Select, {
+            id: 'eval-sheet-select',
+            label: '切换用例',
+            value: selectedInSheet,
+            options: [{id: 'A1', label: 'A1'}, {id: 'A2', label: 'A2'}],
+            onChange: next => { selectedInSheet = next },
+          }),
+        ),
+      ),
+    )
+    await flush()
+  })
+
+  const sheetTrigger = document.getElementById('eval-sheet-select')
+  assert.ok(sheetTrigger)
+  await act(async () => {
+    sheetTrigger.click()
+    await flush()
+  })
+  const sheetPopover = document.querySelector('[data-slot="sheet-content"] [data-slot="popover-content"]')
+  assert.ok(sheetPopover, 'Sheet 内的 Select 下拉列表应挂载在 sheet-content 容器内部')
+  const optionA2 = Array.from(sheetPopover.querySelectorAll('[role="option"]')).find(el => el.textContent === 'A2')
+  assert.ok(optionA2)
+  await act(async () => {
+    optionA2.click()
+    await flush()
+  })
+  assert.equal(selectedInSheet, 'A2')
+
+  await act(async () => { root.unmount() })
+}
+
+checkOverlaySelects().then(() => {
+  console.log('评测汇总口径及弹窗下拉容器检查通过')
+}).catch(err => {
+  console.error(err)
+  process.exit(1)
+})

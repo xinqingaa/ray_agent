@@ -72,32 +72,17 @@ def select_catalog_entries(
     inline_limit: int = SKILL_INLINE_CATALOG_LIMIT,
     top_k: int = SKILL_QUERY_TOP_K,
 ) -> tuple[list[dict], list[dict]]:
-    """数量未超过阈值时全量内联；超出时优先保留 active + builtin，并按查询召回 Top-K。"""
+    """数量未超过阈值时全量内联；超出时按确定性顺序截取静态前缀，不随每轮 query_text 重排以保 KV-Cache 稳定。"""
+    del query_text, top_k  # 保留参数签名兼容既有调用；句首目录不依赖查询词重排，由 search_skills 实时检索 hidden
     ordered = sorted(entries, key=_skill_sort_key)
     if len(ordered) <= inline_limit:
         return ordered, []
     pinned = [e for e in ordered if e.get('active') or e.get('builtin')]
-    pinned_ids = {e['id'] for e in pinned if 'id' in e}
-    pinned_names = {id(e) for e in pinned}
-    rest = [e for e in ordered if id(e) not in pinned_names and e.get('id') not in pinned_ids]
-    q_tokens = {t for t in tokenize_cached(query_text).split() if len(t) > 1 or t.isascii()}
-    if not q_tokens and query_text.strip():
-        q_tokens = set(tokenize_cached(query_text).split())
+    pinned_refs = {id(e) for e in pinned}
+    rest = [e for e in ordered if id(e) not in pinned_refs]
     available_slots = max(0, inline_limit - len(pinned))
-    extra_slots = min(top_k, max(available_slots, 3)) if q_tokens else available_slots
-    if extra_slots > 0 and rest:
-        if q_tokens:
-            ranked = sorted(
-                rest,
-                key=lambda e: (*(-v for v in _relevance_score(e, query_text, q_tokens)), _skill_sort_key(e)),
-            )
-            chosen_rest = ranked[:extra_slots]
-        else:
-            chosen_rest = rest[:extra_slots]
-    else:
-        chosen_rest = []
-    chosen_refs = {id(e) for e in [*pinned, *chosen_rest]}
-    selected = [*pinned, *chosen_rest]
+    selected = [*pinned, *rest[:available_slots]]
+    chosen_refs = {id(e) for e in selected}
     hidden = [e for e in ordered if id(e) not in chosen_refs]
     return selected, hidden
 

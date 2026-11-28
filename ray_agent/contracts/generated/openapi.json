@@ -8931,6 +8931,37 @@
         }
       }
     },
+    "/api/evaluation/worktrees": {
+      "delete": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Clear Worktrees",
+        "operationId": "clear_worktrees_api_evaluation_worktrees_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_dict_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/evaluation/{batch_id}": {
       "get": {
         "tags": [
@@ -8957,6 +8988,98 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Response_EvaluationBatch_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Patch Batch",
+        "operationId": "patch_batch_api_evaluation__batch_id__patch",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_EvaluationBatch_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Delete Batch",
+        "operationId": "delete_batch_api_evaluation__batch_id__delete",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_dict_"
                 }
               }
             }
@@ -9001,6 +9124,505 @@
                 "schema": {
                   "$ref": "#/components/schemas/Response_EvaluationBatch_"
                 }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/rerun-failed": {
+      "post": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Rerun Failed",
+        "operationId": "rerun_failed_api_evaluation__batch_id__rerun_failed_post",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationRerunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_EvaluationBatch_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/reviews": {
+      "put": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Submit Review",
+        "operationId": "submit_review_api_evaluation__batch_id__reviews_put",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationReviewSubmit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_EvaluationBatch_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview": {
+      "get": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Eval Artifact Preview",
+        "operationId": "eval_artifact_preview_api_evaluation__batch_id__artifacts__artifact_id__preview_get",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1023,
+              "minimum": 0,
+              "default": 0,
+              "title": "Sheet"
+            }
+          },
+          {
+            "name": "sheet_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sheet Name"
+            }
+          },
+          {
+            "name": "row",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Row"
+            }
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 16383,
+              "minimum": 0,
+              "default": 0,
+              "title": "Column"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1099511627776,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "block",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Block"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Table"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview/content": {
+      "get": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Eval Artifact Content",
+        "operationId": "eval_artifact_content_api_evaluation__batch_id__artifacts__artifact_id__preview_content_get",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview/ticket": {
+      "post": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Eval Artifact Ticket",
+        "operationId": "eval_artifact_ticket_api_evaluation__batch_id__artifacts__artifact_id__preview_ticket_post",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_ResourceTicket_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/download": {
+      "head": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Download Eval Artifact",
+        "operationId": "download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_head",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "评测"
+        ],
+        "summary": "Download Eval Artifact",
+        "operationId": "download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_get",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -12788,18 +13410,55 @@
       },
       "EvaluationArtifact": {
         "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
           "file_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "File Id"
           },
           "filename": {
             "type": "string",
             "title": "Filename"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "storage": {
+            "type": "string",
+            "enum": [
+              "eval_local",
+              "legacy_file"
+            ],
+            "title": "Storage",
+            "default": "legacy_file"
           }
         },
         "type": "object",
         "required": [
-          "file_id",
           "filename"
         ],
         "title": "EvaluationArtifact"
@@ -12827,18 +13486,36 @@
             ],
             "title": "State"
           },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "saved_version",
+              "git_tag",
+              "models",
+              "preset_ablation"
+            ],
+            "title": "Mode",
+            "default": "single"
+          },
           "model": {
             "type": "string",
             "title": "Model"
           },
+          "baseline_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Model"
+          },
           "cases": {
             "items": {
-              "type": "string",
-              "enum": [
-                "ppt",
-                "excel",
-                "brief"
-              ]
+              "type": "string"
             },
             "type": "array",
             "title": "Cases"
@@ -12862,6 +13539,26 @@
             ],
             "title": "Baseline"
           },
+          "candidate_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationVersionInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationVersionInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reference_id": {
             "anyOf": [
               {
@@ -12874,9 +13571,59 @@
             ],
             "title": "Reference Id"
           },
+          "judge_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model"
+          },
           "suite_version": {
             "type": "string",
             "title": "Suite Version"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "pinned_baseline": {
+            "type": "boolean",
+            "title": "Pinned Baseline",
+            "default": false
+          },
+          "revealed": {
+            "type": "boolean",
+            "title": "Revealed",
+            "default": false
+          },
+          "condition_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Condition Warnings"
           },
           "conditions": {
             "anyOf": [
@@ -12909,6 +13656,13 @@
             },
             "type": "array",
             "title": "Results"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationHumanReview"
+            },
+            "type": "array",
+            "title": "Reviews"
           },
           "current": {
             "anyOf": [
@@ -12950,11 +13704,6 @@
         "properties": {
           "id": {
             "type": "string",
-            "enum": [
-              "ppt",
-              "excel",
-              "brief"
-            ],
             "title": "Id"
           },
           "title": {
@@ -12964,6 +13713,56 @@
           "criteria": {
             "type": "string",
             "title": "Criteria"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "production",
+              "ablation",
+              "interactive",
+              "workspace",
+              "context"
+            ],
+            "title": "Group",
+            "default": "production"
+          },
+          "smoke": {
+            "type": "boolean",
+            "title": "Smoke",
+            "default": false
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
+          },
+          "requires_workspace": {
+            "type": "boolean",
+            "title": "Requires Workspace",
+            "default": false
+          },
+          "turns_count": {
+            "type": "integer",
+            "title": "Turns Count",
+            "default": 1
+          },
+          "supports_ablation": {
+            "type": "boolean",
+            "title": "Supports Ablation",
+            "default": false
+          },
+          "rubric_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rubric Labels"
           }
         },
         "type": "object",
@@ -12983,6 +13782,13 @@
             "type": "array",
             "title": "Cases"
           },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationGroupMeta"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
           "candidate": {
             "type": "string",
             "title": "Candidate"
@@ -12997,6 +13803,35 @@
               }
             ],
             "title": "Baseline"
+          },
+          "candidate_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationVersionInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Git Tags"
+          },
+          "worktree_cache": {
+            "items": {
+              "$ref": "#/components/schemas/WorktreeCacheEntry"
+            },
+            "type": "array",
+            "title": "Worktree Cache"
+          },
+          "dev_git_available": {
+            "type": "boolean",
+            "title": "Dev Git Available",
+            "default": false
           }
         },
         "type": "object",
@@ -13028,6 +13863,218 @@
           "detail"
         ],
         "title": "EvaluationCheck"
+      },
+      "EvaluationGroupMeta": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "production",
+              "ablation",
+              "interactive",
+              "workspace",
+              "context"
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "order"
+        ],
+        "title": "EvaluationGroupMeta"
+      },
+      "EvaluationHumanReview": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "repetition": {
+            "type": "integer",
+            "title": "Repetition",
+            "default": 1
+          },
+          "vote": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "tie"
+            ],
+            "title": "Vote"
+          },
+          "resolved_winner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "candidate",
+                  "tie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Winner"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "vote",
+          "updated_at"
+        ],
+        "title": "EvaluationHumanReview"
+      },
+      "EvaluationJudgeDimension": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "score": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Score"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "score",
+          "reason"
+        ],
+        "title": "EvaluationJudgeDimension"
+      },
+      "EvaluationJudgeResult": {
+        "properties": {
+          "judge_model": {
+            "type": "string",
+            "title": "Judge Model"
+          },
+          "overall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationJudgeDimension"
+            },
+            "type": "array",
+            "title": "Dimensions"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "pairwise_winner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "candidate",
+                  "tie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairwise Winner"
+          },
+          "pairwise_consistent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairwise Consistent"
+          },
+          "pairwise_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairwise Reason"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "judge_model"
+        ],
+        "title": "EvaluationJudgeResult"
       },
       "EvaluationMetrics": {
         "properties": {
@@ -13100,6 +14147,72 @@
             ],
             "title": "Output Tokens"
           },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "cache_hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Rate"
+          },
+          "decode_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decode Ms"
+          },
+          "output_tps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tps"
+          },
+          "first_turn_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Turn Input Tokens"
+          },
+          "peak_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Input Tokens"
+          },
           "cost_nano_usd": {
             "anyOf": [
               {
@@ -13149,15 +14262,76 @@
         ],
         "title": "EvaluationOverview"
       },
+      "EvaluationPatch": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "pinned_baseline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Baseline"
+          },
+          "revealed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revealed"
+          }
+        },
+        "type": "object",
+        "title": "EvaluationPatch"
+      },
+      "EvaluationRerunRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "title": "EvaluationRerunRequest"
+      },
       "EvaluationResult": {
         "properties": {
           "case_id": {
             "type": "string",
-            "enum": [
-              "ppt",
-              "excel",
-              "brief"
-            ],
             "title": "Case Id"
           },
           "side": {
@@ -13205,6 +14379,26 @@
               }
             ]
           },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationTrace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationJudgeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "run_id": {
             "anyOf": [
               {
@@ -13215,6 +14409,28 @@
               }
             ],
             "title": "Run Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
           },
           "note": {
             "anyOf": [
@@ -13248,24 +14464,84 @@
         ],
         "title": "EvaluationResult"
       },
+      "EvaluationReviewSubmit": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "repetition": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Repetition",
+            "default": 1
+          },
+          "vote": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "tie"
+            ],
+            "title": "Vote"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "vote"
+        ],
+        "title": "EvaluationReviewSubmit"
+      },
       "EvaluationStart": {
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "saved_version",
+              "git_tag",
+              "models",
+              "preset_ablation"
+            ],
+            "title": "Mode",
+            "default": "single"
+          },
           "model": {
             "type": "string",
             "minLength": 1,
             "title": "Model"
           },
+          "baseline_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Model"
+          },
           "cases": {
             "items": {
-              "type": "string",
-              "enum": [
-                "ppt",
-                "excel",
-                "brief"
-              ]
+              "type": "string"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 30,
             "minItems": 1,
             "title": "Cases"
           },
@@ -13297,6 +14573,53 @@
               }
             ],
             "title": "Reference Id"
+          },
+          "baseline_tag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^v\\d+\\.\\d+\\.\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Tag"
+          },
+          "judge_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
           }
         },
         "type": "object",
@@ -13306,6 +14629,240 @@
           "request_id"
         ],
         "title": "EvaluationStart"
+      },
+      "EvaluationToolStep": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn",
+            "default": 1
+          },
+          "tool_name": {
+            "type": "string",
+            "title": "Tool Name"
+          },
+          "function_name": {
+            "type": "string",
+            "title": "Function Name"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "arg_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arg Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tool_name",
+          "function_name"
+        ],
+        "title": "EvaluationToolStep"
+      },
+      "EvaluationTrace": {
+        "properties": {
+          "execution_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Profile"
+          },
+          "active_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Preset Id"
+          },
+          "preloaded_skills": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Preloaded Skills"
+          },
+          "loaded_skills": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Loaded Skills"
+          },
+          "read_resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Read Resources"
+          },
+          "used_read_document": {
+            "type": "boolean",
+            "title": "Used Read Document",
+            "default": false
+          },
+          "used_verify_office": {
+            "type": "boolean",
+            "title": "Used Verify Office",
+            "default": false
+          },
+          "used_register_preview": {
+            "type": "boolean",
+            "title": "Used Register Preview",
+            "default": false
+          },
+          "tool_error_count": {
+            "type": "integer",
+            "title": "Tool Error Count",
+            "default": 0
+          },
+          "tool_retry_count": {
+            "type": "integer",
+            "title": "Tool Retry Count",
+            "default": 0
+          },
+          "compaction_count": {
+            "type": "integer",
+            "title": "Compaction Count",
+            "default": 0
+          },
+          "memory_injected_count": {
+            "type": "integer",
+            "title": "Memory Injected Count",
+            "default": 0
+          },
+          "retrieval_hit_count": {
+            "type": "integer",
+            "title": "Retrieval Hit Count",
+            "default": 0
+          },
+          "context_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Breakdown"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationToolStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "slowest_steps": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationToolStep"
+            },
+            "type": "array",
+            "title": "Slowest Steps"
+          }
+        },
+        "type": "object",
+        "title": "EvaluationTrace"
+      },
+      "EvaluationVersionInfo": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "app_version": {
+            "type": "string",
+            "title": "App Version"
+          },
+          "is_release_tag": {
+            "type": "boolean",
+            "title": "Is Release Tag",
+            "default": false
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dirty"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "app_version"
+        ],
+        "title": "EvaluationVersionInfo"
       },
       "EventVersion": {
         "type": "integer",
@@ -21104,7 +22661,8 @@
             "enum": [
               "attachment",
               "root_file",
-              "root_dir"
+              "root_dir",
+              "eval_artifact"
             ],
             "title": "Kind"
           },
@@ -21163,7 +22721,8 @@
             "enum": [
               "attachment",
               "root_file",
-              "root_dir"
+              "root_dir",
+              "eval_artifact"
             ],
             "title": "Kind"
           },
@@ -21201,6 +22760,34 @@
             "$ref": "#/components/schemas/RelativePath",
             "description": "root_dir 的入口相对路径，省略时默认 index.html",
             "default": ""
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "eval_artifact 来源的批次 ID"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id",
+            "description": "eval_artifact 来源的交付件 ID"
           }
         },
         "type": "object",
@@ -21208,7 +22795,7 @@
           "kind"
         ],
         "title": "StaticPreviewMountRequest",
-        "description": "创建独立静态预览挂载：支持附件 HTML、工作区/会话单 HTML 文件或静态目录。"
+        "description": "创建独立静态预览挂载：支持附件 HTML、工作区/会话单 HTML 文件、静态目录与评测交付件。"
       },
       "StepEventData": {
         "properties": {
@@ -23199,6 +24786,46 @@
           "version"
         ],
         "title": "WorkspaceVersionRequest"
+      },
+      "WorktreeCacheEntry": {
+        "properties": {
+          "tag": {
+            "type": "string",
+            "title": "Tag"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Used At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tag",
+          "revision",
+          "path",
+          "last_used_at"
+        ],
+        "title": "WorktreeCacheEntry"
       },
       "WriteLeaseResponse": {
         "properties": {

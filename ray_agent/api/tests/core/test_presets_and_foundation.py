@@ -512,8 +512,9 @@ def test_execution_profile_pruning_two_tier_catalog_and_reasoning_event(tmp_path
         rt = SkillRuntime(s, r_tier.id, local_command_available=False, execution_profile="workspace_task")
         await rt.initialize(frozen=False)
         blocks = await rt.context(query_text="合同")
+        blocks_second = await rt.context(query_text="排班")
         assert len(blocks) == 1 and "search_skills" in blocks[0]["content"]
-        assert "custom-skill-5" in blocks[0]["content"]
+        assert blocks[0]["content"] == blocks_second[0]["content"]
         tool = SkillTool(rt)
         exposed = {t["function"]["name"] for t in tool.get_tools()}
         assert "search_skills" in exposed
@@ -521,9 +522,11 @@ def test_execution_profile_pruning_two_tier_catalog_and_reasoning_event(tmp_path
         search_res = await rt.search("合同")
         assert search_res.success and search_res.data["items"][0]["name"] == "custom-skill-5"
 
-        # 确认超过上限的 catalog_message 本身保持精简
+        # 确认超过上限的 catalog_message 本身保持精简且不随 query_text 抖动
         bound = await s.bindings(r_tier.id)
         cat = catalog_message(r_tier.id, bound, query_text="合同")["content"]
+        cat_other = catalog_message(r_tier.id, bound, query_text="排班")["content"]
+        assert cat == cat_other
         assert len(cat) < 8000
 
     with_database(tmp_path, scenario)

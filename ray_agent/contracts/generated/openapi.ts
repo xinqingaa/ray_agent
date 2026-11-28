@@ -2896,6 +2896,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evaluation/worktrees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Worktrees */
+        delete: operations["clear_worktrees_api_evaluation_worktrees_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/evaluation/{batch_id}": {
         parameters: {
             query?: never;
@@ -2907,10 +2924,12 @@ export interface paths {
         get: operations["batch_api_evaluation__batch_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Batch */
+        delete: operations["delete_batch_api_evaluation__batch_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Patch Batch */
+        patch: operations["patch_batch_api_evaluation__batch_id__patch"];
         trace?: never;
     };
     "/api/evaluation/{batch_id}/cancel": {
@@ -2927,6 +2946,109 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/rerun-failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rerun Failed */
+        post: operations["rerun_failed_api_evaluation__batch_id__rerun_failed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Submit Review */
+        put: operations["submit_review_api_evaluation__batch_id__reviews_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Eval Artifact Preview */
+        get: operations["eval_artifact_preview_api_evaluation__batch_id__artifacts__artifact_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Eval Artifact Content */
+        get: operations["eval_artifact_content_api_evaluation__batch_id__artifacts__artifact_id__preview_content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/preview/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Eval Artifact Ticket */
+        post: operations["eval_artifact_ticket_api_evaluation__batch_id__artifacts__artifact_id__preview_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation/{batch_id}/artifacts/{artifact_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Eval Artifact */
+        get: operations["download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /** Download Eval Artifact */
+        head: operations["download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_head"];
         patch?: never;
         trace?: never;
     };
@@ -4354,10 +4476,20 @@ export interface components {
         };
         /** EvaluationArtifact */
         EvaluationArtifact: {
+            /** Artifact Id */
+            artifact_id?: string | null;
             /** File Id */
-            file_id: string;
+            file_id?: string | null;
             /** Filename */
             filename: string;
+            /** Size */
+            size?: number | null;
+            /**
+             * Storage
+             * @default legacy_file
+             * @enum {string}
+             */
+            storage: "eval_local" | "legacy_file";
         };
         /** EvaluationBatch */
         EvaluationBatch: {
@@ -4376,20 +4508,48 @@ export interface components {
              * @enum {string}
              */
             state: "running" | "completed" | "cancelled" | "interrupted" | "failed";
+            /**
+             * Mode
+             * @default single
+             * @enum {string}
+             */
+            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation";
             /** Model */
             model: string;
+            /** Baseline Model */
+            baseline_model?: string | null;
             /** Cases */
-            cases: ("ppt" | "excel" | "brief")[];
+            cases: string[];
             /** Repeats */
             repeats: number;
             /** Candidate */
             candidate: string;
             /** Baseline */
             baseline?: string | null;
+            candidate_info?: components["schemas"]["EvaluationVersionInfo"] | null;
+            baseline_info?: components["schemas"]["EvaluationVersionInfo"] | null;
             /** Reference Id */
             reference_id?: string | null;
+            /** Judge Model */
+            judge_model?: string | null;
             /** Suite Version */
             suite_version: string;
+            /** Name */
+            name?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Pinned Baseline
+             * @default false
+             */
+            pinned_baseline: boolean;
+            /**
+             * Revealed
+             * @default false
+             */
+            revealed: boolean;
+            /** Condition Warnings */
+            condition_warnings?: string[];
             /** Conditions */
             conditions?: string | null;
             /** Sampling */
@@ -4398,6 +4558,8 @@ export interface components {
             };
             /** Results */
             results?: components["schemas"]["EvaluationResult"][];
+            /** Reviews */
+            reviews?: components["schemas"]["EvaluationHumanReview"][];
             /** Current */
             current?: string | null;
             /** Error */
@@ -4405,24 +4567,63 @@ export interface components {
         };
         /** EvaluationCase */
         EvaluationCase: {
-            /**
-             * Id
-             * @enum {string}
-             */
-            id: "ppt" | "excel" | "brief";
+            /** Id */
+            id: string;
             /** Title */
             title: string;
             /** Criteria */
             criteria: string;
+            /**
+             * Group
+             * @default production
+             * @enum {string}
+             */
+            group: "production" | "ablation" | "interactive" | "workspace" | "context";
+            /**
+             * Smoke
+             * @default false
+             */
+            smoke: boolean;
+            /** Preset Id */
+            preset_id?: string | null;
+            /**
+             * Requires Workspace
+             * @default false
+             */
+            requires_workspace: boolean;
+            /**
+             * Turns Count
+             * @default 1
+             */
+            turns_count: number;
+            /**
+             * Supports Ablation
+             * @default false
+             */
+            supports_ablation: boolean;
+            /** Rubric Labels */
+            rubric_labels?: string[];
         };
         /** EvaluationCatalog */
         EvaluationCatalog: {
             /** Cases */
             cases: components["schemas"]["EvaluationCase"][];
+            /** Groups */
+            groups?: components["schemas"]["EvaluationGroupMeta"][];
             /** Candidate */
             candidate: string;
             /** Baseline */
             baseline?: string | null;
+            candidate_info?: components["schemas"]["EvaluationVersionInfo"] | null;
+            /** Git Tags */
+            git_tags?: string[];
+            /** Worktree Cache */
+            worktree_cache?: components["schemas"]["WorktreeCacheEntry"][];
+            /**
+             * Dev Git Available
+             * @default false
+             */
+            dev_git_available: boolean;
         };
         /** EvaluationCheck */
         EvaluationCheck: {
@@ -4432,6 +4633,72 @@ export interface components {
             passed: boolean;
             /** Detail */
             detail: string;
+        };
+        /** EvaluationGroupMeta */
+        EvaluationGroupMeta: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "production" | "ablation" | "interactive" | "workspace" | "context";
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Order */
+            order: number;
+        };
+        /** EvaluationHumanReview */
+        EvaluationHumanReview: {
+            /** Case Id */
+            case_id: string;
+            /**
+             * Repetition
+             * @default 1
+             */
+            repetition: number;
+            /**
+             * Vote
+             * @enum {string}
+             */
+            vote: "A" | "B" | "tie";
+            /** Resolved Winner */
+            resolved_winner?: ("baseline" | "candidate" | "tie") | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** EvaluationJudgeDimension */
+        EvaluationJudgeDimension: {
+            /** Name */
+            name: string;
+            /** Score */
+            score: number;
+            /** Reason */
+            reason: string;
+        };
+        /** EvaluationJudgeResult */
+        EvaluationJudgeResult: {
+            /** Judge Model */
+            judge_model: string;
+            /** Overall */
+            overall?: number | null;
+            /** Dimensions */
+            dimensions?: components["schemas"]["EvaluationJudgeDimension"][];
+            /** Summary */
+            summary?: string | null;
+            /** Pairwise Winner */
+            pairwise_winner?: ("baseline" | "candidate" | "tie") | null;
+            /** Pairwise Consistent */
+            pairwise_consistent?: boolean | null;
+            /** Pairwise Reason */
+            pairwise_reason?: string | null;
+            /** Error */
+            error?: string | null;
         };
         /** EvaluationMetrics */
         EvaluationMetrics: {
@@ -4457,6 +4724,18 @@ export interface components {
             input_tokens?: number | null;
             /** Output Tokens */
             output_tokens?: number | null;
+            /** Cached Tokens */
+            cached_tokens?: number | null;
+            /** Cache Hit Rate */
+            cache_hit_rate?: number | null;
+            /** Decode Ms */
+            decode_ms?: number | null;
+            /** Output Tps */
+            output_tps?: number | null;
+            /** First Turn Input Tokens */
+            first_turn_input_tokens?: number | null;
+            /** Peak Input Tokens */
+            peak_input_tokens?: number | null;
             /** Cost Nano Usd */
             cost_nano_usd?: number | null;
             /** Cost Nano Cny */
@@ -4468,13 +4747,29 @@ export interface components {
             /** Batches */
             batches: components["schemas"]["EvaluationBatch"][];
         };
+        /** EvaluationPatch */
+        EvaluationPatch: {
+            /** Name */
+            name?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Pinned Baseline */
+            pinned_baseline?: boolean | null;
+            /** Revealed */
+            revealed?: boolean | null;
+        };
+        /** EvaluationRerunRequest */
+        EvaluationRerunRequest: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
         /** EvaluationResult */
         EvaluationResult: {
-            /**
-             * Case Id
-             * @enum {string}
-             */
-            case_id: "ppt" | "excel" | "brief";
+            /** Case Id */
+            case_id: string;
             /**
              * Side
              * @enum {string}
@@ -4492,19 +4787,50 @@ export interface components {
             /** Artifacts */
             artifacts?: components["schemas"]["EvaluationArtifact"][];
             metrics?: components["schemas"]["EvaluationMetrics"] | null;
+            trace?: components["schemas"]["EvaluationTrace"] | null;
+            judge?: components["schemas"]["EvaluationJudgeResult"] | null;
             /** Run Id */
             run_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Preset Id */
+            preset_id?: string | null;
             /** Note */
             note?: string | null;
             /** Reply */
             reply?: string | null;
         };
+        /** EvaluationReviewSubmit */
+        EvaluationReviewSubmit: {
+            /** Case Id */
+            case_id: string;
+            /**
+             * Repetition
+             * @default 1
+             */
+            repetition: number;
+            /**
+             * Vote
+             * @enum {string}
+             */
+            vote: "A" | "B" | "tie";
+            /** Note */
+            note?: string | null;
+        };
         /** EvaluationStart */
         EvaluationStart: {
+            /**
+             * Mode
+             * @default single
+             * @enum {string}
+             */
+            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation";
             /** Model */
             model: string;
+            /** Baseline Model */
+            baseline_model?: string | null;
             /** Cases */
-            cases: ("ppt" | "excel" | "brief")[];
+            cases: string[];
             /**
              * Repeats
              * @default 1
@@ -4522,6 +4848,116 @@ export interface components {
             request_id: string;
             /** Reference Id */
             reference_id?: string | null;
+            /** Baseline Tag */
+            baseline_tag?: string | null;
+            /** Judge Model */
+            judge_model?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** EvaluationToolStep */
+        EvaluationToolStep: {
+            /**
+             * Turn
+             * @default 1
+             */
+            turn: number;
+            /** Tool Name */
+            tool_name: string;
+            /** Function Name */
+            function_name: string;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            /** Arg Summary */
+            arg_summary?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** EvaluationTrace */
+        EvaluationTrace: {
+            /** Execution Profile */
+            execution_profile?: string | null;
+            /** Active Preset Id */
+            active_preset_id?: string | null;
+            /** Preloaded Skills */
+            preloaded_skills?: string[];
+            /** Loaded Skills */
+            loaded_skills?: string[];
+            /** Read Resources */
+            read_resources?: string[];
+            /**
+             * Used Read Document
+             * @default false
+             */
+            used_read_document: boolean;
+            /**
+             * Used Verify Office
+             * @default false
+             */
+            used_verify_office: boolean;
+            /**
+             * Used Register Preview
+             * @default false
+             */
+            used_register_preview: boolean;
+            /**
+             * Tool Error Count
+             * @default 0
+             */
+            tool_error_count: number;
+            /**
+             * Tool Retry Count
+             * @default 0
+             */
+            tool_retry_count: number;
+            /**
+             * Compaction Count
+             * @default 0
+             */
+            compaction_count: number;
+            /**
+             * Memory Injected Count
+             * @default 0
+             */
+            memory_injected_count: number;
+            /**
+             * Retrieval Hit Count
+             * @default 0
+             */
+            retrieval_hit_count: number;
+            /** Context Breakdown */
+            context_breakdown?: {
+                [key: string]: number;
+            } | null;
+            /** Steps */
+            steps?: components["schemas"]["EvaluationToolStep"][];
+            /** Slowest Steps */
+            slowest_steps?: components["schemas"]["EvaluationToolStep"][];
+        };
+        /** EvaluationVersionInfo */
+        EvaluationVersionInfo: {
+            /** Label */
+            label: string;
+            /** App Version */
+            app_version: string;
+            /**
+             * Is Release Tag
+             * @default false
+             */
+            is_release_tag: boolean;
+            /** Revision */
+            revision?: string | null;
+            /** Dirty */
+            dirty?: boolean | null;
+            /** Fingerprint */
+            fingerprint?: string | null;
         };
         /** @description 事件结构版本 */
         EventVersion: number;
@@ -7340,7 +7776,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "attachment" | "root_file" | "root_dir";
+            kind: "attachment" | "root_file" | "root_dir" | "eval_artifact";
             /** Title */
             title: string;
             /** Entry Path */
@@ -7362,14 +7798,14 @@ export interface components {
         };
         /**
          * StaticPreviewMountRequest
-         * @description 创建独立静态预览挂载：支持附件 HTML、工作区/会话单 HTML 文件或静态目录。
+         * @description 创建独立静态预览挂载：支持附件 HTML、工作区/会话单 HTML 文件、静态目录与评测交付件。
          */
         StaticPreviewMountRequest: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "attachment" | "root_file" | "root_dir";
+            kind: "attachment" | "root_file" | "root_dir" | "eval_artifact";
             /**
              * File Id
              * @description attachment 来源的附件 ID
@@ -7387,6 +7823,16 @@ export interface components {
              * @default
              */
             entry_path: components["schemas"]["RelativePath"];
+            /**
+             * Batch Id
+             * @description eval_artifact 来源的批次 ID
+             */
+            batch_id?: string | null;
+            /**
+             * Artifact Id
+             * @description eval_artifact 来源的交付件 ID
+             */
+            artifact_id?: string | null;
         };
         /**
          * StepEventData
@@ -8237,6 +8683,22 @@ export interface components {
         WorkspaceVersionRequest: {
             /** Version */
             version: number;
+        };
+        /** WorktreeCacheEntry */
+        WorktreeCacheEntry: {
+            /** Tag */
+            tag: string;
+            /** Revision */
+            revision: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /**
+             * Last Used At
+             * Format: date-time
+             */
+            last_used_at: string;
         };
         /** WriteLeaseResponse */
         WriteLeaseResponse: {
@@ -14107,6 +14569,35 @@ export interface operations {
             };
         };
     };
+    clear_worktrees_api_evaluation_worktrees_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_dict_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     batch_api_evaluation__batch_id__get: {
         parameters: {
             query?: never;
@@ -14117,6 +14608,72 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_EvaluationBatch_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_batch_api_evaluation__batch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_dict_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_batch_api_evaluation__batch_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationPatch"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -14156,6 +14713,248 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Response_EvaluationBatch_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rerun_failed_api_evaluation__batch_id__rerun_failed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationRerunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_EvaluationBatch_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    submit_review_api_evaluation__batch_id__reviews_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationReviewSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_EvaluationBatch_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    eval_artifact_preview_api_evaluation__batch_id__artifacts__artifact_id__preview_get: {
+        parameters: {
+            query?: {
+                sheet?: number;
+                sheet_name?: string | null;
+                row?: number;
+                column?: number;
+                offset?: number;
+                page?: number;
+                block?: number | null;
+                table?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    eval_artifact_content_api_evaluation__batch_id__artifacts__artifact_id__preview_content_get: {
+        parameters: {
+            query?: {
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    eval_artifact_ticket_api_evaluation__batch_id__artifacts__artifact_id__preview_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_ResourceTicket_"];
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_eval_artifact_api_evaluation__batch_id__artifacts__artifact_id__download_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description 结构化错误 */

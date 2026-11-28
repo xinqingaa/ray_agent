@@ -30,6 +30,7 @@ uv sync --locked --group dev
 ├── objects/<身份前两位>/<身份>  内容对象：附件、交付文件、截图
 ├── sessions/<root_id>/       会话工作目录：uploads/、outputs/、screenshots/、tmp/
 ├── skills/                   skill 存储
+├── evaluation/               开发者评测批次 JSON、artifacts/ 交付件与 worktrees/（不写入业务库）
 └── tmp/                      上传暂存
 ```
 
@@ -94,7 +95,15 @@ uv run --locked python scripts/prepare_tool_runtimes.py
 uv run --locked pyinstaller --noconfirm --clean rayagent-core.spec
 ```
 
-产物在 `dist/rayagent-core/`：入口 `rayagent-core` 与 `_internal/` 依赖目录必须整体分发，`build/` 与 `dist/` 不提交。spec 按文件枚举 `app/`、`core/` 的全部模块（`collect_submodules` 会漏掉没有 `__init__.py` 的目录），`collect_all` 纳入 ONNX Runtime、LanceDB、PyArrow、OpenCV、RapidOCR、Playwright、tokenizers 等原生库与数据文件，并把迁移脚本、内置 skill、构建身份、`package_identity.json`、组件清单与第三方许可摘要作为数据文件随包；冻结产物里没有配置文件，也不包含数据库或缓存服务的客户端。完整应用打包见[桌面开发指南](../desktop/README.md#构建内部包apple-silicon)。
+产物在 `dist/rayagent-core/`：入口 `rayagent-core` 与 `_internal/` 依赖目录必须整体分发，`build/` 与 `dist/` 不提交。spec 按文件枚举 `app/`、`core/` 的全部模块（`collect_submodules` 会漏掉没有 `__init__.py` 的目录），`collect_all` 纳入 ONNX Runtime、LanceDB、PyArrow、OpenCV、RapidOCR、Playwright、tokenizers 等原生库与数据文件，并把迁移脚本、内置 skill、构建身份、`package_identity.json`、`app-version.json`、组件清单与第三方许可摘要作为数据文件随包；冻结产物里没有配置文件，也不包含数据库或缓存服务的客户端。多包统一语义化版本同步与检查脚本位于 `ray_agent/scripts/bump_version.py`。完整应用打包见[桌面开发指南](../desktop/README.md#构建内部包apple-silicon)。
+
+统一评测 CLI 通过模块入口运行：
+
+```bash
+uv run --locked python -m scripts.eval --list
+```
+
+真实评测按模式拉起隔离评测子核心，并将产物纯文件保存到数据根的 `evaluation/`；离线校验与契约检查集中在 `tests/core/test_evaluation.py`、`tests/core/test_eval_script.py` 与 `tests/core/test_build_identity.py`。
 
 业务库迁移由 `migrate()` 在启动时执行：schema 低于本程序 head 时先在数据根 `upgrades/` 用 SQLite 备份接口写升级前副本，再升级；版本超出本程序已知修订时抛出 `SchemaTooNew`，旧二进制不能打开。定向检查：
 

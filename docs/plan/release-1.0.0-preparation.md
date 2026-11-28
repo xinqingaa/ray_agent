@@ -1,6 +1,6 @@
 # RayAgent 1.0.0 发版准备、文档深度收敛与 Skill 升级计划
 
-> **状态**：已定稿，待授权执行（严格排在 [评测平台升级、版本号体系与 KV-Cache 抖动修复计划](evaluation-platform.md) 的 WP-E1–WP-E6 全部落地之后，在新对话中从头无人值守执行到尾）。
+> **状态**：已定稿，待授权执行（前置的评测平台升级、版本号体系与 KV-Cache 抖动修复工程已完成并归入正文，可在新对话中从头无人值守执行到尾）。
 >
 > **职责边界**：本轮规划仅产出收敛与发版准备蓝图；正式执行时按 `WP-R1 → WP-R6` 顺序推进。禁止提前删除未吸收的旧文档，禁止擅自运行付费批量模型评测，禁止擅自 `git push` 或对外发布。
 
@@ -10,7 +10,7 @@
 
 在动手执行 `WP-R1` 前，必须先运行并全部确认通过以下条件；任一不满足立即停止并向用户报告阻塞点，不得跳过或猜测补全：
 
-1. **前置计划（[evaluation-platform.md](evaluation-platform.md)）已落地**：
+1. **前置评测平台与版本体系（原 `evaluation-platform.md`，已完成并归入正文）已落地**：
    - `python3 ray_agent/scripts/bump_version.py --show` 可正常执行并输出一致版本号（`0.0.1` 或以上 `0.x.y`）；
    - `cd ray_agent/api && uv run --locked python -m scripts.eval --list` 正常列出 5 组 14 题 `suite-v2` 套件；
    - 以下基线检查全通过：
@@ -255,7 +255,7 @@
 ## 四、实施必避的 8 个已知坑（直接复用经验）
 
 1. **禁止颠倒“先写后删”顺序**：必须先在 `WP-R2`、`WP-R3` 完成所有机制吸收、新图绘制与参考重构，再在 `WP-R4` 删除旧文件；否则会丢失旧设计背景与历史边界依据。
-2. **禁止在 [evaluation-platform.md](evaluation-platform.md) 落地前启动本计划**：没有 `bump_version.py` 与 `suite-v2` 时强行执行会让版本体系断档、`docs/todo/` 失去承接底座。
+2. **禁止在评测平台与统一版本号底座缺位时启动本计划**：没有 `bump_version.py` 与 `suite-v2` 时强行执行会让版本体系断档、`docs/todo/` 失去承接底座。
 3. **跨指南 `#anchor` 强约束**：[ray_agent/api/README.md](../../ray_agent/api/README.md)、[ui/README.md](../../ray_agent/ui/README.md)、[ui/DESIGN.md](../../ray_agent/ui/DESIGN.md)、[desktop/README.md](../../ray_agent/desktop/README.md)、[contracts/README.md](../../ray_agent/contracts/README.md) 与 [session-view.ts](../../ray_agent/ui/src/lib/session-view.ts#L3) 引用了特定小节锚点，删改标题时必须同步替换并跑 WP-R5.4 锚点校验。
 4. **macOS 中文 SVG 渲染错位陷阱**：不能依赖 `cairosvg` 或 XML 语法通过判断中文排版是否截断，必须通过 Playwright Chromium（使用 `PingFang SC`）截屏并调用图片读取工具逐张目视核对。
 5. **临时 PNG 绝对不提交进仓库**：所有 SVG 验收渲染截图只放 `/tmp/rayagent-svg-preview/`，验收完成即清理。

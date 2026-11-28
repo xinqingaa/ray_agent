@@ -1,5 +1,5 @@
 import type {ManagedPreview} from '@/lib/api/managed-previews'
-import type {PreviewSource} from '@/lib/api/preview'
+import {canDownload, downloadPreviewSource, type PreviewSource} from '@/lib/api/preview'
 import type {FileView} from '@/lib/session-view'
 import {FilePreview} from './file-preview'
 import {PreviewDialog} from './preview-frame'
@@ -27,7 +27,7 @@ export function FilePreviewDialog({
   const title = file?.filename
     ?? (resolved?.kind === 'managed' ? (resolved.initial?.name ?? '项目预览')
       : resolved?.kind === 'root_dir' ? resolved.title
-        : resolved?.kind === 'root' || resolved?.kind === 'attachment' ? resolved.filename
+        : resolved?.kind === 'root' || resolved?.kind === 'attachment' || resolved?.kind === 'eval_artifact' ? resolved.filename
           : '文件预览')
 
   return <PreviewDialog title={title} open={resolved != null} onClose={onClose}>
@@ -35,7 +35,11 @@ export function FilePreviewDialog({
       source={resolved}
       canExpand={false}
       onClose={onClose}
-      onDownload={file && onDownload ? () => onDownload(file) : undefined}
+      onDownload={file && onDownload
+        ? () => onDownload(file)
+        : canDownload(resolved)
+          ? () => void downloadPreviewSource(resolved)
+          : undefined}
       onPreviewChange={onPreviewChange}
       onPreviewDeleted={id => {onPreviewDeleted?.(id); onClose()}}
       onAskAgentFix={prompt => {onAskAgentFix?.(prompt); onClose()}}

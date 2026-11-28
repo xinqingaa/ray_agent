@@ -37,7 +37,7 @@ pnpm install --frozen-lockfile
 | 事件归一化 | [session-events.ts](src/lib/session-events.ts) |
 | 会话详情与实时订阅 | [use-session-detail.ts](src/hooks/use-session-detail.ts) |
 | 共享会话与工作区状态 | [src/providers/](src/providers)：`SessionsProvider` 按侧栏范围取列表，`WorkspacesProvider` 提供工作区列表与按 ID 读取 |
-| 交互与结果展示 | [src/components/](src/components)；工作区相关在 [workspace/](src/components/workspace) |
+| 交互与结果展示 | [src/components/](src/components)；工作区相关在 [workspace/](src/components/workspace)；评测工作台在 [evaluation/](src/components/evaluation) 与 [evaluation-summary.ts](src/lib/evaluation-summary.ts) |
 
 开发者模式通过统一 hook 与区域可见性工厂控制，默认关闭，保存在本地存储。显隐策略集中维护；入口见[代码地图](../../docs/code-map.md)。模式切换不修改配置、工具权限或事件订阅；关闭/隐藏终端停止轮询，隐藏设置保留草稿及原值。会话的“聊天／日志”使用分段控件并横向翻页，减少动态效果时关闭过渡；日志模式隐藏输入区但保留输入组件，切回聊天恢复草稿。
 

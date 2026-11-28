@@ -25,6 +25,9 @@ manifest = Path(workpath) / 'build-manifest.json'
 manifest.parent.mkdir(parents=True, exist_ok=True)
 manifest.write_text(json.dumps(build_identity.manifest(), indent=2) + '\n')
 
+app_version = Path(workpath) / 'app-version.json'
+app_version.write_text(json.dumps(build_identity.app_version_payload(), indent=2) + '\n')
+
 # 打包身份：协议／事件／schema 兼容范围写入冻结资源，与 resources/package_identity.json 对齐并由构建刷新。
 from app.interfaces.schemas.core import PROTOCOL_VERSION  # noqa: E402
 from app.interfaces.schemas.event import EVENT_VERSION  # noqa: E402
@@ -54,6 +57,7 @@ identity_path.write_text(json.dumps(package_identity, indent=2, ensure_ascii=Fal
 # 内置 skill 正文由 skill_service 按模块相对路径读取。可写数据都在启动参数指定的数据根中。
 datas = [
     (str(manifest), '.'),
+    (str(app_version), '.'),
     (str(identity_path), 'resources'),
 ]
 runtime_root = ROOT / 'build/tool-runtime-archives'

@@ -299,11 +299,22 @@ def get_static_preview_service():
         async def resolve_binding(root_id: str):
             return await _root_bindings()(root_id)
 
+        def resolve_eval_artifact(batch_id: str, artifact_id: str):
+            from uuid import UUID
+            from app.application.errors.exceptions import BadRequestError
+            from app.interfaces.endpoints.evaluation_routes import service as eval_service
+            try:
+                parsed = UUID(batch_id)
+            except ValueError as error:
+                raise BadRequestError("无效的评测批次标识") from error
+            return eval_service().resolve_artifact(parsed, artifact_id)
+
         _static_preview_service = StaticPreviewService(
             file_service=get_file_service,
             root_files=get_root_files,
             root_bindings=resolve_binding,
             port_provider=_static_preview_port,
+            eval_artifact_resolver=resolve_eval_artifact,
         )
     return _static_preview_service
 

@@ -615,6 +615,7 @@
 .rail-groups[data-section="workspaces"] .rail-indicator { transform: translateY(46px); }
 .rail-groups[data-section="skills"] .rail-indicator { transform: translateY(110px); }
 .rail-groups[data-section="components"] .rail-indicator { transform: translateY(156px); }
+.rail-groups[data-section="evaluation"] .rail-indicator { transform: translateY(202px); }
 .rail-groups[data-section="settings"] .rail-indicator { visibility: hidden; }
 
 .app-directory {
@@ -710,6 +711,7 @@
     .rail-groups[data-section="workspaces"] .rail-indicator { transform: translateY(40px); }
     .rail-groups[data-section="skills"] .rail-indicator { transform: translateY(98px); }
     .rail-groups[data-section="components"] .rail-indicator { transform: translateY(138px); }
+    .rail-groups[data-section="evaluation"] .rail-indicator { transform: translateY(178px); }
     .app-main[data-inset="true"] .app-topbar { padding-inline-start: 6px; }
     .app-topbar { gap: 3px; padding-inline-end: 6px; }
     .topbar-action, .app-top-actions .topbar-action { width: 27px; height: 30px; }

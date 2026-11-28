@@ -150,6 +150,7 @@ class SkillRuntime:
             return ToolResult(success=False, message=str(exc), data={'operation_id': operation_id})
 
     async def context(self, query_text: str = ''):
+        # query_text 仅保留签名兼容；catalog_message 始终生成确定性静态前缀，避免击穿 KV-Cache
         self.entries = sorted(
             await self.service.bindings(self.run_id, workspace_id=self.workspace_id),
             key=lambda e: (not bool(e.get('builtin')), e['name']),

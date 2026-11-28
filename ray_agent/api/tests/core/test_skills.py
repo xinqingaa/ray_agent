@@ -415,3 +415,30 @@ def test_leading_skill_placement_and_cross_run_prefix_cache_and_resource_preserv
         hist_tools = [m for m in req3_msgs if m.get('role') == 'tool' and m.get('function_name') == 'read_skill_resource']
         assert len(hist_tools) == 1 and 'guide-content-v1' not in hist_tools[0]['content']
     asyncio.run(run())
+
+
+def test_catalog_prefix_remains_byte_identical_across_queries_over_limit():
+    from app.domain.services.skill_context import search_entries, select_catalog_entries
+
+    entries = [
+        {'id': f'b-{i}', 'name': f'builtin-{i}', 'description': f'内置技能 {i}', 'builtin': True, 'active': False}
+        for i in range(4)
+    ] + [
+        {
+            'id': f'c-{i}',
+            'name': f'custom-{i:02d}',
+            'description': '专项合同审阅与合规检查' if i == 11 else f'普通技能 {i}',
+            'builtin': False,
+            'active': False,
+        }
+        for i in range(12)
+    ]
+    sel_a, hid_a = select_catalog_entries(entries, query_text='合同审阅')
+    sel_b, hid_b = select_catalog_entries(entries, query_text='排班表生成')
+    assert len(sel_a) == 12 and len(hid_a) == 4
+    assert [e['id'] for e in sel_a] == [e['id'] for e in sel_b]
+    assert [e['id'] for e in hid_a] == [e['id'] for e in hid_b]
+    cat_a = catalog_message('run-1', entries, query_text='合同审阅')['content']
+    cat_b = catalog_message('run-1', entries, query_text='排班表生成')['content']
+    assert cat_a == cat_b
+    assert search_entries(entries, '合同审阅')[0]['id'] == 'c-11'

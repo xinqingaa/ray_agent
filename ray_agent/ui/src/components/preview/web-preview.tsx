@@ -36,6 +36,7 @@ const MANAGED_STATE_LABEL: Record<ManagedPreview['state'], string> = {
 
 function sourceIdentity(source: StaticPreviewSource): string {
   if (source.kind === 'attachment') return `attachment:${source.id}:${source.filename}`
+  if (source.kind === 'eval_artifact') return `eval_artifact:${source.batchId}:${source.artifactId}:${source.filename}`
   if (source.kind === 'root') return `root:${source.rootId}:${source.path}`
   return `root_dir:${source.rootId}:${source.path}:${source.entryPath ?? ''}`
 }
