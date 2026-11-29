@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img">
+  <title>RayAgent 工作区知识索引与双版本长期记忆一致性管线</title>
+  <desc>展示文档解析、混合 PDF 渐进 RapidOCR、SQLite FTS5 与按安装指纹隔离的 LanceDB 向量如何以 IndexPublication 保持跨存储一致，以及后台记忆提炼的截止序号、双版本确认与抑制机制。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .title { font-size: 42px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 20px; fill: #475569; }
+      .group-title { font-size: 20px; font-weight: 700; fill: #334155; }
+      .card-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .card-desc { font-size: 16px; fill: #475569; }
+      .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
+      .legend { font-size: 16px; fill: #475569; }
+    </style>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="900" fill="#fdfbf7"/>
+
+  <path d="M 48 40 Q 480 26 1160 38 L 1145 90 Q 460 78 55 92 Z" fill="#fef3c7"/>
+  <text x="64" y="78" class="font title">工作区知识索引与双版本长期记忆一致性</text>
+  <text x="64" y="118" class="font subtitle">以 SQLite 事务与代次作为跨磁盘、FTS5、LanceDB 三存储及异步记忆后台任务的唯一权威坐标系</text>
+
+  <!-- Left Half: Hybrid Document & Vector Index -->
+  <rect x="48" y="148" width="740" height="694" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="7,5"/>
+  <text x="72" y="180" class="font group-title">一、工作区混合文档索引（FTS5 + 渐进 OCR + LanceDB）</text>
+
+  <rect x="74" y="200" width="688" height="106" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="96" y="232" class="font card-title">1. 范围预检与策略准入（4 类内容 + source_epoch）</text>
+  <text x="96" y="260" class="font card-desc">超 1000 文件或 512 MiB 先审范围；代码默认关，Agent 产出默认需手动纳入</text>
+  <text x="96" y="284" class="font card-desc">排除目录或策略收紧立即递增 source_epoch 并撤回检索片段，原文件不动</text>
+
+  <rect x="74" y="326" width="332" height="156" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
+  <text x="96" y="358" class="font card-title">2A. 文本层解析与发布</text>
+  <text x="96" y="386" class="font card-desc">Hash 临时副本交隔离 worker 解析</text>
+  <text x="96" y="410" class="font card-desc">先暂存不可见块，再单事务发布：</text>
+  <text x="96" y="434" class="font card-desc">jieba 分词 FTS5 + 片段可见性</text>
+  <text x="96" y="458" class="font card-desc">混合 PDF 文字层立即可查</text>
+
+  <rect x="430" y="326" width="332" height="156" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
+  <text x="452" y="358" class="font card-title">2B. RapidOCR 扫描补录</text>
+  <text x="452" y="386" class="font card-desc">组件就绪后按页渲染识别稀疏页</text>
+  <text x="452" y="410" class="font card-desc">在同一源修订追加 OCR 片段</text>
+  <text x="452" y="434" class="font card-desc">原有文本片段 ID 保持不变</text>
+  <text x="452" y="458" class="font card-desc">源改版/撤回立即丢弃迟到结果</text>
+
+  <rect x="74" y="504" width="688" height="122" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="96" y="536" class="font card-title">3. 向量构建与 IndexPublication 权威指针</text>
+  <text x="96" y="564" class="font card-desc">ONNX multilingual-e5-small 编码写入按「编码指纹+组件目录摘要」隔离的 LanceDB</text>
+  <text x="96" y="588" class="font card-desc">仅当任务所有者、代次与配置仍一致时，才把 vector_table_version 提交到 SQLite</text>
+  <text x="96" y="610" class="font card-desc">单任务受控于 _compute_slot 互斥，避免多工作区同时爆内存</text>
+
+  <rect x="74" y="648" width="688" height="174" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="96" y="680" class="font card-title">4. 检索三步核验与 RRF 融合（RetrievalService）</text>
+  <text x="96" y="708" class="font card-desc">① SQLite FTS5 查记忆/摘要/片段（空命中自动退回 match_any）并核对磁盘 stat</text>
+  <text x="96" y="732" class="font card-desc">② LanceDB checkout 到已提交表版本 + 按 generation 预过滤（语义异常无缝降级全文）</text>
+  <text x="96" y="756" class="font card-desc">③ 向量候选逐条回查 SQLite 可见性、text_hash 与磁盘，通过后经 RRF (k=60) 融合</text>
+  <text x="96" y="782" class="font card-desc">返回精确页/块定位及 [出处](#rayagent-source-...) 引用；明确上报语义降级原因</text>
+
+  <!-- Right Half: Long-Term Memory & Summary Governance -->
+  <rect x="812" y="148" width="740" height="694" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="7,5"/>
+  <text x="836" y="180" class="font group-title">二、双版本长期记忆、摘要与退出隐私隔离</text>
+
+  <rect x="838" y="200" width="688" height="114" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="860" y="232" class="font card-title">1. COMPLETED 同事务登记截止序号（source_seq_end）</text>
+  <text x="860" y="260" class="font card-desc">运行正常结束后同事务登记 MEMORY_EXTRACTION 与 SESSION_SUMMARY 任务</text>
+  <text x="860" y="284" class="font card-desc">source_seq_end 作查询谓词而非事后裁剪，防止排队期间新消息挤掉待提炼内容</text>
+  <text x="860" y="304" class="font card-desc">停止、失败或崩溃中断的会话不触发自动提炼</text>
+
+  <rect x="838" y="334" width="688" height="126" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
+  <text x="860" y="366" class="font card-title">2. 两步提炼 + 写事务内二次防迟到核对</text>
+  <text x="860" y="394" class="font card-desc">辅助模型先提出事实 → 检索相似活动记忆 → 判定 add / update / delete / none</text>
+  <text x="860" y="418" class="font card-desc">commit_extraction 在写事务内复查：未取消 + 开关仍开 + 代次最新 + 会话未退出</text>
+  <text x="860" y="442" class="font card-desc">仅可直接修改未确认的自动条目；涉及用户确认记忆一律转为 CANDIDATE 候选</text>
+
+  <rect x="838" y="480" width="688" height="126" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.3"/>
+  <text x="860" y="512" class="font card-title">3. 双版本确认保护（candidate_version + supersedes_version）</text>
+  <text x="860" y="540" class="font card-desc">候选同时保存「自身版本」与「所基于的目标记忆当时版本」</text>
+  <text x="860" y="564" class="font card-desc">确认时若目标已被用户手动编辑（版本漂移），拒绝旧候选并要求重新审阅</text>
+  <text x="860" y="588" class="font card-desc">来源会话 + 截止序号 + 版本随去重保留，绝不静默丢来源</text>
+
+  <rect x="838" y="626" width="688" height="100" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
+  <text x="860" y="658" class="font card-title">4. 撤回内容指纹抑制与完整状态撤销</text>
+  <text x="860" y="686" class="font card-desc">撤回登记内容指纹抑制防重提；变更均存完整 before_state 快照</text>
+  <text x="860" y="708" class="font card-desc">撤销按完整旧状态恢复类型、确定性与钉住状态，同步刷新检索</text>
+
+  <rect x="838" y="746" width="688" height="76" rx="16" fill="#fef2f2" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="860" y="778" class="font card-title">5. 退出参与递增不可逆访问代次（memory_access_version）</text>
+  <text x="860" y="804" class="font card-desc">退出会话永久递增访问代次并撤出摘要索引，即使重新开启旧冻结引用也永不复活</text>
+
+  <!-- Arrows Left -->
+  <path d="M 240 306 L 240 322" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 596 306 L 596 322" fill="none" stroke="#9333ea" stroke-width="2.6" marker-end="url(#arr-purple)"/>
+  <path d="M 406 404 L 426 404" fill="none" stroke="#ea580c" stroke-width="2.4" marker-end="url(#arr-orange)"/>
+  <path d="M 240 482 L 240 500" fill="none" stroke="#16a34a" stroke-width="2.6" marker-end="url(#arr-green)"/>
+  <path d="M 596 482 L 596 500" fill="none" stroke="#16a34a" stroke-width="2.6" marker-end="url(#arr-green)"/>
+  <path d="M 418 626 L 418 644" fill="none" stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Arrows Right -->
+  <path d="M 1182 314 L 1182 330" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 1182 460 L 1182 476" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 1182 606 L 1182 622" fill="none" stroke="#9333ea" stroke-width="2.6" marker-end="url(#arr-purple)"/>
+  <path d="M 1182 726 L 1182 742" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+
+  <!-- Legend -->
+  <line x1="60" y1="872" x2="96" y2="872" stroke="#ea580c" stroke-width="3"/>
+  <text x="106" y="878" class="font legend">索引发布与提炼流程</text>
+  <line x1="296" y1="872" x2="332" y2="872" stroke="#16a34a" stroke-width="3"/>
+  <text x="342" y="878" class="font legend">SQLite 发布指针与向量同步</text>
+  <line x1="576" y1="872" x2="612" y2="872" stroke="#2563eb" stroke-width="3"/>
+  <text x="622" y="878" class="font legend">固定版本 RRF 检索与回溯校验</text>
+  <line x1="876" y1="872" x2="912" y2="872" stroke="#9333ea" stroke-width="3"/>
+  <text x="922" y="878" class="font legend">OCR 补录与撤回/撤销保护</text>
+</svg>

@@ -64,9 +64,17 @@ def test_version_descriptor_and_app_version_payload(tmp_path, monkeypatch):
 
 
 def test_bump_version_script_show_and_dry_run():
+    import tomllib
     script = Path(__file__).resolve().parents[3] / 'scripts/bump_version.py'
+    pyproject = Path(__file__).resolve().parents[2] / 'pyproject.toml'
+    current = str(tomllib.loads(pyproject.read_text(encoding='utf-8'))['project']['version'])
+    major, minor, patch = (int(p) for p in current.split('.'))
+    next_patch = f'{major}.{minor}.{patch + 1}'
+
     show = subprocess.run([sys.executable, str(script), '--show'], capture_output=True, text=True, check=True)
-    assert '一致性检查通过: 0.0.1' in show.stdout
+    assert f'一致性检查通过: {current}' in show.stdout
+    assert 'desktop/package.json:' in show.stdout
     dry = subprocess.run([sys.executable, str(script), '--patch', '--dry-run'], capture_output=True, text=True, check=True)
-    assert '[dry-run] 将更新 api/pyproject.toml -> 0.0.2' in dry.stdout
+    assert f'[dry-run] 将更新 api/pyproject.toml -> {next_patch}' in dry.stdout
+    assert f'[dry-run] 将更新 desktop/package.json -> {next_patch}' in dry.stdout
 

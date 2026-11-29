@@ -155,10 +155,30 @@ def test_read_document_enforces_scope_and_plan_mode(tmp_path):
         (fx.root / "blob.bin").write_bytes(b"\x00\x01\x02\x03")
         assert not (await tool.read_document("blob.bin")).success
 
-        # PlanModeGuard 必须放行 read_document
+        # PlanModeGuard 必须放行 read_document 以及 search_skills / 知识检索只读工具
+        from app.domain.services.run_budget import FinalizeGuard
+
         guard = PlanModeGuard(enabled=True)
         inv = ToolInvocation(call_id="c1", function_name="read_document", raw_arguments='{"filepath":"note.pdf"}', tool=tool)
         assert await guard(inv) is None
+        for fn, tk in (("search_skills", "skill"), ("memory_list", "memory"),
+                       ("knowledge_search", "knowledge"), ("knowledge_read", "knowledge")):
+            allowed_inv = ToolInvocation(
+                call_id=f"c-{fn}",
+                function_name=fn,
+                raw_arguments="{}",
+                tool=type("_Tk", (), {"name": tk})(),
+            )
+            assert await guard(allowed_inv) is None
+
+        # FinalizeGuard 必须放行 read_document 与 search_skills
+        fin = FinalizeGuard()
+        fin.enabled = True
+        assert await fin(inv) is None
+        assert await fin(ToolInvocation(
+            call_id="c-fin-skill", function_name="search_skills", raw_arguments="{}",
+            tool=type("_Tk", (), {"name": "skill"})(),
+        )) is None
 
         # 对照：普通写工具在 PlanMode 仍被拒绝
         write_inv = ToolInvocation(call_id="c2", function_name="write_file", raw_arguments="{}", tool=tool)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "跨端契约演进"
+  short_description: "维护 Pydantic → JSON Schema/OpenAPI → TypeScript → Rust deny_unknown_fields 与 UI 事件投影一致性"
+  default_prompt: "使用 $evolve-contracts，按 Pydantic 源头 → contracts 生成校验 → Rust contract.rs → UI 事件投影顺序推进跨端契约变更，并跑通四端门禁。"

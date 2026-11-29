@@ -1,4 +1,4 @@
 interface:
-  display_name: "技术图配图"
-  short_description: "选择技术图类型与格式，使用 Fireworks Tech Graph 制作并校验交付"
-  default_prompt: "使用 $draw-tech-diagrams，结合目标项目约定选择图类、格式与视觉参数，通过 Fireworks Tech Graph 制作并完成结构、渲染和图文一致性检查。"
+  display_name: "技术图设计与审计"
+  short_description: "选定图类与信息层级，制作 SVG 并通过静态结构校验与 Playwright Chromium 中文渲染目视闭环"
+  default_prompt: "使用 $draw-tech-diagrams，结合目标项目制图约定制作或重绘 SVG 技术图，并运行 audit_and_render_svg.py 到临时目录完成中文排版与构图目视核验。"

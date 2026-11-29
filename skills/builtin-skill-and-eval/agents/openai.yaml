@@ -1,0 +1,4 @@
+interface:
+  display_name: "内置 Skill 与评测演进"
+  short_description: "管理内置底座/预设、保护 KV-Cache 前缀预算与纯内存 suite-v2 评测同步，严防个案污染与误跑付费评测"
+  default_prompt: "使用 $builtin-skill-and-eval，核对内置 Skill 预设注册与 KV-Cache 预算、同步 suite-v2 纯内存夹具与双端分值，并完成离线评测测试验证。"

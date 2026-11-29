@@ -11,6 +11,7 @@ from app.domain.models.tool_result import ToolResult
 from app.domain.services.flows.tool_pipeline import ToolInvocation
 
 PLAN_MODE_ALLOWED: Dict[str, str] = {
+    "search_skills": "skill",
     "load_skill": "skill",
     "read_skill_resource": "skill",
     "read_file": "file",
@@ -18,6 +19,9 @@ PLAN_MODE_ALLOWED: Dict[str, str] = {
     "search_in_file": "file",
     "find_files": "file",
     "list_dir": "file",
+    "memory_list": "memory",
+    "knowledge_search": "knowledge",
+    "knowledge_read": "knowledge",
     "search_web": "search",
     "web_fetch": "web",
     "browser_view": "browser",

@@ -532,5 +532,76 @@ def test_execution_profile_pruning_two_tier_catalog_and_reasoning_event(tmp_path
     with_database(tmp_path, scenario)
 
 
+def test_dialogue_profile_skips_shell_and_browser_initialization(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.domain.models.capability import Capability, CapabilityStatus
+    from app.domain.services.prompts.system import RuntimeEnvironment
+    from app.infrastructure.external.execution import runtime as exec_runtime
+
+    async def scenario(uow_factory, read_factory, database):
+        s = _build_skill_service(database, tmp_path)
+        await s.initialize()
+        async with uow_factory() as uow:
+            await uow.workspace.add(Workspace(id="ws-dlg", name="工作区"))
+        sessions = SessionService(uow_factory, read_uow_factory=read_factory, skills=s)
+        session_obj = await sessions.create_session(
+            workspace_id="ws-dlg",
+            active_preset_id="preset-emotional-support",
+        )
+        ledger = RunLedger(uow_factory, MemoryNotifier())
+        started = await ledger.start(session_obj.id)
+
+        svc = AgentService.__new__(AgentService)
+        svc._uow_factory = uow_factory
+        svc._reader = read_factory
+        svc._ledger = ledger
+        svc._skills = s
+        svc._agent_config = AgentConfig()
+        svc._mcp_config = MCPConfig()
+        svc._a2a_config = A2AConfig()
+        svc._tool_policy = None
+        svc._file_storage = None
+        svc._search_engine = None
+        wd = SimpleNamespace(tmp=tmp_path, path=tmp_path, outputs=tmp_path / "outputs")
+        svc._workdir = AsyncMock(return_value=wd)
+        svc._run_files = AsyncMock(return_value=SimpleNamespace(workdir=wd, scope=object()))
+        svc._environment = AsyncMock(return_value=RuntimeEnvironment(
+            platform="macOS",
+            workdir=str(tmp_path),
+            uploads=str(tmp_path / "uploads"),
+            capabilities={
+                Capability.FILE_ACCESS: CapabilityStatus.available(Capability.FILE_ACCESS),
+                Capability.LOCAL_COMMAND: CapabilityStatus.available(Capability.LOCAL_COMMAND),
+                Capability.BROWSER: CapabilityStatus.available(Capability.BROWSER),
+            },
+        ))
+        svc._llm_for_run = AsyncMock(return_value=ScriptedLLM([text("ok")]))
+        svc._task_cls = SimpleNamespace(create=lambda task_runner: task_runner)
+
+        shell_calls = []
+        browser_calls = []
+
+        async def fail_open_shell(**_kw):
+            shell_calls.append(True)
+            raise AssertionError("dialogue 轮廓不应调用 open_shell")
+
+        async def fail_open_browser(**_kw):
+            browser_calls.append(True)
+            raise AssertionError("dialogue 轮廓不应调用 open_browser_session")
+
+        async def fake_browser_available():
+            return True, None, None
+
+        monkeypatch.setattr(exec_runtime, "open_shell", fail_open_shell)
+        monkeypatch.setattr(exec_runtime, "open_browser_session", fail_open_browser)
+        monkeypatch.setattr(exec_runtime, "browser_available", fake_browser_available)
+
+        runner = await svc._create_task(session_obj, started.id, None)
+        assert not shell_calls and not browser_calls
+        assert runner._flow._execution_profile == "dialogue"
+
+    with_database(tmp_path, scenario)
+
+
 async def _collect(agen):
     return [item async for item in agen]

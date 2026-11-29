@@ -1,0 +1,4 @@
+interface:
+  display_name: "发版与整包构建门禁"
+  short_description: "统一升版与锁校验、四端自动化全量门禁、Apple Silicon .app 冻结打包与深度验签"
+  default_prompt: "使用 $release-and-bundle-gate，核对版本号与 package_identity、运行四端全量自动化验证并完成 Apple Silicon .app 打包与 codesign 深度验签。"

@@ -45,7 +45,7 @@
 | 每个模型的思考档位 | 上限 8 个；档位名 1–32 个字符，仅含字母、数字、`_`、`.`、`-`，不得为 `enabled` 或 `disabled` | [llm_endpoints.py](../ray_agent/api/app/domain/models/llm_endpoints.py) 的 `MAX_REASONING_EFFORTS`、`EffortId`、`RESERVED_EFFORTS` |
 | 模型 ID | 1–128 个字符，不含空白 | [llm_endpoints.py](../ray_agent/api/app/domain/models/llm_endpoints.py) 的 `ModelId` |
 | 提供商名称 | 1–64 个字符，仅含字母、数字、`_`、`-` | [model_connections.py](../ray_agent/api/app/infrastructure/external/llm/model_connections.py) 的 `PROVIDER_NAME_PATTERN` |
-| 单价 | 每百万 Token 0 至 1000000 美元，最多八位小数；缺失时金额留空 | [llm_endpoints.py](../ray_agent/api/app/domain/models/llm_endpoints.py) 的 `Rate` |
+| 单价 | 每百万 Token 0 至 1000000 美元或人民币（支持 `USD` / `CNY`），最多八位小数；缺失时金额留空 | [llm_endpoints.py](../ray_agent/api/app/domain/models/llm_endpoints.py) 的 `Rate`、`TokenRates` |
 
 ## 请求预算、压缩与结果
 
@@ -61,7 +61,8 @@
 | 压缩水位 | 默认可用输入上限的 75%，配置允许大于 0 且不超过 1 | `AgentConfig.compact_watermark` |
 | 压缩保留轮数 | 默认 3，允许 1–20；保留区过大时减到 1 | `compact_keep_turns` |
 | 近期保留区目标 | 系统提示、工具声明及近期保留区不超过压缩水位的 60%；不足时减少保留轮数，最后一轮仍保留 | [compactor.py](../ray_agent/api/app/domain/services/context/compactor.py) 的 `KEPT_WATERMARK_SHARE` |
-| 普通水位压缩最小收益 | 可摘要历史减去原文重注入成本的估算，不少于可用输入上限的 15%；强制及手动压缩不使用该门槛 | [compaction.py](../ray_agent/api/app/domain/services/context/compaction.py) 的 `MIN_GAIN_RATIO` |
+| 普通水位压缩最小收益 | 可摘要历史减去原文重注入成本的估算，不少于可用输入上限的 15%；强制压缩、手动压缩或总占用已达可用上限 90% 时不使用该门槛 | [compaction.py](../ray_agent/api/app/domain/services/context/compaction.py) 的 `MIN_GAIN_RATIO`、[agent_loop.py](../ray_agent/api/app/domain/services/flows/agent_loop.py) |
+| 当前轮大结果兜底折叠 | 跨轮压缩后仍超限时，对末轮大于 220 tokens 的工具结果最多执行 2 轮按比例折叠 | [compaction.py](../ray_agent/api/app/domain/services/context/compaction.py) 的 `fold_oversized_tool_results()`、`agent_loop.py` |
 | 摘要请求单条材料 | 助手正文、调用参数及工具正文各按 2000 字符裁剪；用户正文 4000，旧摘要 12000；保留首部 75% 与尾部 25% | `ENTRY_MAX_CHARS`、`USER_ENTRY_MAX_CHARS`、`_clip()` |
 | 重新注入的用户原文 | 总计 16000 字符，从最近向前整条选取，遇超额停止 | `compact_user_chars`、`select_reinjection()` |
 | 单条工具结果 | 8000 字符，超出写入会话工作目录并给首尾预览 | `tool_result_max_chars` |
@@ -81,7 +82,7 @@
 | 连接 | 写连接 1 个；读连接 4 个，`SQLITE_READ_POOL_SIZE`；取连接最多等待 30 秒 | `sqlite.py` |
 | 后台任务 | 同时执行 2 个，`BACKGROUND_JOB_CONCURRENCY`；无唤醒时每 30 秒检查一次，`BACKGROUND_JOB_POLL_SECONDS` | [background_jobs.py](../ray_agent/api/app/application/services/background_jobs.py)、`core/config.py` |
 | 周期回收 | 启动时及每 30 秒回收过期 skill 包与临时图 | [app/main.py](../ray_agent/api/app/main.py) |
-| 关闭等待 | 受理后未登记的启动最多等 10 秒；运行任务收尾最多等 20 秒 | `app/main.py` |
+| 关闭等待 | 受理后未登记的启动最多等 4 秒；运行任务收尾最多等 8 秒（与 5 秒 HTTP 收尾共同嵌套在 20 秒核心自退和 25 秒宿主等待之内） | `app/main.py` 的 `PENDING_START_STOP_SECONDS`、`RUN_STOP_SECONDS` |
 | 停止后等待协程 | 10 秒；也是工作区写入租约确认写入者已退出的期限，期限内未确认租约转为阻止状态，等用户重试收尾 | [agent_task_runner.py](../ray_agent/api/app/domain/services/agent_task_runner.py) 的 `STOP_SETTLE_SECONDS` |
 
 ## 工作区文件夹与文件访问
@@ -214,8 +215,8 @@
 | 显式知识引用 | 同一运行最多 8 条，供模型读取的片段总预算 4000 字符，每条最多 500 字符 | [retrieval.py](../ray_agent/api/app/domain/models/retrieval.py) 的 `EXPLICIT_REFERENCE_LIMIT`、`EXPLICIT_REFERENCE_CHARS` |
 | Embedding 编码指纹／维度／上限 | `e5-small-onnx-v2`；384 维；512 tokens；批大小 8 | [semantic_index.py](../ray_agent/api/app/domain/models/semantic_index.py) 的 `EMBEDDING_*` |
 | RRF 融合 | `k=60`；向量候选最多 40；语义写入批 32 | `RRF_K`、`VECTOR_SEARCH_LIMIT`、`SEMANTIC_INDEX_CHUNK_BATCH` |
-| 组件身份 | `embedding-e5`、`ocr` | 同文件；清单 [component_manifest.json](../ray_agent/api/resources/component_manifest.json) |
-| LanceDB 路径 | `<data_root>/indexes/lancedb/<workspace_id>/<embedding_config>/` | [lancedb_store.py](../ray_agent/api/app/infrastructure/external/vector_store/lancedb_store.py)、[paths.py](../ray_agent/api/core/paths.py) 的 `indexes` |
+| 组件身份 | `browser-chromium`、`ocr`、`embedding-e5`、`whisper-asr` | [component_manifest.json](../ray_agent/api/resources/component_manifest.json) |
+| LanceDB 路径 | `<data_root>/indexes/lancedb/<workspace_id>/<embedding_config>-<组件目录名 sha256 前16位>/`（内含 `chunks` 表） | [semantic_index_service.py](../ray_agent/api/app/application/services/semantic_index_service.py)、[lancedb_store.py](../ray_agent/api/app/infrastructure/external/vector_store/lancedb_store.py)、[paths.py](../ray_agent/api/core/paths.py) 的 `indexes` |
 | 索引重扫 | 与文件夹兜底重扫同间隔（默认 30 秒） | [document_index_scheduler.py](../ray_agent/api/app/application/services/document_index_scheduler.py)、`workspace_rescan_seconds` |
 | 自动提炼 | 每次最多提出 5 条候选、最多落地 8 条；每条候选判定时参考最多 5 条相似活动条目 | [memory_extractor.py](../ray_agent/api/app/application/services/memory_extractor.py) 的 `PROPOSE_MAX_FACTS`、[memory_service.py](../ray_agent/api/app/application/services/memory_service.py) 的 `EXTRACTION_MAX_ITEMS`、[memory_jobs.py](../ray_agent/api/app/application/services/memory_jobs.py) 的 `SIMILAR_LIMIT` |
 | 提炼与判定请求 | 输出上限 800，温度 0.1，请求超时 30 秒，调用等待 35 秒；用量单独记录 | `memory_extractor.py` 的 `LLMMemoryExtractor` |
@@ -301,7 +302,7 @@ API 设置来自 `core/config.py`，环境变量使用对应大写名称；正�
 | 市场简介 | 并发 4，缓存 512 项，每批最多 12 个条目，简介保留 420 字符 | `skill_market_description_concurrency`、`skill_market_description_cache_entries`、市场摘要接口与解析器 |
 | 设置导入 | 请求等待 120 秒，处理中每 1.5 秒查询原操作 | skill 客户端及设置组件 |
 
-提高 API 文件限额时同时核对沙箱的独立硬边界；不会自动扩大沙箱接收范围。导入操作和版本元数据可供查询，回收文件不删除历史操作记录。
+导入操作和版本元数据可供查询，回收文件不删除历史操作记录。
 
 ## 用量与语音
 
@@ -310,7 +311,7 @@ API 设置来自 `core/config.py`，环境变量使用对应大写名称；正�
 | 用量预设 | 今天、24 小时、近 3／7／30／90 天 | [用量查询](../ray_agent/api/app/application/services/usage_service.py) |
 | 日历与自定义可选范围 | 含当天的 13 周，起止为本机整点，结束不含，整日可选至次日零点 | 同上 |
 | 自定义时间桶 | 两天内按小时，八天内每 3 小时，其余按天 | 同上 |
-| 费用精度与偏好默认值 | 十亿分之一美元，对话显示开启，语音方式未选择 | [计价](../ray_agent/api/app/domain/services/usage_pricing.py)、[偏好](../ray_agent/api/app/domain/models/usage.py) |
+| 费用精度、币种与倍率 | 十亿分之一美元或人民币（`cost_nano_usd` / `cost_nano_cny`），OpenAI `service_tier` 倍率（`priority`/`fast` 2×、`batch`/`flex` 0.5×），DeepSeek UTC 工作日峰谷（非高峰 0.5×）；对话显示开启，语音方式未选择 | [计价](../ray_agent/api/app/domain/services/usage_pricing.py)、[偏好](../ray_agent/api/app/domain/models/usage.py) |
 | 大小、时长、格式 | 8 MiB、120 秒、16 kHz 单声道 16 位 PCM WAV | [语音契约](../ray_agent/api/app/domain/models/voice.py)、[转写校验](../ray_agent/api/app/application/services/transcription_service.py) |
 | 等待期限 | 本机和 DeepSeek 转写均为 135 秒 | [本机适配](../ray_agent/api/app/infrastructure/external/voice/whisper.py)、[DeepSeek 接入](../ray_agent/api/app/infrastructure/external/llm/deepseek_asr.py) |
 | 本机转写组件 | macOS 14 为构建目标，要求 arm64。同时处理一笔，模型下载 190085487 字节 | [本机适配](../ray_agent/api/app/infrastructure/external/voice/whisper.py)、[组件清单](../ray_agent/api/resources/component_manifest.json) |

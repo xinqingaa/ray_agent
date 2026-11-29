@@ -106,7 +106,7 @@ for package in (
 
 for base in ('alembic', 'app/builtin_skills', 'resources'):
     for path in sorted((ROOT / base).rglob('*')):
-        if path.is_file() and '__pycache__' not in path.parts:
+        if path.is_file() and '__pycache__' not in path.parts and path != ROOT / 'resources/package_identity.json':
             datas.append((str(path), str(path.parent.relative_to(ROOT))))
 
 a = Analysis(

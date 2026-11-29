@@ -502,41 +502,6 @@ class AgentService:
         if run_files is not None:
             workdir = run_files.workdir
         environment = await self._environment(workdir, run_files, session.workspace_id)
-        shell = None
-        browser = None
-        browser_session = None
-        if environment.available(Capability.LOCAL_COMMAND) and run_files is not None and run_files.scope is not None:
-            try:
-                from app.application.services.execution_leases import ShellWriteLease
-                from app.application.services.shell_changes import ShellChanges
-                shell_lease = ShellWriteLease(getattr(self, '_write_leases', None), session.workspace_id, session.id, run_id,
-                                              changes=ShellChanges(self._uow_factory, self._reader), scope=run_files.scope)
-                shell = await open_shell(
-                    files=run_files.scope, session_id=session.id, run_id=run_id,
-                    before_start=shell_lease.acquire, on_idle=shell_lease.release_idle, on_close=shell_lease.settle)
-            except Exception:
-                logger.exception("装配本机 Shell 失败，本次运行不提供 Shell 工具")
-                shell = None
-        if environment.available(Capability.BROWSER):
-            ok, _reason, _detail = await browser_available()
-            if ok:
-                try:
-                    download = workdir.tmp if workdir is not None else None
-                    browser_session = await open_browser_session(
-                        workspace_id=session.workspace_id, run_id=run_id,
-                        session_id=session.id,
-                        download_dir=download,
-                    )
-                    browser = await browser_session.browser()
-                except Exception:
-                    logger.exception("装配浏览器会话失败，本次运行不提供浏览器工具")
-                    browser_session = None
-                    browser = None
-        owner = ProcessOwner(session_id=session.id, run_id=run_id)
-
-        async def _register_mcp(pid: int):
-            await register_external_pid(pid, owner)
-
         from app.application.services.skill_runtime import SkillRuntime
         preset_preload_ids: list[str] = []
         preset_instruction, execution_profile = (None, "default")
@@ -558,6 +523,41 @@ class AgentService:
                 preset_instruction, execution_profile = await self._skills.preset_system_instruction(preset_id_for_run)
                 if preset_instruction:
                     system_preset_id = preset_id_for_run
+        shell = None
+        browser = None
+        browser_session = None
+        if execution_profile != "dialogue" and environment.available(Capability.LOCAL_COMMAND) and run_files is not None and run_files.scope is not None:
+            try:
+                from app.application.services.execution_leases import ShellWriteLease
+                from app.application.services.shell_changes import ShellChanges
+                shell_lease = ShellWriteLease(getattr(self, '_write_leases', None), session.workspace_id, session.id, run_id,
+                                              changes=ShellChanges(self._uow_factory, self._reader), scope=run_files.scope)
+                shell = await open_shell(
+                    files=run_files.scope, session_id=session.id, run_id=run_id,
+                    before_start=shell_lease.acquire, on_idle=shell_lease.release_idle, on_close=shell_lease.settle)
+            except Exception:
+                logger.exception("装配本机 Shell 失败，本次运行不提供 Shell 工具")
+                shell = None
+        if execution_profile != "dialogue" and environment.available(Capability.BROWSER):
+            ok, _reason, _detail = await browser_available()
+            if ok:
+                try:
+                    download = workdir.tmp if workdir is not None else None
+                    browser_session = await open_browser_session(
+                        workspace_id=session.workspace_id, run_id=run_id,
+                        session_id=session.id,
+                        download_dir=download,
+                    )
+                    browser = await browser_session.browser()
+                except Exception:
+                    logger.exception("装配浏览器会话失败，本次运行不提供浏览器工具")
+                    browser_session = None
+                    browser = None
+        owner = ProcessOwner(session_id=session.id, run_id=run_id)
+
+        async def _register_mcp(pid: int):
+            await register_external_pid(pid, owner)
+
         skill_runtime = SkillRuntime(
             self._skills, run_id, workdir=workdir,
             workspace_id=session.workspace_id, session_id=session.id,

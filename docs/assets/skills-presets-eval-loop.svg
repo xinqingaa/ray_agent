@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img">
+  <title>RayAgent 多来源 Skill、内置预设与一核两端评测闭环</title>
+  <desc>展示 6 来源 Skill 发现、不可变内容快照、超出 12 项静态前缀渐进检索与 10 个内置包，以及桌面端与 CLI 共用的纯文件隔离评测平台、Git Tag Worktree、L1 核验与双盲/Judge 闭环。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .title { font-size: 42px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 20px; fill: #475569; }
+      .group-title { font-size: 20px; font-weight: 700; fill: #334155; }
+      .card-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .card-desc { font-size: 16px; fill: #475569; }
+      .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
+      .legend { font-size: 16px; fill: #475569; }
+    </style>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="900" fill="#fdfbf7"/>
+
+  <path d="M 48 40 Q 480 26 1160 38 L 1145 90 Q 460 78 55 92 Z" fill="#fef3c7"/>
+  <text x="64" y="78" class="font title">多来源 Skill、内置预设与一核两端评测闭环</text>
+  <text x="64" y="118" class="font subtitle">冻结内容快照保证能力不漂移；纯文件隔离评测平台通过独立侧挂核心与量化核验驱动版本演进</text>
+
+  <!-- Left: Skills & Built-in Presets -->
+  <rect x="48" y="148" width="700" height="694" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="7,5"/>
+  <text x="72" y="180" class="font group-title">一、多来源 Skill 发现、不可变快照与 10 个内置包</text>
+
+  <rect x="74" y="200" width="648" height="122" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="96" y="232" class="font card-title">1. 六类来源发现与去重（按优先级与用户偏好）</text>
+  <text x="96" y="260" class="font card-desc">工作区 → 全局 → 用户外部(Codex/Claude/Cursor) → 额外目录 → 应用库 → 内置</text>
+  <text x="96" y="284" class="font card-desc">O_NOFOLLOW + fstat 校验打包生成内容寻址快照 skills/versions/&lt;hash&gt;/</text>
+  <text x="96" y="306" class="font card-desc">外部包仅在数据根做只读快照映射，绝不向用户目录或工作区回写</text>
+
+  <rect x="74" y="342" width="648" height="148" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="96" y="374" class="font card-title">2. 10 个随包内置包（内核不入侵业务个案）</text>
+  <text x="96" y="402" class="font card-desc">· 系统入口：find-skills · 3 项底座：research / presentation / critique</text>
+  <text x="96" y="426" class="font card-desc">· 工作区预设：preset-ppt / preset-excel / preset-web-tool（任务轮廓）</text>
+  <text x="96" y="450" class="font card-desc">· 轻量与对话预设：doc-brief / interview / emotional-support</text>
+  <text x="96" y="474" class="font card-desc">  激活预设进 &lt;active_preset&gt;（并去重），depends_on 底座自动预加载</text>
+
+  <rect x="74" y="510" width="648" height="146" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
+  <text x="96" y="542" class="font card-title">3. 运行装配与超 12 项两层渐进发现</text>
+  <text x="96" y="570" class="font card-desc">消息受理事务冻结目录与版本引用；显式选择在业务决策前按版本激活</text>
+  <text x="96" y="594" class="font card-desc">纳入超 12 项时，前缀仅保留固定静态顺序条目以护住 KV-Cache</text>
+  <text x="96" y="618" class="font card-desc">其余由模型按需调用 search_skills（jieba 分词）召回再 load_skill 激活</text>
+  <text x="96" y="640" class="font card-desc">无附属文件时动态隐藏 read_skill_resource，无命令环境隐藏 prepare_skill_resources</text>
+
+  <rect x="74" y="676" width="648" height="146" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
+  <text x="96" y="708" class="font card-title">4. 模型能力目录、双币种账本与本机语音</text>
+  <text x="96" y="736" class="font card-desc">核心唯一持有目录；上游 /models 逐字段隔离补充（目录 / 上游 / 未确认）</text>
+  <text x="96" y="760" class="font card-desc">工具检测仅以 HTTP 400/422 判不支持；CNY/USD 双币种纳元整数精算缓存与阶梯</text>
+  <text x="96" y="784" class="font card-desc">共用 WAV 校验：Apple Silicon 本机 whisper.cpp 零费用 vs DeepSeek ASR</text>
+
+  <!-- Right: Evaluation Platform -->
+  <rect x="778" y="148" width="774" height="694" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="7,5"/>
+  <text x="802" y="180" class="font group-title">二、一核两端开发者评测平台（零耦合产品主库）</text>
+
+  <rect x="804" y="200" width="722" height="106" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
+  <text x="826" y="232" class="font card-title">1. 双前端共用 EvaluationService + 纯文件存储</text>
+  <text x="826" y="260" class="font card-desc">桌面端（/evaluation 开发者模式）与统一 CLI（python -m scripts.eval）共用同一编排</text>
+  <text x="826" y="284" class="font card-desc">批次 JSON 与 artifacts/ 落在 &lt;data_root&gt;/evaluation/，绝不打开或污染 rayagent.db</text>
+
+  <rect x="804" y="326" width="722" height="136" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
+  <text x="826" y="358" class="font card-title">2. 隔离侧挂子核心与 Git Tag Worktree 池</text>
+  <text x="826" y="386" class="font card-desc">经 stdin/stdout 拉起独立被测子核心（关宿主外部 Skill，对齐双方窗口与采样基线）</text>
+  <text x="826" y="410" class="font card-desc">子核心临时根走 /tmp/ray-eval-*，工作区走 Caches/eval-workspaces 避开路径拦截</text>
+  <text x="826" y="434" class="font card-desc">开发态 git_tag 检出受管 worktree 池（剥离自包版本号哈希直接复用 .venv）</text>
+
+  <rect x="804" y="482" width="722" height="114" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="826" y="514" class="font card-title">3. suite-v2 黄金套件（5 组 14 题 · 100 分）与内存夹具</text>
+  <text x="826" y="542" class="font card-desc">全部脏表/混合 PDF/模板 PPTX/合成 Skill 纯内存确定性生成（零二进制进 Git）</text>
+  <text x="826" y="566" class="font card-desc">支持单侧、已存批次复用、git_tag、双模型、preset_ablation 五种模式，奇偶轮交错</text>
+
+  <rect x="804" y="616" width="722" height="206" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.3"/>
+  <text x="826" y="648" class="font card-title">4. L1 确定性核验 + 防偷看双盲人工 + 对调 Judge</text>
+  <text x="826" y="676" class="font card-desc">· L1 核验：openpyxl/pptx/pypdf/回环 200 探测/假 HOME 越界/KV-Cache/压缩断言</text>
+  <text x="826" y="700" class="font card-desc">· 盲评防偷看：服务端在未揭盲前抹除所有响应中的 resolved_winner 字段</text>
+  <text x="826" y="724" class="font card-desc">· 可选 LLM-as-Judge：双边对照正反交换位置跑两次，结论矛盾强制判平局，不盖过 L1</text>
+  <text x="826" y="750" class="font card-desc">· 交付件预览经独立 eval_artifact 只读通道与短期票据放行，隔离主应用内容对象</text>
+  <text x="826" y="778" class="font card-desc">（注意：git_tag 仅源码开发态可用；付费模型实测只按用户明确授权执行）</text>
+
+  <!-- Arrows -->
+  <path d="M 398 322 L 398 338" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 398 490 L 398 506" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 398 656 L 398 672" fill="none" stroke="#9333ea" stroke-width="2.6" marker-end="url(#arr-purple)"/>
+
+  <path d="M 1165 306 L 1165 322" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <path d="M 1165 462 L 1165 478" fill="none" stroke="#16a34a" stroke-width="2.6" marker-end="url(#arr-green)"/>
+  <path d="M 1165 596 L 1165 612" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+
+  <!-- Cross link: Preset/Skill verified by Eval -->
+  <path d="M 722 416 L 762 416 L 762 539 L 800 539" fill="none" stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
+  <text x="726" y="404" class="font edge-label">消融评测</text>
+
+  <!-- Legend -->
+  <line x1="60" y1="872" x2="96" y2="872" stroke="#ea580c" stroke-width="3"/>
+  <text x="106" y="878" class="font legend">发现、装配与评测执行链路</text>
+  <line x1="336" y1="872" x2="372" y2="872" stroke="#2563eb" stroke-width="3"/>
+  <text x="382" y="878" class="font legend">预设与缓存稳定性量化验证</text>
+  <line x1="626" y1="872" x2="662" y2="872" stroke="#16a34a" stroke-width="3"/>
+  <text x="672" y="878" class="font legend">内置底座协作与黄金夹具生成</text>
+  <line x1="924" y1="872" x2="960" y2="872" stroke="#9333ea" stroke-width="3"/>
+  <text x="970" y="878" class="font legend">目录探测、计费语音与隔离环境</text>
+</svg>

@@ -22,9 +22,11 @@ BUDGET_FINALIZE_MARK = "已进入收尾"
 BUDGET_DENIED_PREFIX = "收尾阶段不执行"
 
 FINALIZE_ALLOWED: Dict[str, str] = {
+    "search_skills": "skill",
     "load_skill": "skill",
     "read_skill_resource": "skill",
     "read_file": "file",
+    "read_document": "file",
     "search_in_file": "file",
     "find_files": "file",
     "list_dir": "file",

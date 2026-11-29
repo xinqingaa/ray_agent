@@ -1,6 +1,6 @@
 # RayAgent UI 开发指南
 
-共享界面使用 Vite、React、React Router、TypeScript、Tailwind CSS 和 Radix UI，运行在桌面宿主的 WebView 中，消费核心数据与事件。用户流程见[产品说明](../../docs/product.md)，设计规则见 [DESIGN.md](DESIGN.md)，整体数据与资源归属见[架构说明](../../docs/architecture.md)，宿主与运行方式见[桌面开发指南](../desktop/README.md)。本指南维护开发、数据契约及检查入口，命令仅提供运行入口，不表示已经通过。
+共享界面使用 Vite、React、React Router、TypeScript、Tailwind CSS 和 Radix UI，运行在桌面宿主的 WebView 中，消费核心数据与事件。系统流程见[全景概览](../../docs/overview.md)，设计规则见 [DESIGN.md](DESIGN.md)，整体数据与资源归属见[架构说明](../../docs/architecture.md)，宿主与运行方式见[桌面开发指南](../desktop/README.md)。本指南维护开发、数据契约及检查入口，命令仅提供运行入口，不表示已经通过。
 
 ## 安装与启动
 
@@ -96,7 +96,7 @@ pnpm install --frozen-lockfile
 
 输入区可以粘贴图片，图文混合粘贴保留文字；图片只显示缩略图，悬浮或键盘聚焦时显示预览和移除按钮，触屏保留按钮。图片名称与大小放在共用大预览中。文字高度按内容、宽度、字号和视口重新计算，达到上限后内部滚动；Enter 发送，Shift + Enter 换行，兼容 Alt + Enter。独立首页恢复草稿后聚焦一次，会话沿用主动聚焦入口。图片发送固定使用 `image_mode=auto`，不依赖模型目录加载、不显示视觉能力提示；后端按本次实际模型组织像素或文件材料。旧请求与发送恢复仍兼容 `files`，恢复旧草稿后新提交使用自动方式。API/UI 需一起更新。
 
-附件与交付文件共用预览接口和查看器，按资源版本处理分页及异步归属。格式能力见 [产品说明](../../docs/product.md#文件预览)，点击、下载、焦点与缩放交互见 [UI 设计说明](DESIGN.md#文件与图片阅读)，预算见 [运行参数与限额](../../docs/limits.md)。
+附件与交付文件共用预览接口和查看器，按资源版本处理分页及异步归属。格式与预览边界见[应用内预览边界](../../docs/deep-dive/harness-and-guards.md#4-应用内文件预览与-web-项目预览register_preview)，点击、下载、焦点与缩放交互见 [UI 设计说明](DESIGN.md#文件与图片阅读)，预算见 [运行参数与限额](../../docs/limits.md)。
 
 ## 设计与主题
 
@@ -208,3 +208,30 @@ node scripts/check-workbench-recovery.cjs
 独立 Skill 页从全局轨道进入，设置提供跳转。进入时带入当前工作区，顶栏可选择全局或指定工作区。来源侧栏显示计数和待处理事项。状态筛选使用搜索下方的分段控件。「管理来源」弹框承载组与目录开关，组停用时显示目录生效状态。来源筛选按该组呈现条目状态，「全部」使用核心返回的实际生效来源。「扫描问题」弹框汇总问题并按需展示详情，开关和扫描沿用现有核心接口。已安装行使用带状态色的三态菜单，市场用等高卡片展示榜单、搜索、简介与安装落点，并为整页分批补取简介。简介请求失败可重试，旧核心缺少接口时显示版本提示。手动添加的三种方式在同尺寸弹框内校验和预览，确认后发布到应用管理库。关闭编辑使用统一的未保存提示。导入响应未知时沿原操作查询，结果未知时同一输入重试沿用操作身份，明确失败或过期后重新获取。内置 skill 仅可查看和启停；外部引用只移除登记，不删除用户目录。输入框显式选择发送稳定 skill id 与版本。
 
 输入框把所选 skill 显示为正文开头的整段名称，`/技能名 任务`、草稿和受理读回携带 skill ID 与版本；`check-composer-images.cjs` 同时核对快捷输入、无正文保留草稿、选择恢复和相同正文不同 skill 的受理隔离。`check-skills-settings.cjs` 使用实际 skill 设置组件，替换网络、弹层宿主与 Markdown 渲染，覆盖三态更新失败时保留原值、只读边界、包文件阅读与迟到响应隔离、草稿排版与保留、关闭保护、安装重试及详情收尾、直接编写、本地文件分类与选入后自动打开，以及无正文 DELETE 请求头。Markdown 实际渲染、名称选中与预览、菜单的键盘跟随与鼠标独立滚动、来源切换动画、叠层焦点、窄屏布局、社区导航及文件夹、ZIP 与 Markdown 选择需在宿主窗口核对。
+
+### 新增 `scripts/check-*.cjs` 独立检查脚本模板
+
+本目录不引入 Jest/Vitest，新增检查脚本使用项目自带 TypeScript 转译加载真实 `.ts`/`.tsx` 模块，并按需要复用 [dom-env.cjs](scripts/dom-env.cjs) 或 [workspace-loader.cjs](scripts/workspace-loader.cjs) 隔离宿主与网络边界：
+
+```js
+/* eslint-disable @typescript-eslint/no-require-imports */
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const React = require('react'), {create, act} = require('react-test-renderer');
+const ts = require('typescript'), root = path.resolve(__dirname, '..'), cache = {};
+global.IS_REACT_ACT_ENVIRONMENT = true;
+// 若需完整 DOM / 选区替身：const {cleanup} = require('./dom-env.cjs');
+function load(file) {
+  if (cache[file]) return cache[file];
+  const exports = (cache[file] = {});
+  const code = ts.transpileModule(fs.readFileSync(path.join(root, 'src', file), 'utf8'), {
+    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX},
+  }).outputText;
+  new Function('require', 'exports', code)((id) => {
+    if (id === 'react' || id === 'react/jsx-runtime') return require(id);
+    if (id.startsWith('@/')) { /* 按需替换 @/lib/api/* 与基础 UI 组件替身 */ }
+    const target = id.startsWith('@/') ? id.slice(2) : path.posix.join(path.posix.dirname(file), id);
+    return load(target + (fs.existsSync(path.join(root, 'src', `${target}.ts`)) ? '.ts' : '.tsx'));
+  }, exports);
+  return exports;
+}
+```

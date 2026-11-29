@@ -1,0 +1,4 @@
+interface:
+  display_name: "工程技术文档写作"
+  short_description: "先核源码与契约，再按概览/深度拆解/速查分层写作，完成叙事铺平、证据分级与断链校验"
+  default_prompt: "使用 $write-tech-docs，先核对真实源码与测试，再按概览流畅层、深度拆解层和速查层编写或重构工程文档，铺平历史阶段痕迹并完成链接与一致性检查。"

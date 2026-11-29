@@ -1,6 +1,6 @@
 # RayAgent 桌面开发指南
 
-`ray_agent/desktop` 是 Tauri 2 原生宿主：窗口加载 `ray_agent/ui` 的共享界面，宿主拉起 Python 核心、核对握手、把接口地址与实例令牌交给界面，并负责保存文件、打开外部链接与退出流程。正式包随包分发 PyInstaller 冻结的核心。模型连接、数据位置与运行检查见[运行指南](../README.md)，实施范围见[实施工作包](../../docs/plan/implementation.md#实施状态)，代码入口见[代码地图](../../docs/code-map.md#桌面宿主与核心打包)。
+`ray_agent/desktop` 是 Tauri 2 原生宿主：窗口加载 `ray_agent/ui` 的共享界面，宿主拉起 Python 核心、核对握手、把接口地址与实例令牌交给界面，并负责保存文件、打开外部链接与退出流程。正式包随包分发 PyInstaller 冻结的核心。模型连接、数据位置与运行检查见[运行指南](../README.md)，远期分发规划见[维护与优化计划](../../PLAN.md)，代码入口见[代码地图](../../docs/code-map.md#桌面宿主与核心打包)。
 
 以下命令在 `ray_agent/desktop/` 执行，另有说明的除外。
 
@@ -60,7 +60,7 @@ pnpm run build
 
 构建叠加 [tauri.bundle.json](tauri.bundle.json)：先写 UI 构建身份并构建静态产物（`../ui/dist`），再按 [rayagent-core.spec](../api/rayagent-core.spec) 冻结核心（`../api/dist/rayagent-core/`，含 LanceDB／ONNX／OCR／OpenCV／Playwright 等隐式导入与数据文件），构建前还按固定清单准备正常 CPython 与 Node 工具运行时，再把整个 onedir 作为资源打进应用；入口离开 `_internal/` 无法运行。产物为 `target/release/bundle/macos/RayAgent.app`，`bundle.macOS.signingIdentity` 为 `-`（仅 ad-hoc，不公证），只供内部使用，不作为公开分发。
 
-产物内含：UI／核心 `build-manifest.json`、`resources/package_identity.json`（协议与 schema 兼容范围）、`resources/component_manifest.json`、`resources/tool_runtime_manifest.json`、`tool-runtime-archives/` 与 `resources/THIRD_PARTY_NOTICES.md`。正常工具解释器独立于冻结核心；Node 来自锁定 Playwright 包内的原生解释器，单独作为工具运行时校验并分发，不经 driver CLI 执行脚本。CPython 采用固定的 python-build-standalone 产物。两者均在构建时核对哈希和真实版本，缺失时冻结构建失败；运行时不借用开发机解释器。`build/`、`dist/`、`target/` 已由根 `.gitignore` 排除，不提交。
+产物内含：UI／核心 `build-manifest.json`、随包版本展示文件 `app-version.json`（供评测与打包身份对齐，不改动受严格校验的 `BuildIdentity` 握手字段）、`resources/package_identity.json`（协议与真实 schema head `0017_usage_currency` 兼容范围，`rayagent-core.spec` 在遍历 `resources/` 时显式排除顶层静态文件以避免覆盖动态生成结果）、`resources/component_manifest.json`、`resources/tool_runtime_manifest.json`、`tool-runtime-archives/` 与 `resources/THIRD_PARTY_NOTICES.md`。正常工具解释器独立于冻结核心；Node 来自锁定 Playwright 包内的原生解释器，单独作为工具运行时校验并分发，不经 driver CLI 执行脚本。CPython 采用固定的 python-build-standalone 产物。两者均在构建时核对哈希和真实版本，缺失时冻结构建失败；运行时不借用开发机解释器。`build/`、`dist/`、`target/` 已由根 `.gitignore` 排除，不提交。
 
 内置应用的麦克风用途来自 Info.plist，签名时合入录音授权项。本机转写程序和第三方许可随核心分发，语言模型通过运行组件按需安装。签名后的录音与转写走查见[运行指南](../README.md#运行检查)。
 
@@ -73,7 +73,7 @@ target/release/bundle/macos/RayAgent.app/Contents/MacOS/rayagent-desktop
 
 工具解释器以归档随包分发，避免冻结工具重写动态库路径；首次执行时校验并原子展开到数据根 `runtimes/`，实际核对版本后进入工具 PATH。核心库和工具库独立，工具环境默认禁止写字节码，普通 Python 或 Skill 脚本不会修改签名包内的缓存。验证时须从完整包经执行端口读回 Python／Node 实际版本，运行普通脚本、标准库及 Skill 资源，再重复上述验签；只做构建前版本检查或首次验签不足以证明执行后完整性。
 
-新冻结或新复制的散装 onedir 首次启动到握手约 15–40 秒（macOS 逐个检查原生库），再次约 1–2 秒；ad-hoc 签名的 `.app` 整包复制到新位置后首启仍约 1–2 秒。宿主不按热启动设握手期限，以界面“启动中”为准。带隔离属性（`com.apple.quarantine`）的首次打开需在系统设置中手动允许；另一台未装开发环境的 Mac 上的完整检查见实施状态的「待用户处理」。
+新冻结或新复制的散装 onedir 首次启动到握手约 15–40 秒（macOS 逐个检查原生库），再次约 1–2 秒；ad-hoc 签名的 `.app` 整包复制到新位置后首启仍约 1–2 秒。宿主不按热启动设握手期限，以界面“启动中”为准。带隔离属性（`com.apple.quarantine`）的首次打开需在系统设置中手动允许；跨机无开发环境的完整手验、Developer ID 公证、自动更新与 Windows 适配属于 [Post-1.0 规划](../../PLAN.md)。
 
 ## 宿主与核心的约定
 

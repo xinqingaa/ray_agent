@@ -1,7 +1,8 @@
 [project]
 name = "api"
-version = "0.0.1"
-description = "Add your description here"
+version = "1.0.0"
+description = "RayAgent local core service"
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

@@ -67,30 +67,31 @@ def _update_cargo_lock(text: str, version: str) -> str:
     return updated
 
 
-MANIFEST_SPECS = [
-    ("api/pyproject.toml", RAY_AGENT_ROOT / "api/pyproject.toml", "toml", "project"),
-    ("ui/package.json", RAY_AGENT_ROOT / "ui/package.json", "json", None),
-    ("contracts/package.json", RAY_AGENT_ROOT / "contracts/package.json", "json", None),
-    ("desktop/tauri.conf.json", RAY_AGENT_ROOT / "desktop/tauri.conf.json", "json", None),
-    ("desktop/Cargo.toml", RAY_AGENT_ROOT / "desktop/Cargo.toml", "toml", "package"),
-]
-
-LOCKFILE_SPECS = [
-    ("api/uv.lock", RAY_AGENT_ROOT / "api/uv.lock", _update_uv_lock),
-    ("desktop/Cargo.lock", RAY_AGENT_ROOT / "desktop/Cargo.lock", _update_cargo_lock),
-]
-
-
-def read_versions(root: Path = RAY_AGENT_ROOT) -> list[tuple[str, str]]:
-    specs = [
+def _manifest_specs(root: Path = RAY_AGENT_ROOT) -> list[tuple[str, Path, str, str | None]]:
+    return [
         ("api/pyproject.toml", root / "api/pyproject.toml", "toml", "project"),
         ("ui/package.json", root / "ui/package.json", "json", None),
         ("contracts/package.json", root / "contracts/package.json", "json", None),
+        ("desktop/package.json", root / "desktop/package.json", "json", None),
         ("desktop/tauri.conf.json", root / "desktop/tauri.conf.json", "json", None),
         ("desktop/Cargo.toml", root / "desktop/Cargo.toml", "toml", "package"),
     ]
+
+
+def _lockfile_specs(root: Path = RAY_AGENT_ROOT):
+    return [
+        ("api/uv.lock", root / "api/uv.lock", _update_uv_lock),
+        ("desktop/Cargo.lock", root / "desktop/Cargo.lock", _update_cargo_lock),
+    ]
+
+
+MANIFEST_SPECS = _manifest_specs()
+LOCKFILE_SPECS = _lockfile_specs()
+
+
+def read_versions(root: Path = RAY_AGENT_ROOT) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
-    for label, path, kind, section in specs:
+    for label, path, kind, section in _manifest_specs(root):
         ver = _read_json_version(path) if kind == "json" else _read_toml_package_version(path, section or "")
         rows.append((label, ver))
     return rows
@@ -117,23 +118,12 @@ def bump_semver(current: str, mode: str) -> str:
 def plan_updates(version: str, root: Path = RAY_AGENT_ROOT) -> list[tuple[str, Path, str]]:
     parse_semver(version)
     updates: list[tuple[str, Path, str]] = []
-    specs = [
-        ("api/pyproject.toml", root / "api/pyproject.toml", "toml", "project"),
-        ("ui/package.json", root / "ui/package.json", "json", None),
-        ("contracts/package.json", root / "contracts/package.json", "json", None),
-        ("desktop/tauri.conf.json", root / "desktop/tauri.conf.json", "json", None),
-        ("desktop/Cargo.toml", root / "desktop/Cargo.toml", "toml", "package"),
-    ]
-    for label, path, kind, section in specs:
+    for label, path, kind, section in _manifest_specs(root):
         raw = path.read_text(encoding="utf-8")
         new_text = _write_json_version(raw, version) if kind == "json" else _write_toml_package_version(raw, section or "", version)
         updates.append((label, path, new_text))
 
-    locks = [
-        ("api/uv.lock", root / "api/uv.lock", _update_uv_lock),
-        ("desktop/Cargo.lock", root / "desktop/Cargo.lock", _update_cargo_lock),
-    ]
-    for label, path, fn in locks:
+    for label, path, fn in _lockfile_specs(root):
         if path.is_file():
             raw = path.read_text(encoding="utf-8")
             updates.append((label, path, fn(raw, version)))
@@ -155,9 +145,9 @@ def create_release_tag(version: str, *, repo_root: Path = REPO_ROOT, dry_run: bo
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="统一管理 RayAgent 5 处清单与锁文件自包版本号")
+    parser = argparse.ArgumentParser(description="统一管理 RayAgent 6 处清单与锁文件自包版本号")
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--show", action="store_true", help="查看 5 处清单版本号与一致性")
+    group.add_argument("--show", action="store_true", help="查看 6 处清单版本号与一致性")
     group.add_argument("--set", metavar="X.Y.Z", help="将全部清单统一设置为指定 SemVer")
     group.add_argument("--patch", action="store_true", help="修订号 +1")
     group.add_argument("--minor", action="store_true", help="次版本号 +1")
@@ -180,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.tag:
         if len(unique) != 1:
-            print(f"5 处清单版本不一致 ({unique})，拒绝打 Tag", file=sys.stderr)
+            print(f"6 处清单版本不一致 ({unique})，拒绝打 Tag", file=sys.stderr)
             return 1
         try:
             tag = create_release_tag(unique[0], dry_run=args.dry_run)
@@ -200,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         target_version = args.set
     else:
         if len(unique) != 1:
-            print(f"当前 5 处清单版本不一致 ({unique})，请先用 --set 统一后再递增", file=sys.stderr)
+            print(f"当前 6 处清单版本不一致 ({unique})，请先用 --set 统一后再递增", file=sys.stderr)
             return 1
         mode = "patch" if args.patch else "minor" if args.minor else "major"
         target_version = bump_semver(unique[0], mode)

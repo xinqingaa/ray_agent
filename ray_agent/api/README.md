@@ -206,17 +206,10 @@ uv run --locked python -m pytest tests/core/test_scripted_llm.py
 
 桌面开发者评测走 `/evaluation`。独立核心通过同一任务接口承接固定用例，自带合成材料。评测核对实际交付件并将结果写入应用数据根，使用现有内容对象和预览接口保留成果。结束或取消时回收子核心，核心重启后保留已经记录的结果，中断批次由用户明确重跑。
 
-开发时，可给宿主进程设置 `RAYAGENT_EVAL_BASELINE_API`（可运行旧工作树的 API 目录，含按该版本准备的依赖与运行时），并用 `RAYAGENT_EVAL_BASELINE_LABEL` 标记旧构建。当前构建与旧版在同一模型可用时按共同支持的采样范围运行。桌面模型连接仍使用现有用户配置，基准配置不由界面接收任意可执行命令。已保存、同用例及相同模型条件的批次也可用于比较。
+开发时，可给宿主进程设置 `RAYAGENT_EVAL_BASELINE_API`（可运行旧工作树的 API 目录，含按该版本准备的依赖与运行时），并用 `RAYAGENT_EVAL_BASELINE_LABEL` 标记旧构建。当前构建与旧版在同一模型可用时按共同支持的采样范围运行。桌面模型连接仍使用现有用户配置，基准配置不由界面接收任意可执行命令。已保存、同用例及相同模型条件的批次也可用于比较。统一命令行评测入口 `uv run --locked python -m scripts.eval` 与桌面工作台共用同一 `EvaluationService` 与 `suite-v2` 套件，离线测试（列表、冒烟、导出、纯文件无主库验证与批次逻辑）如下：
 
 ```bash
-uv run --locked python -m pytest tests/core/test_evaluation.py
-```
-
-
-[scripts/eval/](scripts/eval) 通过公开 HTTP API 与 SSE 驱动完整产品，任务定义与断言以脚本为准。脚本仍按原部署编写：默认地址是开发模式的 `http://127.0.0.1:8000/api`，但请求不带实例令牌，部分检查读取沙箱文件，依赖文件、Shell 与浏览器的任务在本机执行端口接入前也无法完成；对本机核心运行前需要改写这些入口，改写前的运行结果不能作为本机核心的评测结论。离线部分（SSE 解析、指标统计、注册顺序、基线对比表）的测试不连接服务：
-
-```bash
-uv run --locked python -m pytest tests/core/test_eval_script.py
+uv run --locked python -m pytest tests/core/test_evaluation.py tests/core/test_eval_script.py
 ```
 
 ### 文件预览、交付与下载
@@ -363,7 +356,7 @@ uv run --locked python -m pytest tests/core/test_attachment_images.py tests/prot
 
 附件用例覆盖图像字节请求、历史重建、容量边界、等待与注入的规则，以及同名附件落盘；协议用例覆盖真实 MCP 夹具的所选发现和新运行器恢复。不能据此推断任意视觉资源的取消和回收路径均已覆盖。浏览器身份、焦点、隐藏根与 CDP 重连用例需设置前文 `RAY_TEST_BROWSER=1`；图像归属与过期查询在业务库上的往返见 `test_sqlite_round_trips.py`。
 
-截图的分析、交付与临时资源回收见 [Harness 视觉资源](../../docs/harness.md#浏览器动作与视觉资源)，用户图片行为见[产品说明](../../docs/product.md#发起任务与输入材料)。API 图片参数支持 `image_mode=auto` 与 `files`，分别按模型能力组织输入或只提供文件材料；`image_input_note` 记录未提供像素的原因并进入模型上下文。
+截图的分析、交付与临时资源回收见 [Harness 视觉资源](../../docs/deep-dive/harness-and-guards.md#五浏览器公开网页文档读取与应用内预览)，用户图片与任务发起见[全景概览](../../docs/overview.md#二一次任务的端到端旅程)。API 图片参数支持 `image_mode=auto` 与 `files`，分别按模型能力组织输入或只提供文件材料；`image_input_note` 记录未提供像素的原因并进入模型上下文。
 
 图片检查使用真实 PNG/GIF/EXIF 编码与实际适配层，存储、数据库、模型为替身，覆盖引用校验、请求重建、等待与注入、冻结能力、容量原因、附件放入会话工作目录时的同名处理及规则传递。这些检查不证明真实模型的识图质量或规则遵循。
 
@@ -371,7 +364,7 @@ uv run --locked python -m pytest tests/core/test_attachment_images.py tests/prot
 
 `POST /sessions/{id}/chat` 可附 `execute_plan`：`source_run_id`、`plan_id`、`source_seq`、`request_id`。仅用于普通模式确认清单；事务内校验最新可执行版本，无活动运行时原子创建运行和承接事件。相同请求返回原 run_id/seq，过期、跨会话或冲突请求返回 409；普通消息不做关键词确认。计划事件包含 `progress_state`、`review_only` 和可选 `accepted_from`；缺失状态字段时按 confirmed 兼容解读。轻量核对不增加清单版本。
 
-计划层级、范围来源、更新约束与核验收尾统一见 [Harness 计划清单](../../docs/harness.md#计划清单)及[成果交付](../../docs/harness.md#核验与成果交付)。旧结构的计划记录不自动转换或删除，排查时核对保存的事件与工具 Schema。检查入口：
+计划层级、范围来源、更新约束与核验收尾统一见 [Harness 计划清单](../../docs/deep-dive/harness-and-guards.md#三计划清单与事件驱动核对)及[成果交付](../../docs/deep-dive/harness-and-guards.md#六核验边界交付收口与已知限制)。旧结构的计划记录不自动转换或删除，排查时核对保存的事件与工具 Schema。检查入口：
 
 ```bash
 uv run --locked python -m pytest tests/core/test_staged_plan.py tests/core/test_plan_progress.py tests/core/test_agent_loop.py
@@ -389,7 +382,7 @@ RAY_TEST_BROWSER=1 uv run --locked python -m pytest tests/core/test_browser_effi
 
 ### Responses 模型通信
 
-端点的 `api_protocol` 支持 `responses` 与 `chat_completions`，缺省为 `responses`。协议编码、完整终态与错误分类见 [Harness 通信边界](../../docs/harness.md#模型通信与失败隔离)，重试及连接池参数见[运行参数](../../docs/limits.md#请求预算压缩与结果)。诊断连接失败时检查日志中的 `cause=` 异常链；只读请求重建返回适配前消息与工具，不能据此判断图像字节已发送。
+端点的 `api_protocol` 支持 `responses` 与 `chat_completions`，缺省为 `responses`。协议编码、完整终态与错误分类见[模型通信与双币种账本](../../docs/deep-dive/capabilities-models-eval.md#二模型能力目录上游探测多币种账本与语音输入)，重试及连接池参数见[运行参数](../../docs/limits.md#请求预算压缩与结果)。诊断连接失败时检查日志中的 `cause=` 异常链；只读请求重建返回适配前消息与工具，不能据此判断图像字节已发送。
 
 ```bash
 uv run --locked python -m pytest tests/core/test_responses_api.py tests/core/test_openai_stream.py tests/core/test_streaming_loop.py tests/core/test_turn_events_rebuild.py

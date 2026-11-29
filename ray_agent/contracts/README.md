@@ -1,6 +1,6 @@
 # RayAgent 契约指南
 
-`ray_agent/contracts` 保存核心契约的生成结果与生成工具。契约的唯一来源是核心（`ray_agent/api`）中的 Pydantic 模型：HTTP 接口经 FastAPI 导出 OpenAPI，事件联合类型与核心启动协议导出 JSON Schema，UI 的 TypeScript 类型由两者生成，桌面宿主的 Rust 类型用生成的 schema 与样例做对齐检查。`generated/` 下的文件都不手改。跨模块规则见[共享契约](../../docs/plan/shared-contracts.md)，各契约的定义位置与检查入口见[代码地图](../../docs/code-map.md#共享契约)。
+`ray_agent/contracts` 保存核心契约的生成结果与生成工具。契约的唯一来源是核心（`ray_agent/api`）中的 Pydantic 模型：HTTP 接口经 FastAPI 导出 OpenAPI，事件联合类型与核心启动协议导出 JSON Schema，UI 的 TypeScript 类型由两者生成，桌面宿主的 Rust 类型用生成的 schema 与样例做对齐检查。`generated/` 下的文件都不手改。整体模块边界见[架构说明](../../docs/architecture.md#api-分层)，演进流程与门禁见 [evolve-contracts](../../skills/evolve-contracts/SKILL.md)，各契约的定义位置与检查入口见[代码地图](../../docs/code-map.md#共享契约)。
 
 以下命令在 `ray_agent/contracts/` 执行，另有说明的除外。
 
