@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img">
-  <title>RayAgent 原位文件夹防逃逸、写租约与折叠撤销</title>
-  <desc>展示工作区文件夹如何通过宿主一次性授权、目录描述符 O_NOFOLLOW 限根 IO、持久化写租约与断层感知折叠撤销实现不依赖操作系统沙箱的数据安全。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 940" width="1600" height="940" role="img">
+  <title>原位文件安全、写租约与撤销链</title>
+  <desc>展示原位文件夹五步写入防线、写租约冲突即返与按写者生命周期释放的精确分流，以及具备外部篡改断层感知的折叠撤销链。</desc>
   <defs>
     <style>
       .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
-      .title { font-size: 42px; font-weight: 700; fill: #0f172a; }
-      .subtitle { font-size: 20px; fill: #475569; }
-      .group-title { font-size: 20px; font-weight: 700; fill: #334155; }
-      .card-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
-      .card-desc { font-size: 16px; fill: #475569; }
+      .title { font-size: 40px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 19px; fill: #475569; }
+      .zone-title { font-size: 20px; font-weight: 700; fill: #334155; }
+      .node-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .node-tag { font-size: 16px; fill: #475569; }
       .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
-      .legend { font-size: 16px; fill: #475569; }
+      .legend { font-size: 15px; fill: #475569; }
     </style>
     <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
@@ -29,128 +29,111 @@
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="1600" height="900" fill="#fdfbf7"/>
+  <rect x="0" y="0" width="1600" height="940" fill="#fdfbf7"/>
 
-  <path d="M 48 40 Q 480 26 1160 38 L 1145 90 Q 460 78 55 92 Z" fill="#fef3c7"/>
-  <text x="64" y="78" class="font title">原位文件夹安全：防逃逸、写租约与折叠撤销</text>
-  <text x="64" y="118" class="font subtitle">直接读写用户磁盘而非平台副本：所有入口统一经目录描述符限根、持久写租约、写前备份与版本链撤销</text>
+  <!-- Header -->
+  <path d="M 48 38 Q 430 26 880 36 L 866 86 Q 410 76 55 88 Z" fill="#fef3c7"/>
+  <text x="64" y="74" class="font title">原位文件安全、写租约与折叠撤销</text>
+  <text x="64" y="116" class="font subtitle">不依赖容器沙箱：逐级防逃逸开锁、文件夹写租约独占、写前去重留底、断层感知撤销</text>
 
-  <!-- Top Left: Host Authorization & Identity -->
-  <rect x="48" y="148" width="480" height="330" rx="22" fill="#faf8ff" stroke="#c084fc" stroke-width="2" stroke-dasharray="7,5"/>
-  <text x="72" y="180" class="font group-title">一、宿主授权与文件夹身份识别</text>
+  <!-- Top Section: 5-Stage Safe Write Pipeline -->
+  <rect x="52" y="150" width="1496" height="214" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="76" y="186" class="font zone-title">统一写入口五步防线（工具 / 界面编辑 / 上传 / 撤销全部收口至此）</text>
 
-  <rect x="74" y="200" width="428" height="122" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
-  <text x="96" y="232" class="font card-title">两步授权（WebView 零桌面路径接触）</text>
-  <text x="96" y="260" class="font card-desc">1. 原生文件夹选择器授权 + 内存 host_secret 登记</text>
-  <text x="96" y="284" class="font card-desc">2. 界面只拿一次性 grant_id 绑定或重定位工作区</text>
-  <text x="96" y="308" class="font card-desc">FolderPolicy 拒绝系统目录、主目录与嵌套工作区</text>
+  <rect x="80" y="212" width="256" height="122" rx="18" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
+  <text x="208" y="264" text-anchor="middle" class="font node-title">1. 原生目录授权</text>
+  <text x="208" y="298" text-anchor="middle" class="font node-tag">界面无绝对路径权</text>
 
-  <rect x="74" y="340" width="428" height="118" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="94" y="372" class="font card-title">身份标记与外接盘容错</text>
-  <text x="94" y="400" class="font card-desc">.rayagent/workspace.json 仅含 install_id 与 workspace_id</text>
-  <text x="94" y="424" class="font card-desc">移动认回原区；复制冲突弹窗选新/改绑；外接盘变 dev 仍认</text>
-  <text x="94" y="446" class="font card-desc">规范路径 + (st_dev, st_ino) 双锚点兜底只读文件夹</text>
+  <rect x="376" y="212" width="256" height="122" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="504" y="264" text-anchor="middle" class="font node-title">2. 逐级防逃逸开锁</text>
+  <text x="504" y="298" text-anchor="middle" class="font node-tag">锁根身份 · 禁软链与折叠</text>
 
-  <!-- Bottom Left: POSIX Root-confined IO -->
-  <rect x="48" y="504" width="480" height="336" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="7,5"/>
-  <text x="72" y="536" class="font group-title">二、目录描述符限根 IO 与 APFS 防绕过</text>
+  <rect x="672" y="212" width="256" height="122" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.6"/>
+  <text x="800" y="264" text-anchor="middle" class="font node-title">3. 持久化写租约</text>
+  <text x="800" y="298" text-anchor="middle" class="font node-tag">按文件夹独占 · 冲突不排队</text>
 
-  <rect x="74" y="556" width="428" height="132" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
-  <text x="94" y="588" class="font card-title">逐级 openat + O_NOFOLLOW</text>
-  <text x="94" y="616" class="font card-desc">进入前核对根 (st_dev, st_ino)，不轻信路径字符串</text>
-  <text x="94" y="640" class="font card-desc">每级目录 O_NOFOLLOW；文件 O_NONBLOCK 防管道卡死</text>
-  <text x="94" y="664" class="font card-desc">常量 FD 广度遍历；纯大小写重命名走两步临时中转</text>
+  <rect x="968" y="212" width="256" height="122" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="1096" y="264" text-anchor="middle" class="font node-title">4. 内容寻址写前留底</text>
+  <text x="1096" y="298" text-anchor="middle" class="font node-tag">原字节原子去重落库</text>
 
-  <rect x="74" y="704" width="428" height="116" rx="16" fill="#fef2f2" stroke="#ef4444" stroke-width="2.2"/>
-  <text x="96" y="736" class="font card-title">APFS 等价折叠黑名单（fold_name）</text>
-  <text x="96" y="764" class="font card-desc">NFKC → 剥离格式控制符 Cf → casefold → NFKC</text>
-  <text x="96" y="788" class="font card-desc">拒绝 .rayagent、.git/.hg/.svn、凭据与数据库文件读写</text>
-  <text x="96" y="810" class="font card-desc">删除使用 rename 临时名 → 复核 (dev, ino) → unlink</text>
+  <rect x="1264" y="212" width="256" height="122" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.8"/>
+  <text x="1392" y="264" text-anchor="middle" class="font node-title">5. 原位原子落盘</text>
+  <text x="1392" y="298" text-anchor="middle" class="font node-tag">校验版本并记变更账本</text>
 
-  <!-- Center: Unified Write Gate & Leases -->
-  <rect x="558" y="148" width="500" height="692" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="7,5"/>
-  <text x="582" y="180" class="font group-title">三、统一写入口（WorkspaceWriter）与租约协调</text>
+  <path d="M 336 273 L 368 273" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <path d="M 632 273 L 664 273" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <path d="M 928 273 L 960 273" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 1224 273 L 1256 273" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
 
-  <rect x="584" y="200" width="448" height="114" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="606" y="232" class="font card-title">四类写源全部收敛同一入口</text>
-  <text x="606" y="260" class="font card-desc">· Agent 文件工具（write / replace / finalize）</text>
-  <text x="606" y="284" class="font card-desc">· 附件上传放入 · 界面手动删除/重命名/建文件夹</text>
-  <text x="606" y="306" class="font card-desc">· 撤销恢复写入（source=undo，使撤销本身亦可撤）</text>
+  <!-- Bottom Left: Exact Lease Conflict & Release Semantics -->
+  <rect x="52" y="438" width="600" height="422" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="76" y="476" class="font zone-title">写租约的获取结果与释放时机</text>
 
-  <rect x="584" y="334" width="448" height="186" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.3"/>
-  <text x="606" y="366" class="font card-title">持久文件夹写租约（立即冲突不排队）</text>
-  <text x="606" y="394" class="font card-desc">每工作区至多 1 个活跃写租约（同运行可重入）</text>
-  <text x="606" y="418" class="font card-desc">他会话冲突立即返回占用者，配合租约熔断器防连撞</text>
-  <text x="606" y="444" class="font card-desc">CORE_TOOL：写入即取即放；重启扫描自动清理</text>
-  <text x="606" y="468" class="font card-desc">PROCESS（Shell）：命令树完全退出空闲时 on_idle 释放</text>
-  <text x="606" y="492" class="font card-desc">活子树跨等待保留；强停未确认转为 BLOCKED 待重试</text>
+  <!-- Conflict Branch (directly from Step 3 Lease!) -->
+  <rect x="84" y="504" width="536" height="120" rx="18" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="114" y="554" class="font node-title" fill="#991b1b">租约已被占用 → 立即返回冲突（不排队）</text>
+  <text x="114" y="590" class="font node-tag">明确告知当前占用者 · 连续撞锁触发外层熔断器</text>
 
-  <rect x="584" y="540" width="448" height="132" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.3"/>
-  <text x="606" y="572" class="font card-title">写前备份与发布（uninterrupted 执行）</text>
-  <text x="606" y="600" class="font card-desc">1. 核对数据卷可用空间（预留 64 MiB）</text>
-  <text x="606" y="624" class="font card-desc">2. 覆盖/删除前原字节按 SHA-256 存入数据根内容对象</text>
-  <text x="606" y="648" class="font card-desc">3. 发布前复核目标版本（外部改动返回 CONFLICT）</text>
+  <!-- Release Split (after acquiring lease) -->
+  <rect x="84" y="672" width="252" height="154" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="210" y="732" text-anchor="middle" class="font node-title">单次文件改写</text>
+  <text x="210" y="768" text-anchor="middle" class="font node-tag">落盘后即刻释放租约</text>
 
-  <rect x="584" y="692" width="448" height="128" rx="16" fill="#fef2f2" stroke="#ef4444" stroke-width="2"/>
-  <text x="604" y="724" class="font card-title">外部进程绕过写入口（Shell 区间观察）</text>
-  <text x="604" y="752" class="font card-desc">Shell 启动前记 (size, mtime_ns) 有界快照，退出后比对</text>
-  <text x="604" y="776" class="font card-desc">可能混入外部编辑器并发修改，无原字节备份</text>
-  <text x="604" y="800" class="font card-desc">仅展示观测差异与未知/截断提示，不伪造一键撤销</text>
+  <rect x="368" y="672" width="252" height="154" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="494" y="732" text-anchor="middle" class="font node-title">本地命令与子进程</text>
+  <text x="494" y="768" text-anchor="middle" class="font node-tag">全树清空才释放 · 留区间观测</text>
 
-  <!-- Right: Gap-Aware Per-File Undo -->
-  <rect x="1088" y="148" width="464" height="692" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="7,5"/>
-  <text x="1112" y="180" class="font group-title">四、断层感知折叠撤销（FileHistory）</text>
+  <!-- Exact causal connectors from Step 3 Lease down to Left Zone -->
+  <path d="M 756 334 L 756 392 L 352 392 L 352 496" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arr-red)"/>
+  <rect x="466" y="376" width="128" height="32" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="530" y="397" text-anchor="middle" class="font edge-label" fill="#991b1b">他者并发撞锁</text>
 
-  <rect x="1114" y="200" width="412" height="140" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="1136" y="232" class="font card-title">1. 按运行折叠与链式断层检测</text>
-  <text x="1136" y="260" class="font card-desc">将运行内同一路径多次改写折叠为「前版 → 末版」</text>
-  <text x="1136" y="284" class="font card-desc">逐段校验 prev.after.sha256 == next.before.sha256</text>
-  <text x="1136" y="308" class="font card-desc">不相连即标记 has_gap（运行期间被外部改过）</text>
-  <text x="1136" y="330" class="font card-desc">重命名作为 [DELETE(old)+CREATE(new)] 成对回退</text>
+  <!-- Release timing arrows coming from Step 5 Done / Active Lease -->
+  <path d="M 844 334 L 844 414 L 672 414 L 672 648 L 210 648 L 210 664" fill="none" stroke="#2563eb" stroke-width="2.6" marker-end="url(#arr-blue)"/>
+  <path d="M 494 648 L 494 664" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <text x="352" y="642" text-anchor="middle" class="font edge-label">获锁后的两种释放边界</text>
 
-  <rect x="1114" y="362" width="412" height="162" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.2"/>
-  <text x="1136" y="394" class="font card-title">2. 冲突分级与纳秒级乐观锁</text>
-  <text x="1136" y="422" class="font card-desc">· 无断层且当前仍等于末版：允许直接恢复原字节</text>
-  <text x="1136" y="446" class="font card-desc">· 运行后被外部改动或存在断层：默认不选并展示 diff</text>
-  <text x="1136" y="470" class="font card-desc">· 强覆盖必须原样回传十进制字符串 modified_ns</text>
-  <text x="1136" y="494" class="font card-desc">· 运行新建的文件若已被外部修改，绝不强制删除</text>
-  <text x="1136" y="514" class="font card-desc">· 删除先深后浅、恢复先浅后深，确保目录有序</text>
+  <!-- Bottom Right: Folded Undo Hash Chain -->
+  <rect x="696" y="438" width="852" height="422" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="722" y="476" class="font zone-title">按运行折叠的哈希撤销链（含外部修改断层感知）</text>
 
-  <rect x="1114" y="546" width="412" height="132" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
-  <text x="1134" y="578" class="font card-title">3. 撤销闭环写入</text>
-  <text x="1134" y="606" class="font card-desc">恢复前校验备份 SHA-256（VerifyingReader）</text>
-  <text x="1134" y="630" class="font card-desc">经 WorkspaceWriter 写回并留存当前版本备份</text>
-  <text x="1134" y="654" class="font card-desc">文件树订阅收到通知后只刷新受影响目录</text>
+  <rect x="726" y="510" width="234" height="114" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.4"/>
+  <text x="843" y="558" text-anchor="middle" class="font node-title">运行前原始指纹</text>
+  <text x="843" y="592" text-anchor="middle" class="font node-tag">多次写入首尾相接折叠</text>
 
-  <rect x="1114" y="700" width="412" height="120" rx="16" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
-  <text x="1136" y="732" class="font card-title">诚实边界（已知限制）</text>
-  <text x="1136" y="760" class="font card-desc">· 覆盖发布核对后走 os.rename，存极窄并发窗口</text>
-  <text x="1136" y="784" class="font card-desc">· 界面暂不删除非空文件夹，文件夹暂不改名</text>
-  <text x="1136" y="806" class="font card-desc">· 撤销只恢复文件系统，不回滚对话事件与长期记忆</text>
+  <rect x="1032" y="510" width="234" height="114" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.4"/>
+  <text x="1149" y="558" text-anchor="middle" class="font node-title">运行期望终态指纹</text>
+  <text x="1149" y="592" text-anchor="middle" class="font node-tag">撤销前必核对磁盘现况</text>
 
-  <!-- Arrows -->
-  <path d="M 288 322 L 288 336" fill="none" stroke="#9333ea" stroke-width="2.6" marker-end="url(#arr-purple)"/>
-  <path d="M 288 458 L 288 552" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
-  <path d="M 502 620 L 580 620" fill="none" stroke="#16a34a" stroke-width="2.8" marker-end="url(#arr-green)"/>
-  <text x="508" y="608" class="font edge-label">写发布</text>
+  <rect x="1312" y="510" width="208" height="114" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="1416" y="558" text-anchor="middle" class="font node-title">安全回退成功</text>
+  <text x="1416" y="592" text-anchor="middle" class="font node-tag">撤销本身也可再撤回</text>
 
-  <path d="M 808 314 L 808 330" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
-  <path d="M 808 520 L 808 536" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
+  <rect x="1032" y="692" width="488" height="132" rx="18" fill="#fef2f2" stroke="#dc2626" stroke-width="2.6"/>
+  <text x="1062" y="746" class="font node-title" fill="#991b1b">外部工具改写产生指纹断层</text>
+  <text x="1062" y="784" class="font node-tag">拒绝静默覆盖 · 带高精度乐观锁交用户确认</text>
 
-  <path d="M 1032 606 L 1070 606 L 1070 270 L 1110 270" fill="none" stroke="#16a34a" stroke-width="2.8" marker-end="url(#arr-green)"/>
-  <path d="M 1320 340 L 1320 358" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
-  <path d="M 1320 524 L 1320 542" fill="none" stroke="#ea580c" stroke-width="2.6" marker-end="url(#arr-orange)"/>
-  <!-- Undo writes back through WorkspaceWriter -->
-  <path d="M 1114 644 L 1054 644 L 1054 248 L 1036 248" fill="none" stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
-  <text x="1038" y="230" class="font edge-label">撤销写回</text>
+  <path d="M 960 567 L 1024 567" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <text x="992" y="552" text-anchor="middle" class="font edge-label">折叠</text>
 
-  <!-- Legend -->
-  <line x1="60" y1="872" x2="96" y2="872" stroke="#ea580c" stroke-width="3"/>
-  <text x="106" y="878" class="font legend">主流程与写门禁推进</text>
-  <line x1="296" y1="872" x2="332" y2="872" stroke="#9333ea" stroke-width="3"/>
-  <text x="342" y="878" class="font legend">宿主选择授权通道</text>
-  <line x1="514" y1="872" x2="550" y2="872" stroke="#16a34a" stroke-width="3"/>
-  <text x="560" y="878" class="font legend">限根 IO 与写前备份落盘</text>
-  <line x1="774" y1="872" x2="810" y2="872" stroke="#2563eb" stroke-width="3"/>
-  <text x="820" y="878" class="font legend">撤销经统一写入口闭环</text>
+  <path d="M 1266 567 L 1304 567" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <path d="M 1149 624 L 1149 684" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arr-red)"/>
+  <text x="1165" y="662" class="font edge-label" fill="#b91c1c">不匹配</text>
+
+  <!-- Undo re-enters Write Gate -->
+  <path d="M 1416 510 L 1416 392 L 1096 392 L 1096 342" fill="none" stroke="#9333ea" stroke-width="2.8" stroke-dasharray="6,4" marker-end="url(#arr-purple)"/>
+  <rect x="1202" y="376" width="156" height="32" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="1280" y="397" text-anchor="middle" class="font edge-label" fill="#6b21a8">撤销同样先留底</text>
+
+  <!-- Footer Legend -->
+  <line x1="64" y1="902" x2="104" y2="902" stroke="#ea580c" stroke-width="3"/>
+  <text x="114" y="907" class="font legend">写入管线与命令释放</text>
+  <line x1="310" y1="902" x2="350" y2="902" stroke="#16a34a" stroke-width="3"/>
+  <text x="360" y="907" class="font legend">留底、落盘与指纹校验</text>
+  <line x1="580" y1="902" x2="620" y2="902" stroke="#2563eb" stroke-width="3"/>
+  <text x="630" y="907" class="font legend">即时释放与安全回退</text>
+  <line x1="830" y1="902" x2="870" y2="902" stroke="#9333ea" stroke-width="3"/>
+  <text x="880" y="907" class="font legend">撤销重入留底</text>
+  <line x1="1040" y1="902" x2="1080" y2="902" stroke="#dc2626" stroke-width="3"/>
+  <text x="1090" y="907" class="font legend">撞锁冲突与断层拦截</text>
 </svg>

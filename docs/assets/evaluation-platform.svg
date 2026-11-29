@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 880" width="1560" height="880" role="img">
+  <title>量化评测平台隔离闭环</title>
+  <desc>展示一核两端纯文件隔离评测如何通过受管 Git Tag Worktree、侧挂子核心、全内存确定性题库与三层互补裁决漏斗形成量化迭代闭环。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .title { font-size: 40px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 19px; fill: #475569; }
+      .zone-title { font-size: 20px; font-weight: 700; fill: #334155; }
+      .node-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .node-tag { font-size: 16px; fill: #475569; }
+      .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
+      .legend { font-size: 15px; fill: #475569; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1560" height="880" fill="#fdfbf7"/>
+
+  <!-- Header -->
+  <path d="M 48 38 Q 400 26 780 36 L 766 86 Q 380 76 55 88 Z" fill="#fef3c7"/>
+  <text x="64" y="74" class="font title">量化评测平台：隔离对照与三层裁决</text>
+  <text x="64" y="116" class="font subtitle">纯文件物理隔离零锁竞争，跨版本 Worktree 侧挂实测，三层裁决反哺提示词与能力迭代</text>
+
+  <!-- Main Isolated Container -->
+  <rect x="52" y="152" width="1456" height="584" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="80" y="190" class="font zone-title">纯文件隔离评测沙箱（完全不触碰日常业务 SQLite 主库）</text>
+
+  <!-- Top Input: In-Memory Deterministic Fixtures -->
+  <rect x="448" y="218" width="440" height="96" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.4"/>
+  <text x="668" y="258" text-anchor="middle" class="font node-title">100% 内存实时合成题库</text>
+  <text x="668" y="290" text-anchor="middle" class="font node-tag">零二进制污染仓库 · 任意机器字节级一致起跑</text>
+
+  <!-- Main Row: Entry -> Worktree/Sidecar -> 3-Layer Judge -->
+  <rect x="82" y="382" width="276" height="196" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="220" y="458" text-anchor="middle" class="font node-title">一核两端统一入口</text>
+  <text x="220" y="494" text-anchor="middle" class="font node-tag">命令行批量跑批</text>
+  <text x="220" y="524" text-anchor="middle" class="font node-tag">桌面开发者可视化视图</text>
+
+  <rect x="448" y="382" width="440" height="196" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <text x="668" y="452" text-anchor="middle" class="font node-title">受管 Worktree 池与侧挂子核心</text>
+  <text x="668" y="488" text-anchor="middle" class="font node-tag">跨 Git Tag 同题对照 · 锁文件指纹复用环境</text>
+  <text x="668" y="520" text-anchor="middle" class="font node-tag">纯文件落盘对话日志、交付产物与双币种账单</text>
+
+  <!-- Right 3-Layer Judge Funnel -->
+  <rect x="978" y="218" width="500" height="444" rx="20" fill="#ffffff" stroke="#ea580c" stroke-width="2.6"/>
+  <text x="1228" y="258" text-anchor="middle" class="font node-title">三层互补裁决漏斗</text>
+
+  <rect x="1010" y="284" width="436" height="104" rx="14" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="1228" y="328" text-anchor="middle" class="font node-title">L1 独立只读客观硬校验</text>
+  <text x="1228" y="360" text-anchor="middle" class="font node-tag">直查公式零报错、数据核算与文本可提取性</text>
+
+  <rect x="1010" y="410" width="436" height="104" rx="14" fill="#faf5ff" stroke="#9333ea" stroke-width="2.2"/>
+  <text x="1228" y="454" text-anchor="middle" class="font node-title">L2 服务端防偷看双盲人评</text>
+  <text x="1228" y="486" text-anchor="middle" class="font node-tag">匿名隐藏真实版本标签，持久化后再还原映射</text>
+
+  <rect x="1010" y="536" width="436" height="104" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+  <text x="1228" y="580" text-anchor="middle" class="font node-title">L3 位置对调自动裁判</text>
+  <text x="1228" y="612" text-anchor="middle" class="font node-tag">正反双判消解先后偏置，一致才记有效胜负</text>
+
+  <!-- Main Row Arrows -->
+  <path d="M 358 480 L 440 480" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <text x="399" y="465" text-anchor="middle" class="font edge-label">发起对照</text>
+
+  <path d="M 668 314 L 668 374" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <text x="684" y="350" class="font edge-label">注入初始沙盒</text>
+
+  <path d="M 888 480 L 970 480" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <text x="929" y="465" text-anchor="middle" class="font edge-label">产物送判</text>
+
+  <!-- Feedback Loop at bottom -->
+  <rect x="448" y="652" width="440" height="58" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+  <text x="668" y="687" text-anchor="middle" class="font edge-label" fill="#92400e">结构化对照报告 → 反哺提示词、技能与上下文迭代</text>
+
+  <path d="M 1228 662 L 1228 681 L 896 681" fill="none" stroke="#ea580c" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr-orange)"/>
+  <path d="M 448 681 L 220 681 L 220 586" fill="none" stroke="#ea580c" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr-orange)"/>
+
+  <!-- Footer Legend -->
+  <line x1="64" y1="800" x2="104" y2="800" stroke="#2563eb" stroke-width="3"/>
+  <text x="114" y="805" class="font legend">统一双端发起</text>
+  <line x1="270" y1="800" x2="310" y2="800" stroke="#16a34a" stroke-width="3"/>
+  <text x="320" y="805" class="font legend">确定性题库与硬校验</text>
+  <line x1="530" y1="800" x2="570" y2="800" stroke="#ea580c" stroke-width="3"/>
+  <text x="580" y="805" class="font legend">产物送判与迭代反馈</text>
+  <line x1="790" y1="800" x2="830" y2="800" stroke="#9333ea" stroke-width="3"/>
+  <text x="840" y="805" class="font legend">服务端防偷看双盲评审</text>
+</svg>

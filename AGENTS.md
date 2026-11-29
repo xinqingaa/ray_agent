@@ -13,7 +13,7 @@ RayAgent 是面向复杂任务执行的桌面 AI Agent 应用（Apple Silicon ma
 | 任务 | 优先阅读 |
 |---|---|
 | 了解产品定位与核心难点 | [项目首页](README.md)、[全景概览](docs/overview.md)、[文档地图](docs/README.md) |
-| 深入子系统机制与设计取舍 | [Harness 与守卫](docs/deep-dive/harness-and-guards.md)、[上下文与知识](docs/deep-dive/context-memory-knowledge.md)、[宿主与工作区安全](docs/deep-dive/runtime-workspace-security.md)、[能力与评测](docs/deep-dive/capabilities-models-eval.md) |
+| 深入核心专题与架构取舍 | [Agent Loop](docs/deep-dive/agent-loop.md)、[Function Tool](docs/deep-dive/function-tools.md)、[提示词与上下文](docs/deep-dive/prompt-and-context.md)、[知识与记忆](docs/deep-dive/knowledge-and-memory.md)、[外部能力与多 Agent 边界](docs/deep-dive/extensibility-and-protocols.md)、[权限与原位安全](docs/deep-dive/permissions-and-safety.md)、[量化评测平台](docs/deep-dive/evaluation-platform.md) |
 | 核对模块边界、状态与数据归属 | [架构说明](docs/architecture.md) |
 | 核对可调默认值、超时与限额 | [运行参数与限额](docs/limits.md) |
 | 定位真实源码与回归测试 | [代码地图](docs/code-map.md) |

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 880" width="1560" height="880" role="img">
+  <title>外部能力扩展与多 Agent 边界</title>
+  <desc>展示多源 Skill 不可变快照与渐进披露、MCP 工具默认审批接入、子 Agent 与 A2A 的克制边界，以及核心唯一模型目录与双币种账本底座。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .title { font-size: 40px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 19px; fill: #475569; }
+      .zone-title { font-size: 20px; font-weight: 700; fill: #334155; }
+      .node-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .node-tag { font-size: 16px; fill: #475569; }
+      .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
+      .legend { font-size: 15px; fill: #475569; }
+    </style>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1560" height="880" fill="#fdfbf7"/>
+
+  <!-- Header -->
+  <path d="M 48 38 Q 410 26 830 36 L 816 86 Q 390 76 55 88 Z" fill="#fef3c7"/>
+  <text x="64" y="74" class="font title">外部能力扩展与多 Agent 边界</text>
+  <text x="64" y="116" class="font subtitle">高频刚需（Skill / MCP）做深做稳，多 Agent 与 A2A 保持清醒克制，底座统一模型与账本</text>
+
+  <!-- Top Left: Skill Pipeline -->
+  <rect x="52" y="152" width="908" height="334" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="80" y="190" class="font zone-title">高频核心一：多来源 Skill 不可变快照体系</text>
+
+  <rect x="82" y="218" width="256" height="232" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.4"/>
+  <text x="210" y="308" text-anchor="middle" class="font node-title">六级来源发现</text>
+  <text x="210" y="344" text-anchor="middle" class="font node-tag">项目 / 全局 / 外部工具</text>
+  <text x="210" y="376" text-anchor="middle" class="font node-tag">绝不反向改写外部目录</text>
+
+  <rect x="378" y="218" width="256" height="232" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="506" y="308" text-anchor="middle" class="font node-title">内容寻址不可变快照</text>
+  <text x="506" y="344" text-anchor="middle" class="font node-tag">受理时锁死版本引用</text>
+  <text x="506" y="376" text-anchor="middle" class="font node-tag">长任务中途不漂移</text>
+
+  <rect x="674" y="218" width="256" height="232" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="802" y="308" text-anchor="middle" class="font node-title">基座与预设正交分层</text>
+  <text x="802" y="344" text-anchor="middle" class="font node-tag">预设静默预载依赖基座</text>
+  <text x="802" y="376" text-anchor="middle" class="font node-tag">超限切换两段渐进披露</text>
+
+  <path d="M 338 334 L 370 334" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 634 334 L 666 334" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+
+  <!-- Top Right: MCP & Honest Multi-Agent / A2A Boundary -->
+  <rect x="996" y="152" width="512" height="334" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="1024" y="190" class="font zone-title">高频核心二：MCP 与多 Agent 边界</text>
+
+  <rect x="1024" y="218" width="456" height="106" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="1052" y="262" class="font node-title">MCP 工具标准接入</text>
+  <text x="1052" y="294" class="font node-tag">按需发现 · 别名隔离 · 进入守卫管线默认审批</text>
+
+  <rect x="1024" y="344" width="456" height="106" rx="16" fill="#f9fafb" stroke="#94a3b8" stroke-width="2.2" stroke-dasharray="6,4"/>
+  <text x="1052" y="388" class="font node-title" fill="#475569">子 Agent / 多 Agent / A2A（克制边界）</text>
+  <text x="1052" y="420" class="font node-tag">评估单人桌面暂不需要重编排 · A2A 仅留轻协议口</text>
+
+  <!-- Bottom Band: Model Catalog & Dual-Currency Ledger Support -->
+  <rect x="52" y="540" width="1456" height="256" rx="22" fill="#faf5ff" stroke="#c084fc" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="80" y="578" class="font zone-title">工程落地支撑：核心唯一模型治理与双币种纳元账本</text>
+
+  <rect x="84" y="608" width="424" height="156" rx="18" fill="#ffffff" stroke="#9333ea" stroke-width="2.4"/>
+  <text x="296" y="672" text-anchor="middle" class="font node-title">单一权威能力目录</text>
+  <text x="296" y="708" text-anchor="middle" class="font node-tag">按字段隔离来源 · 杜绝前后端三方漂移</text>
+
+  <rect x="568" y="608" width="424" height="156" rx="18" fill="#ffffff" stroke="#9333ea" stroke-width="2.4"/>
+  <text x="780" y="672" text-anchor="middle" class="font node-title">保守工具能力探测</text>
+  <text x="780" y="708" text-anchor="middle" class="font node-tag">仅遇协议不兼容报错才降级 · 防限流误杀</text>
+
+  <rect x="1052" y="608" width="424" height="156" rx="18" fill="#ffffff" stroke="#9333ea" stroke-width="2.4"/>
+  <text x="1264" y="672" text-anchor="middle" class="font node-title">双币种纳元整数精算</text>
+  <text x="1264" y="708" text-anchor="middle" class="font node-tag">覆盖缓存/阶梯价 · 离线与云语音统一门禁</text>
+
+  <!-- Clean Vertical Connectors from Capabilities down to Execution Core -->
+  <path d="M 802 450 L 802 532" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
+  <path d="M 1252 450 L 1252 532" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <text x="818" y="514" class="font edge-label">装配入请求</text>
+  <text x="1268" y="514" class="font edge-label">统一过守卫</text>
+
+  <!-- Footer Legend -->
+  <line x1="64" y1="840" x2="104" y2="840" stroke="#16a34a" stroke-width="3"/>
+  <text x="114" y="845" class="font legend">多源发现与固化</text>
+  <line x1="280" y1="840" x2="320" y2="840" stroke="#2563eb" stroke-width="3"/>
+  <text x="330" y="845" class="font legend">快照流转与协议接入</text>
+  <line x1="540" y1="840" x2="580" y2="840" stroke="#9333ea" stroke-width="3"/>
+  <text x="590" y="845" class="font legend">能力装配与模型账本支撑</text>
+</svg>
