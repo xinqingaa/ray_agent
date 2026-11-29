@@ -99,7 +99,8 @@ export function AppShell({children}: {children: ReactNode}) {
   useEffect(() => {
     if (workspaceId) setExpanded(current => Object.hasOwn(current, workspaceId) ? current : {...current, [workspaceId]: true})
   }, [workspaceId])
-  const section: RailSection = inSettings ? 'settings' : pathname === '/evaluation' ? 'evaluation' : pathname === '/skills' ? 'skills' : pathname === '/components' ? 'components' : pathname.startsWith('/workspaces') ? 'workspaces' : 'independent'
+  const isEvaluation = pathname === '/evaluation' || pathname.startsWith('/evaluation/')
+  const section: RailSection = inSettings ? 'settings' : isEvaluation ? 'evaluation' : pathname === '/skills' ? 'skills' : pathname === '/components' ? 'components' : pathname.startsWith('/workspaces') ? 'workspaces' : 'independent'
   const listAvailable = section === 'independent' || section === 'workspaces'
 
   return <WorkspacesProvider>

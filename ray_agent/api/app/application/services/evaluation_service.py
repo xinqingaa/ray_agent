@@ -812,7 +812,16 @@ class EvaluationService:
                 if run.timeout:
                     result.note = "超过用例时限，已向核心请求停止"
                 elif status == "waiting":
-                    result.note = "运行等待提问或审批，未完成固定用例"
+                    approval_ev = next(
+                        (e["data"] for e in reversed(run.events) if e["event"] == "approval" and e["data"].get("status") == "pending"),
+                        None,
+                    )
+                    if approval_ev:
+                        fn = approval_ev.get("function") or approval_ev.get("function_name") or "工具"
+                        rule = approval_ev.get("rule") or "policy"
+                        result.note = f"运行等待审批（{fn} · {rule}），未完成固定用例"
+                    else:
+                        result.note = "运行等待提问或审批，未完成固定用例"
                     result.outcome = "failed"
                 elif status == "completed":
                     passed = all(check.passed for check in result.checks)

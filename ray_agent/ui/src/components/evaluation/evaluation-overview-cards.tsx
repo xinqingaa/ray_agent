@@ -1,9 +1,12 @@
 import '@/components/settings/usage-section.css'
+import {HotspotBarChart, OutcomeBreakdownBar, ScoreRing, StageScoreBarChart, type OutcomeBucketFilter} from '@/components/evaluation/evaluation-charts'
 import {CostValue} from '@/components/settings/usage-charts'
 import {tokenLabel} from '@/components/settings/usage-format'
 import {Badge} from '@/components/ui/badge'
-import type {EvaluationBatch, EvaluationGroupId, EvaluationOverview} from '@/lib/api/evaluation'
-import {batchKpis, batchScorecard, elapsed} from '@/lib/evaluation-summary'
+import {Button} from '@/components/ui/button'
+import {ChevronRight} from '@/components/ui/icons'
+import type {EvaluationBatch, EvaluationCaseId, EvaluationGroupId, EvaluationOverview} from '@/lib/api/evaluation'
+import {batchKpis, batchScorecard, caseScore, elapsed} from '@/lib/evaluation-summary'
 import {cn} from '@/lib/utils'
 
 function scoreVerdict(normalized100: number) {
@@ -16,22 +19,22 @@ function scoreVerdict(normalized100: number) {
 export function EvaluationOverviewCards({
   batch,
   catalog,
-  selectedStage = 'all',
-  onSelectStage,
+  onDrillAllCases,
+  onDrillStage,
+  onDrillFilter,
+  onDrillCase,
 }: {
   batch: EvaluationBatch
   catalog: EvaluationOverview['catalog']
-  selectedStage?: EvaluationGroupId | 'all'
-  onSelectStage?: (stage: EvaluationGroupId | 'all') => void
+  onDrillAllCases: () => void
+  onDrillStage: (stage: EvaluationGroupId, sort?: 'elapsed' | 'tokens' | 'cost') => void
+  onDrillFilter: (filter: OutcomeBucketFilter) => void
+  onDrillCase: (caseId: EvaluationCaseId) => void
 }) {
   const kpi = batchKpis(batch)
   const scorecard = batchScorecard(batch, catalog)
   const verdict = scoreVerdict(scorecard.normalized100)
-
-  const additiveText = scorecard.stages
-    .map(stage => `${stage.earned}`)
-    .join(' + ')
-
+  const additiveText = scorecard.stages.map(stage => `${stage.earned}`).join(' + ')
   const cachePercent = kpi.cacheHitRate != null ? `${(kpi.cacheHitRate * 100).toFixed(1)}%` : '—'
   const totalTimeText = kpi.totalElapsedMs != null ? elapsed(kpi.totalElapsedMs, 1) : '—'
   const speedText = kpi.medianMs != null ? elapsed(kpi.medianMs, 1) : '—'
@@ -43,144 +46,180 @@ export function EvaluationOverviewCards({
         : `盲评 ${kpi.blind.total} 项待揭盲`)
       : null
 
-  return <div className="mb-5 space-y-3">
-    <section className="rounded-xl border border-border/75 bg-card p-4" aria-label="综合得分与分阶段评分">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">综合总分</span>
-            <Badge variant="outline" className={cn('border-transparent text-[11px] font-medium', verdict.cls)}>
-              {verdict.label}
-            </Badge>
-            {!scorecard.isFullSuite && scorecard.maxPossible > 0 && (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-                子集折算 {scorecard.normalized100} / 100
-              </span>
-            )}
-            {scorecard.scoreDelta != null && (
-              <span className={cn(
-                'text-xs font-medium tabular-nums',
-                scorecard.scoreDelta > 0 ? 'text-state-success' : scorecard.scoreDelta < 0 ? 'text-state-failed' : 'text-muted-foreground',
-              )}>
-                相对基线 {scorecard.scoreDelta > 0 ? `+${scorecard.scoreDelta}` : scorecard.scoreDelta} 分
-              </span>
-            )}
-          </div>
-          <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-3xl font-semibold tracking-tight text-foreground">{scorecard.earned}</span>
-            <span className="text-sm text-muted-foreground">/ {scorecard.maxPossible} 分</span>
-          </div>
-          {scorecard.stages.length > 1 && (
-            <p className="text-xs tabular-nums text-muted-foreground">
-              各阶段累加：{additiveText} = <strong className="font-semibold text-foreground">{scorecard.earned} 分</strong>
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-          <span className="rounded-md bg-muted px-2 py-1 font-medium text-foreground">
-            总耗时 {totalTimeText}
-          </span>
-          <span className="rounded-md bg-state-success-soft px-2 py-1 font-medium text-state-success">
-            通过 {kpi.candPassed}/{kpi.expectedRuns}
-          </span>
-          {kpi.candFailed > 0 && (
-            <span className="rounded-md bg-state-waiting-soft px-2 py-1 font-medium text-state-waiting">
-              未达标 {kpi.candFailed}
-            </span>
-          )}
-          {kpi.candError > 0 && (
-            <span className="rounded-md bg-state-failed-soft px-2 py-1 font-medium text-state-failed">
-              环境/接口异常 {kpi.candError}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {scorecard.stages.length > 0 && (
-        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-          {scorecard.stages.map((stage, idx) => {
-            const pct = stage.maxPossible > 0 ? Math.round((stage.earned / stage.maxPossible) * 100) : 0
-            const active = selectedStage === stage.id
-            const fullPass = stage.passedCount === stage.caseIds.length && stage.caseIds.length > 0
-            const hasEnvError = stage.errorCount > 0
-            return (
-              <button
-                key={stage.id}
-                type="button"
-                title={stage.description}
-                aria-pressed={active}
-                onClick={() => onSelectStage?.(active ? 'all' : stage.id)}
-                className={cn(
-                  'group/stage flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  active
-                    ? 'border-signal bg-signal-soft/75'
-                    : 'border-border/70 bg-background/70 hover:border-border hover:bg-muted/45',
+  return (
+    <div className="space-y-5">
+      {/* L1 宏观结论 Hero：总分环 + 全局耗时/消耗 + 结果分布条 */}
+      <section className="space-y-4 rounded-xl border border-border/75 bg-card p-5" aria-label="批次综合结论">
+        <div className="flex flex-wrap items-center justify-between gap-5">
+          <div className="flex items-center gap-4">
+            <ScoreRing earned={scorecard.earned} maxPossible={scorecard.maxPossible} normalized100={scorecard.normalized100}/>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-foreground">综合总分</span>
+                <Badge variant="outline" className={cn('border-transparent text-[11px] font-medium', verdict.cls)}>
+                  {verdict.label}
+                </Badge>
+                {!scorecard.isFullSuite && scorecard.maxPossible > 0 && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+                    子集折算 {scorecard.normalized100} / 100
+                  </span>
                 )}
-              >
-                <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
-                  <span className="truncate font-medium">阶段 {idx + 1} · {stage.title}</span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                {scorecard.scoreDelta != null && (
                   <span className={cn(
-                    'text-base font-semibold',
-                    fullPass ? 'text-state-success' : hasEnvError ? 'text-state-failed' : 'text-foreground',
+                    'text-xs font-medium tabular-nums',
+                    scorecard.scoreDelta > 0 ? 'text-state-success' : scorecard.scoreDelta < 0 ? 'text-state-failed' : 'text-muted-foreground',
                   )}>
-                    {stage.earned}<span className="text-xs font-normal text-muted-foreground"> / {stage.maxPossible}</span>
+                    相对基线 {scorecard.scoreDelta > 0 ? `+${scorecard.scoreDelta}` : scorecard.scoreDelta} 分
                   </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {stage.passedCount}/{stage.caseIds.length} 通过
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
-                  <div
-                    className={cn(
-                      'h-full rounded-full transition-[width]',
-                      fullPass ? 'bg-state-success' : hasEnvError ? 'bg-state-failed' : 'bg-signal',
-                    )}
-                    style={{width: `${pct}%`}}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-1.5 pt-0.5 text-[10.5px] tabular-nums text-muted-foreground">
-                  <span>{stage.elapsedMs != null ? `耗时 ${elapsed(stage.elapsedMs, 1)}` : '耗时 —'}</span>
-                  {stage.modelRequests != null && <span>{stage.modelRequests} 次请求</span>}
-                </div>
-              </button>
-            )
-          })}
+                )}
+              </div>
+              {scorecard.stages.length > 1 && (
+                <p className="text-xs tabular-nums text-muted-foreground">
+                  5 阶段累加：{additiveText} = <strong className="font-semibold text-foreground">{scorecard.earned} / {scorecard.maxPossible} 分</strong>
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                <span>总耗时 <strong className="font-medium text-foreground">{totalTimeText}</strong></span>
+                <span>单题中位 <strong className="font-medium text-foreground">{speedText}</strong></span>
+                {kpi.medianTtftMs != null && <span>首字 {elapsed(kpi.medianTtftMs, 1)}</span>}
+                {kpi.medianTps != null && <span>{kpi.medianTps} tok/s</span>}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs tabular-nums sm:text-right">
+            <div>
+              <span className="text-muted-foreground">请求 / 工具</span>
+              <p className="font-medium text-foreground">
+                {kpi.totalModelRequests ?? '—'} 轮 / {kpi.totalToolCalls ?? '—'} 次
+                {kpi.totalCompactions > 0 ? ` · 压缩 ${kpi.totalCompactions}` : ''}
+              </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">输入 / 输出 Token</span>
+              <p className="font-medium text-foreground">
+                {kpi.totalInputTokens != null ? tokenLabel(kpi.totalInputTokens) : '—'}
+                {kpi.totalOutputTokens != null ? ` / ${tokenLabel(kpi.totalOutputTokens)}` : ''}
+              </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">缓存命中率</span>
+              <p className="font-medium text-foreground">{cachePercent}</p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">{judgeText ? '评审 / 费用' : '累计费用'}</span>
+              <p className="inline-flex items-center justify-end gap-1.5 font-medium text-foreground">
+                {judgeText && <span>{judgeText} ·</span>}
+                {kpi.costAmounts ? <CostValue amounts={kpi.costAmounts}/> : '未记录'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <OutcomeBreakdownBar batch={batch} catalog={catalog} onSelectFilter={onDrillFilter}/>
+      </section>
+
+      {/* L1 分析图表：阶段能力柱状图 + 消耗热点排行 */}
+      {scorecard.stages.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <StageScoreBarChart
+            stages={scorecard.stages}
+            hasBaseline={Boolean(batch.baseline)}
+            onDrillStage={stageId => onDrillStage(stageId)}
+          />
+          <HotspotBarChart
+            batch={batch}
+            catalog={catalog}
+            stages={scorecard.stages}
+            onDrillStage={(stageId, sort) => onDrillStage(stageId, sort)}
+            onDrillCase={onDrillCase}
+          />
         </div>
       )}
-    </section>
 
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-lg border border-border/65 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground" aria-label="辅助运行指标">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-        <span>总耗时 <strong className="font-medium text-foreground">{totalTimeText}</strong></span>
-        <span>单题中位 <strong className="font-medium text-foreground">{speedText}</strong></span>
-        {kpi.medianTtftMs != null && <span>首字 {elapsed(kpi.medianTtftMs, 1)}</span>}
-        {kpi.medianTps != null && <span>{kpi.medianTps} tok/s</span>}
-        {kpi.totalModelRequests != null && (
-          <span>总请求 <strong className="font-medium text-foreground">{kpi.totalModelRequests}</strong></span>
-        )}
-        {kpi.totalToolCalls != null && (
-          <span>工具 <strong className="font-medium text-foreground">{kpi.totalToolCalls}</strong></span>
-        )}
-        {kpi.totalCompactions > 0 && (
-          <span>压缩 <strong className="font-medium text-foreground">{kpi.totalCompactions}</strong></span>
-        )}
-        {kpi.totalInputTokens != null && (
-          <span>
-            输入 {tokenLabel(kpi.totalInputTokens)}
-            {kpi.totalOutputTokens != null ? ` / 输出 ${tokenLabel(kpi.totalOutputTokens)}` : ''}
-          </span>
-        )}
-        <span>缓存命中 <strong className="font-medium text-foreground">{cachePercent}</strong></span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-        {judgeText && <span>评审 <strong className="font-medium text-foreground">{judgeText}</strong></span>}
-        <span className="inline-flex items-center gap-1">
-          费用 {kpi.costAmounts ? <CostValue amounts={kpi.costAmounts}/> : '未记录'}
-        </span>
-      </div>
+      {/* L1 → L2 阶段下钻导航清单（不再平铺 14 题瀑布流） */}
+      {scorecard.stages.length > 0 && (
+        <section className="overflow-hidden rounded-xl border border-border/75 bg-card" aria-label="按能力阶段下钻">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 bg-muted/35 px-4 py-2.5">
+            <div>
+              <h2 className="text-xs font-semibold tracking-tight text-foreground">按能力阶段下钻</h2>
+              <p className="text-[11px] text-muted-foreground">选择任意阶段查看该阶段每条评测概览与详细消耗</p>
+            </div>
+            <Button type="button" size="xs" variant="ghost" onClick={onDrillAllCases}>
+              查看全部 {batch.cases.length} 题 <ChevronRight className="size-3.5" aria-hidden/>
+            </Button>
+          </header>
+
+          <div className="divide-y divide-border/55">
+            {scorecard.stages.map((stage, idx) => {
+              const fullPass = stage.passedCount === stage.caseIds.length && stage.caseIds.length > 0
+              const issueCases = stage.caseIds
+                .map(cid => ({cid, score: caseScore(batch, cid, catalog)}))
+                .filter(item => item.score.kind !== 'passed' && item.score.kind !== 'pending')
+
+              return (
+                <div
+                  key={stage.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/45"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onDrillStage(stage.id)}
+                        className="text-left text-sm font-medium text-foreground outline-none hover:text-signal focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        阶段 {idx + 1} · {stage.title}
+                      </button>
+                      <span className="text-xs text-muted-foreground">{stage.description}</span>
+                    </div>
+                    {issueCases.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="text-muted-foreground">待关注：</span>
+                        {issueCases.map(({cid, score}) => (
+                          <button
+                            key={cid}
+                            type="button"
+                            onClick={() => onDrillCase(cid)}
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              score.isUpstreamBlocked || score.kind === 'waiting' || score.kind === 'partial'
+                                ? 'bg-state-waiting-soft text-state-waiting'
+                                : 'bg-state-failed-soft text-state-failed',
+                            )}
+                          >
+                            {cid}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onDrillStage(stage.id)}
+                    className="flex shrink-0 items-center gap-3 rounded-md px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span>{stage.elapsedMs != null ? elapsed(stage.elapsedMs, 1) : '—'}</span>
+                    {stage.modelRequests != null && <span>{stage.modelRequests} 请求</span>}
+                    <span>{stage.passedCount}/{stage.caseIds.length} 通过</span>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        'border-transparent font-semibold',
+                        fullPass ? 'bg-state-success-soft text-state-success' : 'bg-muted text-foreground',
+                      )}
+                    >
+                      {stage.earned} / {stage.maxPossible} 分
+                    </Badge>
+                    <ChevronRight className="size-4 text-faint" aria-hidden/>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
     </div>
-  </div>
+  )
 }

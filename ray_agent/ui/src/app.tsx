@@ -12,7 +12,14 @@ import {HomePage} from '@/pages/home'
 import {SessionPage} from '@/pages/session'
 import {WorkspaceBackgroundPage, WorkspaceDirectoryPage, WorkspaceHomePage, WorkspaceLayout, WorkspaceSessionPage} from '@/pages/workspace'
 import {WorkspaceKnowledgePage} from '@/components/workspace/knowledge-page'
-import {EvaluationPage} from '@/pages/evaluation'
+import {
+  EvaluationBatchCasesPage,
+  EvaluationBatchOverviewPage,
+  EvaluationCaseDetailPage,
+  EvaluationIndexPage,
+  EvaluationLayout,
+  EvaluationTrendsPage,
+} from '@/pages/evaluation'
 import {RuntimeComponentsPage} from '@/components/settings/components-section'
 
 const ComponentCatalog = import.meta.env.DEV
@@ -55,7 +62,13 @@ function CoreApp() {
           <Route path="skills" element={<SkillsPage/>}/>
           <Route path="components" element={<RuntimeComponentsPage/>}/>
           <Route path="settings" element={<SettingsView/>}/>
-          <Route path="evaluation" element={<EvaluationPage/>}/>
+          <Route path="evaluation" element={<EvaluationLayout/>}>
+            <Route index element={<EvaluationIndexPage/>}/>
+            <Route path="trends" element={<EvaluationTrendsPage/>}/>
+            <Route path="batches/:batchId" element={<EvaluationBatchOverviewPage/>}/>
+            <Route path="batches/:batchId/cases" element={<EvaluationBatchCasesPage/>}/>
+            <Route path="batches/:batchId/cases/:caseId" element={<EvaluationCaseDetailPage/>}/>
+          </Route>
           <Route path="*" element={<Navigate to="/" replace/>}/>
         </Route>
       </Routes>

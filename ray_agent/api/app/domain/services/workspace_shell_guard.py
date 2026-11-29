@@ -379,8 +379,9 @@ def inspect_workspace_shell(
         scratch_path: str,
 ) -> Optional[WorkspaceShellRisk]:
     """检查命令是否会向工作区文件夹写入虚拟环境、依赖包或构建产物。"""
+    stripped_command, _ = _extract_heredocs(command)
     cwd = os.path.realpath(exec_dir or scratch_path)
-    for raw_tokens in _split_segments(command):
+    for raw_tokens in _split_segments(stripped_command):
         cmd = _unwrap(raw_tokens)
         if not cmd:
             continue
@@ -459,6 +460,134 @@ def _is_allowed_write_path(path: str, allowed_roots: Sequence[str], *, allow_hom
         if root and _under(real_path, os.path.realpath(root)) is not None:
             return True
     return False
+
+
+def _parse_heredoc_operator(command: str, start: int) -> Optional[tuple[str, bool, int]]:
+    """解析 `<<DELIM` / `<<'DELIM'` / `<<-DELIM` heredoc 操作符（排除 `<<<` here-string）。"""
+    n = len(command)
+    if start + 1 >= n or command[start:start + 2] != "<<":
+        return None
+    if start + 2 < n and command[start + 2] == "<":
+        return None
+    pos = start + 2
+    strip_tabs = False
+    if pos < n and command[pos] == "-":
+        strip_tabs = True
+        pos += 1
+    while pos < n and command[pos] in (" ", "\t"):
+        pos += 1
+    if pos >= n or command[pos] in ("\n", ";", "&", "|", "<", ">"):
+        return None
+    delim_chars: list[str] = []
+    quote: Optional[str] = None
+    while pos < n:
+        ch = command[pos]
+        if quote is not None:
+            if ch == "\\" and quote == '"' and pos + 1 < n:
+                delim_chars.append(command[pos + 1])
+                pos += 2
+            elif ch == quote:
+                quote = None
+                pos += 1
+            else:
+                delim_chars.append(ch)
+                pos += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            pos += 1
+        elif ch == "\\" and pos + 1 < n and command[pos + 1] != "\n":
+            delim_chars.append(command[pos + 1])
+            pos += 2
+        elif ch.isspace() or ch in (";", "&", "|", "<", ">", "(", ")"):
+            break
+        else:
+            delim_chars.append(ch)
+            pos += 1
+    delim = "".join(delim_chars)
+    if not delim:
+        return None
+    return delim, strip_tabs, pos
+
+
+def _extract_heredocs(command: str) -> tuple[str, list[tuple[str, str]]]:
+    """剥离 shell heredoc 数据体，防止多行 JS/Python 代码内的 `>` 与分号被误判为 shell 重定向。
+
+    保留声明 `<<DELIM` 的命令行原文（其上的 `> out` 重定向与管道仍由外层检查），
+    并将 `(header_line, body)` 返回供内联解释器策略复检。
+    """
+    if "<<" not in command:
+        return command, []
+    out_chars: list[str] = []
+    heredocs: list[tuple[str, str]] = []
+    pending: list[tuple[str, bool, str]] = []
+    quote: Optional[str] = None
+    line_start_out = 0
+    i, n = 0, len(command)
+
+    while i < n:
+        ch = command[i]
+        if quote is not None:
+            out_chars.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                out_chars.append(command[i + 1])
+                i += 2
+            elif ch == quote:
+                quote = None
+                i += 1
+            else:
+                i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            out_chars.append(ch)
+            out_chars.append(command[i + 1])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out_chars.append(ch)
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and command[i + 1] == "<":
+            if i + 2 < n and command[i + 2] == "<":
+                out_chars.append("<<<")
+                i += 3
+                continue
+            parsed = _parse_heredoc_operator(command, i)
+            if parsed is not None:
+                delim, strip_tabs, end_pos = parsed
+                header_snapshot = "".join(out_chars[line_start_out:])
+                pending.append((delim, strip_tabs, header_snapshot))
+                out_chars.append(command[i:end_pos])
+                i = end_pos
+                continue
+        if ch == "\n":
+            header_line = "".join(out_chars[line_start_out:])
+            out_chars.append(ch)
+            i += 1
+            if pending:
+                for delim, strip_tabs, _ in pending:
+                    body_lines: list[str] = []
+                    while i < n:
+                        nl = command.find("\n", i)
+                        if nl == -1:
+                            line = command[i:]
+                            i = n
+                        else:
+                            line = command[i:nl]
+                            i = nl + 1
+                        candidate = line.lstrip("\t") if strip_tabs else line
+                        if candidate == delim:
+                            break
+                        body_lines.append(line)
+                    heredocs.append((header_line, "\n".join(body_lines)))
+                pending.clear()
+            line_start_out = len(out_chars)
+            continue
+        out_chars.append(ch)
+        i += 1
+
+    return "".join(out_chars), heredocs
 
 
 def _split_raw_segments(command: str) -> list[str]:
@@ -782,7 +911,8 @@ def inspect_external_write_shell(
     if not allowed_roots:
         return None
     cwd = os.path.realpath(exec_dir or default_cwd)
-    for raw_seg in _split_raw_segments(command):
+    stripped_command, heredocs = _extract_heredocs(command)
+    for raw_seg in _split_raw_segments(stripped_command):
         raw_tokens, redirects = _parse_segment_tokens_and_redirects(raw_seg)
         cmd = _unwrap(raw_tokens)
 
@@ -827,6 +957,21 @@ def inspect_external_write_shell(
                 label="在允许目录外执行写入类命令",
                 summary=" ".join(cmd[:4]),
             )
+
+    for header_line, body in heredocs:
+        for raw_seg in _split_raw_segments(header_line):
+            raw_tokens, _ = _parse_segment_tokens_and_redirects(raw_seg)
+            cmd = _unwrap(raw_tokens)
+            if not cmd:
+                continue
+            exe = os.path.basename(cmd[0]).casefold()
+            base_exe = "python" if _PYTHON_BIN.match(exe) else exe
+            if base_exe in _INLINE_INTERPRETERS and _inspect_inline_script(base_exe, body, cwd, allowed_roots, _depth):
+                return WorkspaceShellRisk(
+                    category="external_write",
+                    label="通过脚本向允许目录外写入文件",
+                    summary=" ".join(cmd[:3]),
+                )
     return None
 
 

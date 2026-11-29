@@ -244,3 +244,48 @@ def test_external_write_guard_allows_reads_temp_dev_and_session_roots(tmp_path):
     ws_inv = _invocation(f"cp deliverable.html {workspace}/deliverable.html", str(scratch))
     assert asyncio.run(ws_guard(ws_inv)) is None
     assert ws_inv.suspend_event is None
+
+
+def test_external_write_guard_handles_heredoc_scripts_without_false_redirects(tmp_path):
+    scratch = tmp_path / "scratch"
+    outside = tmp_path / "outside"
+    scratch.mkdir()
+    outside.mkdir()
+    guard = WorkspaceShellGuard(_make_independent_scope(scratch), default_exec_dir=str(scratch))
+
+    # node/python heredoc 内的箭头函数、比较运算符与正则字面量不应被误判为 shell `>` 重定向
+    safe_heredocs = [
+        """node - <<'JS'
+const assert = require('node:assert/strict');
+const rows = [{id: 1, status: 'pending'}];
+const pending = rows.filter(r => r.status === 'pending');
+const hasTag = /<div[^>]*>/.test('<div>待确认</div>');
+if (a > '/etc/passwd') console.log(hasTag, pending.length);
+JS""",
+        """python3 - <<-'PY'
+	items = [1, 2, 3]
+	assert len(items) > 0
+	text = "score > /Users/someone/Desktop/fake.html"
+	print(text)
+	PY""",
+        "cat <<< 'hello > ~/Desktop/ignored.txt'",
+    ]
+    for cmd in safe_heredocs:
+        inv = _invocation(cmd, str(scratch))
+        assert asyncio.run(guard(inv)) is None
+        assert inv.suspend_event is None, f"安全 heredoc 不应触发审批：{cmd}"
+
+    # 真正的外部写入（命令行重定向、内联写入、子 shell heredoc）仍必须触发审批
+    unsafe_heredocs = [
+        "cat <<'EOF' > ~/Desktop/out.html\n<h1>hi</h1>\nEOF",
+        """node - <<'JS'
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+fs.writeFileSync(path.join(os.homedir(), 'Desktop', 'out.html'), '<h1>hi</h1>');
+JS""",
+        f"bash <<'SH'\ncp a.html {outside}/a.html\nSH",
+    ]
+    for cmd in unsafe_heredocs:
+        inv = _invocation(cmd, str(scratch))
+        assert asyncio.run(guard(inv)) is None
+        assert isinstance(inv.suspend_event, ApprovalEvent), f"危险 heredoc 应触发审批：{cmd}"
+        assert inv.suspend_event.rule == "workspace_guard:external_write"

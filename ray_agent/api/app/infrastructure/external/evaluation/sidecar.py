@@ -294,6 +294,8 @@ class CaseRun:
         compaction_count = 0
         last_error_func: str | None = None
         last_breakdown: dict[str, int] | None = None
+        pending_calling: dict[str, tuple[int, str, str, dict[str, Any]]] = {}
+        pending_approvals: dict[str, str] = {}
 
         for event in self.events:
             ev_type = event.get("event")
@@ -311,7 +313,22 @@ class CaseRun:
                     }
             elif ev_type == "compact":
                 compaction_count += 1
+            elif ev_type == "approval" and data.get("status") == "pending":
+                call_id = str(data.get("tool_call_id") or "")
+                if call_id:
+                    pending_approvals[call_id] = str(data.get("rule") or "policy")
+            elif ev_type == "tool" and data.get("status") == "calling":
+                call_id = str(data.get("tool_call_id") or "")
+                if call_id:
+                    tool_name = str(data.get("name") or data.get("tool_name") or "")
+                    function_name = str(data.get("function") or data.get("function_name") or "")
+                    args = data.get("args") if isinstance(data.get("args"), dict) else {}
+                    pending_calling[call_id] = (current_turn, tool_name, function_name, args)
             elif ev_type == "tool" and data.get("status") == "called":
+                call_id = str(data.get("tool_call_id") or "")
+                if call_id:
+                    pending_calling.pop(call_id, None)
+                    pending_approvals.pop(call_id, None)
                 tool_name = str(data.get("name") or data.get("tool_name") or "")
                 function_name = str(data.get("function") or data.get("function_name") or "")
                 args = data.get("args") if isinstance(data.get("args"), dict) else {}
@@ -359,6 +376,19 @@ class CaseRun:
                     success=success,
                     arg_summary=_summarize_args(args),
                     error=error_msg,
+                ))
+
+        for call_id, (turn_no, tool_name, function_name, args) in pending_calling.items():
+            rule = pending_approvals.get(call_id)
+            if rule:
+                steps.append(EvaluationToolStep(
+                    turn=turn_no,
+                    tool_name=tool_name,
+                    function_name=function_name,
+                    duration_ms=None,
+                    success=False,
+                    arg_summary=_summarize_args(args),
+                    error=f"approval:{rule}",
                 ))
 
         manifest = self.context_manifest or {}

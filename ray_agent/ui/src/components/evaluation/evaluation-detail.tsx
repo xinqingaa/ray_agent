@@ -5,6 +5,8 @@ import {FilePreviewDialog} from '@/components/preview/file-preview-dialog'
 import {ContextBar, StatusTag} from '@/components/run/context-bar'
 import {FileTypeBadge, fileExtension, previewUnavailableReason} from '@/components/run/file-icon'
 import {formatBytes} from '@/components/run/format'
+import {CostValue} from '@/components/settings/usage-charts'
+import {tokenLabel} from '@/components/settings/usage-format'
 import {SettingsSegment} from '@/components/settings/settings-row'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
@@ -17,7 +19,7 @@ import {downloadSessionFile} from '@/components/workbench/workbench'
 import type {EvaluationArtifact, EvaluationBatch, EvaluationCaseId, EvaluationOverview, EvaluationResult} from '@/lib/api/evaluation'
 import {downloadEvalArtifact, type PreviewSource} from '@/lib/api/preview'
 import {copyText} from '@/lib/clipboard'
-import {batchRuns, elapsed, evaluationError, evaluationOutcomes, resolveCaseMaxScore, resolveDisplayOrder, scoreCaseResult, timingChange} from '@/lib/evaluation-summary'
+import {batchRuns, caseScore, elapsed, evaluationError, evaluationOutcomes, resolveCaseMaxScore, resolveDisplayOrder, scoreCaseResult, timingChange} from '@/lib/evaluation-summary'
 import type {FileView} from '@/lib/session-view'
 import {cn} from '@/lib/utils'
 
@@ -557,6 +559,7 @@ export function EvaluationDetail({
   criteria,
   turns,
   caseOptions,
+  hideClose = false,
   onSelectCase,
   onClose,
   onSubmitReview,
@@ -569,8 +572,9 @@ export function EvaluationDetail({
   criteria?: string
   turns?: string[]
   caseOptions?: {id: EvaluationCaseId; title: string}[]
+  hideClose?: boolean
   onSelectCase?: (id: EvaluationCaseId) => void
-  onClose: () => void
+  onClose?: () => void
   onSubmitReview: (caseId: EvaluationCaseId, repetition: number, vote: Vote, note: string) => Promise<void>
   onReveal: () => Promise<void>
 }) {
@@ -585,6 +589,9 @@ export function EvaluationDetail({
   const caseMeta = catalog?.cases.find(item => item.id === caseId)
   const maxScore = resolveCaseMaxScore(caseId, caseMeta)
   const scoreInfo = scoreCaseResult(candResult, maxScore)
+  const summaryScore = caseScore(batch, caseId, catalog)
+  const candMetrics = candResult?.metrics
+  const candStepsCount = candResult?.trace?.steps?.length ?? 0
   const failedCheck = candResult?.checks?.find(item => !item.passed)
   const verdictLine = candResult && candResult.outcome !== 'passed'
     ? (candResult.note || (failedCheck ? `${failedCheck.label}：${failedCheck.detail}` : null))
@@ -596,7 +603,7 @@ export function EvaluationDetail({
   const masked = (reviewOrder ? [...pairs].reverse() : pairs).map((side, index) => ({...side, label: index === 0 ? 'A' : 'B'}))
   const options = [
     {value: 'evidence' as const, label: '题目与结果', icon: ListChecks},
-    {value: 'timing' as const, label: '过程与轨迹', icon: Clock3},
+    {value: 'timing' as const, label: candStepsCount > 0 ? `过程与轨迹 (${candStepsCount})` : '过程与轨迹', icon: Clock3},
     {value: 'judge' as const, label: '质量评分', icon: Coins},
     ...(batch.baseline ? [{value: 'review' as const, label: '人工盲评', icon: Eye}] : []),
   ]
@@ -626,11 +633,32 @@ export function EvaluationDetail({
             </Badge>
             {pairs.map(({label, result}) => result && (
               <Badge key={label} variant="outline" className={cn('text-[11px] font-normal', outcomeTone[result.outcome])}>
-                {label} · {evaluationOutcomes[result.outcome]}
+                {label} · {summaryScore.isUpstreamBlocked && label === '当前' ? '上游风控拦截' : evaluationOutcomes[result.outcome]}
               </Badge>
             ))}
           </div>
           {criteria && <p className="mt-1 text-meta leading-5 text-muted-foreground">{criteria}</p>}
+          {candMetrics && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
+              <span>耗时 {elapsed(candMetrics.elapsed_ms, 1)}</span>
+              {candMetrics.first_model_ms != null && <span>首字 {elapsed(candMetrics.first_model_ms, 1)}</span>}
+              <span>请求 {candMetrics.model_requests} 轮</span>
+              <span>工具 {candMetrics.tool_calls} 次{(candResult?.trace?.tool_error_count ?? 0) > 0 ? `（异常 ${candResult?.trace?.tool_error_count}）` : ''}</span>
+              {(candResult?.trace?.compaction_count ?? 0) > 0 && <span>压缩 {candResult?.trace?.compaction_count} 次</span>}
+              {candMetrics.input_tokens != null && (
+                <span>
+                  输入 {tokenLabel(candMetrics.input_tokens)}
+                  {candMetrics.peak_input_tokens != null ? `（峰值 ${tokenLabel(candMetrics.peak_input_tokens)}）` : ''}
+                </span>
+              )}
+              {candMetrics.output_tokens != null && <span>输出 {tokenLabel(candMetrics.output_tokens)}</span>}
+              {(candMetrics.cost_nano_usd != null || candMetrics.cost_nano_cny != null) && (
+                <span className="inline-flex items-center gap-0.5">
+                  费用 <CostValue amounts={{usd: candMetrics.cost_nano_usd, cny: candMetrics.cost_nano_cny}}/>
+                </span>
+              )}
+            </div>
+          )}
           {verdictLine && (
             <p className="mt-1.5 rounded-md bg-state-failed-soft/65 px-2.5 py-1.5 text-xs text-state-failed">
               失分点：{verdictLine}
@@ -677,7 +705,9 @@ export function EvaluationDetail({
               </IconAction>
             </>
           )}
-          <IconAction label="收起用例详情" className="size-8" onClick={onClose}><X/></IconAction>
+          {!hideClose && onClose && (
+            <IconAction label="收起用例详情" className="size-8" onClick={onClose}><X/></IconAction>
+          )}
         </div>
       </div>
 
