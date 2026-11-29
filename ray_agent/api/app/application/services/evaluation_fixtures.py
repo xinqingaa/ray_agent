@@ -202,17 +202,17 @@ def make_shift_handoff_md() -> str:
 
 
 def make_long_materials() -> dict[str, str]:
-    """为 E2 长上下文压缩用例生成稳定可控的长材料。"""
+    """为 E2 长上下文压缩用例生成稳定可控的长材料（8 分册约 3.8 万字 / 2.1 万 tokens，兼顾单文件读全与跨过 32k 压缩水位）。"""
     materials: dict[str, str] = {}
-    for idx in range(1, 5):
+    for idx in range(1, 9):
         paragraphs = [f"# 分册材料 {idx}：供应链季度审计摘要"]
-        for sec in range(1, 22):
+        for sec in range(1, 46):
             paragraphs.append(
                 f"## 第 {idx}.{sec} 节 运营记录\n"
                 f"华东仓第 {sec} 批次核对单据编号 WH-{idx}{sec:02d}，常规备货流转耗时稳定在 14 小时内，"
                 f"质检抽样合格率保持 99.4%，冷链温度传感器每 10 分钟采样一次并归档至审计台账。"
             )
-        if idx == 3:
+        if idx == 4:
             paragraphs.append("## 关键审计异常\n唯一超额项编号 WH-399：备用电源采购偏离预算 +18,500 元，需总监签批。")
         materials[f"审计分册_{idx}.md"] = "\n\n".join(paragraphs) + "\n"
     return materials

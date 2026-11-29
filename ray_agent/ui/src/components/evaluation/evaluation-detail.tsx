@@ -9,15 +9,15 @@ import {SettingsSegment} from '@/components/settings/settings-row'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {IconAction} from '@/components/ui/icon-action'
-import {Check, ChevronLeft, ChevronRight, Clock3, Coins, Copy, Download, Eye, ListChecks, X} from '@/components/ui/icons'
+import {Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3, Coins, Copy, Download, Eye, ListChecks, X} from '@/components/ui/icons'
 import {SegmentedControl} from '@/components/ui/segmented-control'
 import {Select} from '@/components/ui/select'
 import {Textarea} from '@/components/ui/textarea'
 import {downloadSessionFile} from '@/components/workbench/workbench'
-import type {EvaluationArtifact, EvaluationBatch, EvaluationCaseId, EvaluationResult} from '@/lib/api/evaluation'
+import type {EvaluationArtifact, EvaluationBatch, EvaluationCaseId, EvaluationOverview, EvaluationResult} from '@/lib/api/evaluation'
 import {downloadEvalArtifact, type PreviewSource} from '@/lib/api/preview'
 import {copyText} from '@/lib/clipboard'
-import {batchRuns, elapsed, evaluationError, evaluationOutcomes, resolveDisplayOrder, timingChange} from '@/lib/evaluation-summary'
+import {batchRuns, elapsed, evaluationError, evaluationOutcomes, resolveCaseMaxScore, resolveDisplayOrder, scoreCaseResult, timingChange} from '@/lib/evaluation-summary'
 import type {FileView} from '@/lib/session-view'
 import {cn} from '@/lib/utils'
 
@@ -254,11 +254,27 @@ function Verification({
   }))]
 
   const hasArtifacts = sides.some(side => side.result?.artifacts?.length)
+  const candResult = sides[sides.length - 1]?.result
+  const candChecks = candResult?.checks ?? []
 
   return <div className="space-y-5">
-    <section className="rounded-xl border border-border/75 bg-card p-4">
-      <EvidenceTable label="核验项" columns={sides.map(side => side.label)} rows={rows}/>
-    </section>
+    {candChecks.length > 0 && (
+      <section className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/75 bg-card px-3.5 py-2.5" aria-label="核心核验概览">
+        <span className="mr-1 text-xs font-medium text-muted-foreground">核验项</span>
+        {candChecks.map(item => (
+          <span
+            key={item.label}
+            title={item.detail}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium',
+              item.passed ? 'bg-state-success-soft text-state-success' : 'bg-state-failed-soft text-state-failed',
+            )}
+          >
+            {item.passed ? '✓' : '✗'} {item.label}
+          </span>
+        ))}
+      </section>
+    )}
 
     {hasArtifacts && (
       <section className="space-y-2.5">
@@ -268,6 +284,10 @@ function Verification({
     )}
 
     <Replies sides={sides}/>
+
+    <section className="rounded-xl border border-border/75 bg-card p-4">
+      <EvidenceTable label="核验项明细" columns={sides.map(side => side.label)} rows={rows}/>
+    </section>
   </div>
 }
 
@@ -531,9 +551,11 @@ function BlindReview({
 
 export function EvaluationDetail({
   batch,
+  catalog,
   caseId,
   title,
   criteria,
+  turns,
   caseOptions,
   onSelectCase,
   onClose,
@@ -541,9 +563,11 @@ export function EvaluationDetail({
   onReveal,
 }: {
   batch: EvaluationBatch
+  catalog?: EvaluationOverview['catalog']
   caseId: EvaluationCaseId
   title: string
   criteria?: string
+  turns?: string[]
   caseOptions?: {id: EvaluationCaseId; title: string}[]
   onSelectCase?: (id: EvaluationCaseId) => void
   onClose: () => void
@@ -552,17 +576,27 @@ export function EvaluationDetail({
 }) {
   const [view, setView] = useState<View>('evidence')
   const [repetition, setRepetition] = useState('1')
+  const [showPrompt, setShowPrompt] = useState(false)
   const [modalTarget, setModalTarget] = useState<OpenTarget | null>(null)
   const id = useId()
   const run = Number(repetition)
   const forSide = (side: EvaluationResult['side']) => batchRuns(batch, caseId, side).find(item => item.repetition === run)
+  const candResult = forSide('candidate')
+  const caseMeta = catalog?.cases.find(item => item.id === caseId)
+  const maxScore = resolveCaseMaxScore(caseId, caseMeta)
+  const scoreInfo = scoreCaseResult(candResult, maxScore)
+  const failedCheck = candResult?.checks?.find(item => !item.passed)
+  const verdictLine = candResult && candResult.outcome !== 'passed'
+    ? (candResult.note || (failedCheck ? `${failedCheck.label}：${failedCheck.detail}` : null))
+    : null
+
   const pairs = batch.baseline ? [{label: '基准', result: forSide('baseline')}, {label: '当前', result: forSide('candidate')}]
     : [{label: '当前', result: forSide('candidate')}]
   const reviewOrder = resolveDisplayOrder(batch, caseId, run)
   const masked = (reviewOrder ? [...pairs].reverse() : pairs).map((side, index) => ({...side, label: index === 0 ? 'A' : 'B'}))
   const options = [
-    {value: 'evidence' as const, label: '核验与成果', icon: ListChecks},
-    {value: 'timing' as const, label: '轨迹与耗时', icon: Clock3},
+    {value: 'evidence' as const, label: '题目与结果', icon: ListChecks},
+    {value: 'timing' as const, label: '过程与轨迹', icon: Clock3},
     {value: 'judge' as const, label: '质量评分', icon: Coins},
     ...(batch.baseline ? [{value: 'review' as const, label: '人工盲评', icon: Eye}] : []),
   ]
@@ -577,6 +611,19 @@ export function EvaluationDetail({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 break-words text-base font-semibold">{title}</h2>
+            <Badge
+              variant="outline"
+              className={cn(
+                'border-transparent text-[11px] font-semibold tabular-nums',
+                scoreInfo.earned === scoreInfo.maxScore
+                  ? 'bg-state-success-soft text-state-success'
+                  : scoreInfo.earned > 0
+                    ? 'bg-state-waiting-soft text-state-waiting'
+                    : 'bg-state-failed-soft text-state-failed',
+              )}
+            >
+              {scoreInfo.earned} / {scoreInfo.maxScore} 分
+            </Badge>
             {pairs.map(({label, result}) => result && (
               <Badge key={label} variant="outline" className={cn('text-[11px] font-normal', outcomeTone[result.outcome])}>
                 {label} · {evaluationOutcomes[result.outcome]}
@@ -584,6 +631,33 @@ export function EvaluationDetail({
             ))}
           </div>
           {criteria && <p className="mt-1 text-meta leading-5 text-muted-foreground">{criteria}</p>}
+          {verdictLine && (
+            <p className="mt-1.5 rounded-md bg-state-failed-soft/65 px-2.5 py-1.5 text-xs text-state-failed">
+              失分点：{verdictLine}
+            </p>
+          )}
+          {turns && turns.length > 0 && (
+            <div className="mt-1.5">
+              <button
+                type="button"
+                onClick={() => setShowPrompt(v => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-signal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {showPrompt ? <ChevronUp className="size-3.5" aria-hidden/> : <ChevronDown className="size-3.5" aria-hidden/>}
+                {showPrompt ? '收起原题指令' : `查看原题指令${turns.length > 1 ? `（${turns.length} 轮）` : ''}`}
+              </button>
+              {showPrompt && (
+                <ol className="mt-1.5 space-y-1 rounded-lg border border-border/70 bg-muted/35 p-2.5 text-xs leading-relaxed text-foreground/90">
+                  {turns.map((turn, idx) => (
+                    <li key={idx}>
+                      {turns.length > 1 && <span className="mr-1.5 font-mono text-[11px] text-muted-foreground">第 {idx + 1} 轮:</span>}
+                      <span>{turn}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {caseOptions && caseOptions.length > 1 && onSelectCase && (

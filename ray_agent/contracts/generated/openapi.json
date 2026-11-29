@@ -13675,6 +13675,16 @@
             ],
             "title": "Current"
           },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationLiveProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "anyOf": [
               {
@@ -13757,6 +13767,18 @@
             "title": "Supports Ablation",
             "default": false
           },
+          "max_score": {
+            "type": "integer",
+            "title": "Max Score",
+            "default": 0
+          },
+          "turns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
           "rubric_labels": {
             "items": {
               "type": "string"
@@ -13765,6 +13787,7 @@
             "title": "Rubric Labels"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "id",
@@ -13888,6 +13911,11 @@
           "order": {
             "type": "integer",
             "title": "Order"
+          },
+          "max_score": {
+            "type": "integer",
+            "title": "Max Score",
+            "default": 0
           }
         },
         "type": "object",
@@ -14075,6 +14103,210 @@
           "judge_model"
         ],
         "title": "EvaluationJudgeResult"
+      },
+      "EvaluationLiveProgress": {
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "case_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Title"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "candidate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          },
+          "repetition": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repetition"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "setup_env",
+              "running",
+              "verifying",
+              "judging"
+            ],
+            "title": "Phase",
+            "default": "preparing"
+          },
+          "phase_label": {
+            "type": "string",
+            "title": "Phase Label"
+          },
+          "started_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At Ms"
+          },
+          "turn_index": {
+            "type": "integer",
+            "title": "Turn Index",
+            "default": 1
+          },
+          "turns_total": {
+            "type": "integer",
+            "title": "Turns Total",
+            "default": 1
+          },
+          "model_requests": {
+            "type": "integer",
+            "title": "Model Requests",
+            "default": 0
+          },
+          "tool_calls": {
+            "type": "integer",
+            "title": "Tool Calls",
+            "default": 0
+          },
+          "tool_errors": {
+            "type": "integer",
+            "title": "Tool Errors",
+            "default": 0
+          },
+          "compaction_count": {
+            "type": "integer",
+            "title": "Compaction Count",
+            "default": 0
+          },
+          "current_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Action"
+          },
+          "reply_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Preview"
+          },
+          "recent_steps": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationLiveStep"
+            },
+            "type": "array",
+            "title": "Recent Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phase_label"
+        ],
+        "title": "EvaluationLiveProgress"
+      },
+      "EvaluationLiveStep": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn",
+            "default": 1
+          },
+          "function_name": {
+            "type": "string",
+            "title": "Function Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "ok",
+              "error"
+            ],
+            "title": "Status",
+            "default": "ok"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "arg_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arg Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "function_name"
+        ],
+        "title": "EvaluationLiveStep"
       },
       "EvaluationMetrics": {
         "properties": {

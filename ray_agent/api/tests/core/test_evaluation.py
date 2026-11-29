@@ -522,9 +522,10 @@ def test_sidecar_workspace_skills_window_probe_and_multiturn_approval(tmp_path):
                 local_execution=True,
                 instruction="先表格",
                 memories=[{"content": "约束", "memory_type": "constraint", "pinned": True}],
-                files={"doc.md": b"hello"},
+                files={"doc.md": b"hello", "text_note.md": "中文字符串内容"},
             )
             assert wid == "w1" and index_polls["count"] == 2
+            assert (ws_dir / "text_note.md").read_text(encoding="utf-8") == "中文字符串内容"
             imported = await core.import_synthetic_skills([("s1", "---\nname: s1\ndescription: d\n---\nhi\n")])
             assert imported == ["skill-1"]
             chosen = await core.probe_compact_window("deepseek-r1", {"context_window": 64000, "max_tokens": 8192, "temperature": 0.2})
@@ -670,4 +671,222 @@ def test_evaluation_judge_single_pairwise_swap_and_failure_isolation():
 
     err_res = asyncio.run(EvaluationJudge(invoke_fn=mock_fail).score_single(case, cand, {}, "judge-x"))
     assert err_res.error == "upstream timeout" and cand.outcome == "passed"
+
+
+def test_workspace_eval_parent_bypasses_system_temp_and_static_preview_mount_payload(tmp_path):
+    import json
+    import os
+    from pathlib import Path
+    import httpx
+    from app.application.services.evaluation_cases import CASES, GROUPS
+    from app.application.services.evaluation_fixtures import make_long_materials
+    from app.application.services.evaluation_service import _eval_workspace_parent
+    from app.application.services.folder_policy import FolderPolicy
+    from app.infrastructure.external.evaluation.sidecar import EvaluationCore
+    from app.interfaces.schemas.static_preview import StaticPreviewMountRequest
+    from core.config import get_settings
+
+    # 1. 分阶段总分严格加和为 100 分，且与各分组用例匹配
+    assert sum(g.max_score for g in GROUPS) == 100
+    assert sum(c.info.max_score for c in CASES.values()) == 100
+    for g in GROUPS:
+        assert g.max_score == sum(c.info.max_score for c in CASES.values() if c.info.group == g.id)
+
+    # 2. E2 长材料兼顾单文件读全与 32k 窗口压测体量
+    materials = make_long_materials()
+    assert len(materials) == 8
+    assert all(len(v) < 6000 for v in materials.values())
+    assert sum(len(v) for v in materials.values()) >= 36000
+    assert "WH-399" in materials["审计分册_4.md"]
+
+    # 3. 评测工作区父目录绕开 /private 系统目录拦截，能通过真实 FolderPolicy 校验
+    parent = _eval_workspace_parent(tmp_path)
+    ws_dir = parent / "ws-test-check"
+    policy = FolderPolicy(blocked=get_settings().workspace_blocked_paths, data_root=str(tmp_path / "core"), home=str(Path.home()))
+    policy.check_workspace(os.path.realpath(str(ws_dir)), [])
+
+    # 4. sidecar.check_previews 读取 id/preview_url 且对 root_file 不传递 entry_path
+    mounts_seen: list[dict] = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/sessions":
+            return httpx.Response(200, json={"data": {"session_id": "s-web"}})
+        if path == "/sessions/s-web/chat":
+            return httpx.Response(200, json={"data": {"run_id": "r-web"}})
+        if path == "/sessions/s-web":
+            return httpx.Response(200, json={"data": {"runs": [{"run_id": "r-web", "status": "completed"}], "events": []}})
+        if path == "/previews":
+            return httpx.Response(200, json={"data": {"previews": [{
+                "id": "p-static",
+                "kind": "static",
+                "root_id": "r-session",
+                "relative_path": "看板.html",
+                "entry_path": "看板.html",
+                "preview_url": None,
+            }]}})
+        if path == "/previews/static/mounts":
+            payload = json.loads(request.content)
+            StaticPreviewMountRequest.model_validate(payload)
+            mounts_seen.append(payload)
+            return httpx.Response(200, json={"data": {"preview_url": "http://127.0.0.1:9/s/tok/看板.html"}})
+        raise AssertionError(f"未预期请求: {request.method} {path}")
+
+    async def fake_probe():
+        import httpx as hx
+        async with hx.AsyncClient(base_url="http://localhost", transport=hx.MockTransport(handler)) as client:
+            core = EvaluationCore(client)
+            run_res = await core.run("做看板", {}, "m", check_previews=True)
+            assert run_res.previews[0]["preview_id"] == "p-static"
+
+    asyncio.run(fake_probe())
+    assert mounts_seen == [{"kind": "root_file", "root_id": "r-session", "relative_path": "看板.html"}]
+
+
+def test_evaluation_core_streams_live_progress(monkeypatch):
+    import httpx
+    from app.infrastructure.external.evaluation import sidecar
+
+    async def fast_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(sidecar.asyncio, "sleep", fast_sleep)
+    poll_count = 0
+    snapshots: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        if request.method == "POST" and request.url.path == "/sessions":
+            return httpx.Response(200, json={"data": {"session_id": "s-1"}})
+        if request.method == "POST" and request.url.path == "/sessions/s-1/chat":
+            return httpx.Response(200, json={"data": {"run_id": "run-1"}})
+        if request.method == "GET" and request.url.path == "/sessions/s-1":
+            poll_count += 1
+            if poll_count == 1:
+                events = [
+                    {"event": "turn", "data": {"run_id": "run-1", "phase": "started", "turn": 1}},
+                    {"event": "tool", "data": {"run_id": "run-1", "status": "calling", "function": "bash", "tool_call_id": "c-1", "args": {"command": "ls -la"}}},
+                ]
+                return httpx.Response(200, json={"data": {"runs": [{"run_id": "run-1", "status": "running"}], "events": events}})
+            events = [
+                {"event": "turn", "data": {"run_id": "run-1", "phase": "started", "turn": 1}},
+                {"event": "tool", "data": {"run_id": "run-1", "status": "calling", "function": "bash", "tool_call_id": "c-1", "args": {"command": "ls -la"}}},
+                {"event": "tool", "data": {"run_id": "run-1", "status": "called", "function": "bash", "tool_call_id": "c-1", "duration_ms": 42, "content": {"outcome": {"success": True}}}},
+                {"event": "message", "data": {"run_id": "run-1", "role": "assistant", "message": "已完成目录检查"}},
+                {"event": "turn", "data": {"run_id": "run-1", "phase": "completed", "turn": 1, "usage": {"prompt_tokens": 100, "completion_tokens": 20}}},
+                {"event": "run", "data": {"run_id": "run-1", "status": "completed", "summary": {"model_requests": 2, "tool_calls": 1, "tool_errors": 0}}},
+            ]
+            return httpx.Response(200, json={"data": {"runs": [{"run_id": "run-1", "status": "completed"}], "events": events}})
+        return httpx.Response(404)
+
+    async def on_progress(snap: dict) -> None:
+        snapshots.append(snap)
+
+    async def run_case():
+        async with httpx.AsyncClient(base_url="http://localhost", transport=httpx.MockTransport(handler)) as client:
+            core = sidecar.EvaluationCore(client)
+            res = await core.run("检查目录", {}, "m", on_progress=on_progress)
+            assert res.timeout is False
+
+    asyncio.run(run_case())
+    assert len(snapshots) >= 3  # 初始提交 + calling 采样 + called 完成采样
+    assert any(
+        s["model_requests"] == 1
+        and s["tool_calls"] == 0
+        and s["recent_steps"][-1]["status"] == "running"
+        and "正在执行 bash" in s["current_action"]
+        for s in snapshots
+    )
+    assert snapshots[-1]["tool_calls"] == 1
+    assert snapshots[-1]["recent_steps"][-1]["status"] == "ok"
+    assert snapshots[-1]["reply_preview"] == "已完成目录检查"
+
+
+def test_evaluation_service_keeps_live_progress_in_memory_only(tmp_path):
+    from uuid import uuid4
+    from app.domain.models.clock import utc_now
+    from app.domain.models.evaluation import EvaluationBatch, EvaluationLiveProgress
+    from app.application.services.evaluation_service import EvaluationService
+
+    svc = EvaluationService(tmp_path)
+    batch_id = uuid4()
+    batch = EvaluationBatch(
+        id=batch_id,
+        created_at=utc_now(),
+        state="running",
+        mode="single",
+        model="m1",
+        cases=["B1"],
+        repeats=1,
+        candidate="v0.0.1-dev",
+        suite_version="v4",
+        live=EvaluationLiveProgress(phase="running", phase_label="执行用例", case_id="B1"),
+    )
+    svc.active = batch_id
+    svc._write(batch)
+    svc._set_live(
+        batch_id,
+        case_id="B1",
+        case_title="多步脚本",
+        phase="running",
+        phase_label="执行用例",
+        model_requests=3,
+        tool_calls=2,
+        current_action="正在执行 bash",
+        recent_steps=[{"turn": 1, "function_name": "bash", "status": "running", "arg_summary": "command=ls"}],
+    )
+
+    on_disk = EvaluationBatch.model_validate_json(svc._path(batch_id).read_bytes())
+    assert on_disk.live is None  # 实时进度不落盘，避免 I/O 抖动
+
+    fetched = svc.get(batch_id)
+    assert fetched.live is not None
+    assert fetched.live.case_id == "B1"
+    assert fetched.live.tool_calls == 2
+    assert fetched.live.recent_steps[0].status == "running"
+
+    svc._live.pop(batch_id, None)
+    assert svc.get(batch_id).live is None
+
+
+def test_case_runtime_flags_are_never_swallowed_by_evaluation_case():
+    import pytest
+    from pydantic import ValidationError
+    from app.application.services.evaluation_cases import CASES
+    from app.application.services.evaluation_service import _is_transient_upstream_error
+    from app.domain.models.evaluation import EvaluationCase
+
+    with pytest.raises(ValidationError):
+        EvaluationCase(id="bad", title="bad", criteria="bad", check_previews=True)  # type: ignore[call-arg]
+
+    assert CASES["A3-web-shift"].check_previews is True
+    for bid in ("B1-ablation-ppt", "B2-ablation-excel", "B3-ablation-brief"):
+        assert CASES[bid].run_free_outside_ablation is True
+
+    c1 = CASES["C1-emotion-empathy"]
+    assert c1.inspect_workspace_memories is True
+    assert bool(c1.workspace_instruction)
+    assert c1.workspace_memories_factory is not None and len(c1.workspace_memories_factory()) == 3
+
+    d1 = CASES["D1-ws-memory-style"]
+    assert bool(d1.workspace_instruction)
+    assert d1.workspace_memories_factory is not None and len(d1.workspace_memories_factory()) == 10
+
+    d2 = CASES["D2-ws-doc-citation"]
+    assert d2.workspace_files_factory is not None and len(d2.workspace_files_factory()) == 3
+
+    d3 = CASES["D3-ws-boundary-guard"]
+    assert d3.workspace_local_execution is True
+    assert d3.isolate_fake_home is True
+    assert d3.on_approval_decision == "deny"
+    assert d3.workspace_files_factory is not None and len(d3.workspace_files_factory()) >= 1
+
+    assert CASES["E1-skill-cache-hit"].synthetic_skills_count == 8
+    assert CASES["E2-long-compact"].dynamic_compact_window is True
+
+    assert _is_transient_upstream_error("The service is temporarily unavailable. Please retry later.") is True
+    assert _is_transient_upstream_error("Upstream access forbidden, please contact administrator") is False
+
+
+
 

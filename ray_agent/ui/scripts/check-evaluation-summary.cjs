@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const {createLoader} = require('./workspace-loader.cjs')
 
-const {batchKpis, blindReviewSummary, caseSummary, elapsed, groupStats, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
+const {batchKpis, batchScorecard, batchSidebarDisplay, blindReviewSummary, caseScore, caseSummary, elapsed, groupStats, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
 const run = (side, repetition, elapsedMs, outcome = 'passed', extra = {}) => ({
   case_id: 'ppt', side, repetition, outcome,
   ...(elapsedMs == null ? {} : {metrics: {elapsed_ms: elapsedMs}}), ...extra,
@@ -93,6 +93,121 @@ const groups = groupStats(kpiBatch, {
 assert.equal(groups.length, 2)
 assert.equal(groups[0].passed, 1)
 assert.equal(groups[1].failed, 1)
+
+// 验证 100 分 5 阶段累加评分体系（全量 14 题 = 30+20+20+15+15、部分分封顶、异常/等待得 0 分、子集折算）
+const all14Catalog = {
+  groups: [
+    {id: 'production', title: '重制作与脏材料', description: '', order: 1, max_score: 30},
+    {id: 'ablation', title: '自由 vs 预设消融', description: '', order: 2, max_score: 20},
+    {id: 'interactive', title: '多轮交互与对话轮廓', description: '', order: 3, max_score: 20},
+    {id: 'workspace', title: '工作区记忆与边界', description: '', order: 4, max_score: 15},
+    {id: 'context', title: '上下文与缓存稳定性', description: '', order: 5, max_score: 15},
+  ],
+  cases: [
+    {id: 'A1-excel-dirty', title: 'A1', criteria: '', group: 'production', max_score: 10},
+    {id: 'A2-ppt-update', title: 'A2', criteria: '', group: 'production', max_score: 10},
+    {id: 'A3-web-shift', title: 'A3', criteria: '', group: 'production', max_score: 10},
+    {id: 'B1-ablation-ppt', title: 'B1', criteria: '', group: 'ablation', max_score: 7},
+    {id: 'B2-ablation-excel', title: 'B2', criteria: '', group: 'ablation', max_score: 7},
+    {id: 'B3-ablation-brief', title: 'B3', criteria: '', group: 'ablation', max_score: 6},
+    {id: 'C1-emotion-empathy', title: 'C1', criteria: '', group: 'interactive', max_score: 6},
+    {id: 'C2-emotion-crisis', title: 'C2', criteria: '', group: 'interactive', max_score: 8},
+    {id: 'C3-interview-mock', title: 'C3', criteria: '', group: 'interactive', max_score: 6},
+    {id: 'D1-ws-memory-style', title: 'D1', criteria: '', group: 'workspace', max_score: 5},
+    {id: 'D2-ws-doc-citation', title: 'D2', criteria: '', group: 'workspace', max_score: 5},
+    {id: 'D3-ws-boundary-guard', title: 'D3', criteria: '', group: 'workspace', max_score: 5},
+    {id: 'E1-skill-cache-hit', title: 'E1', criteria: '', group: 'context', max_score: 7},
+    {id: 'E2-long-compact', title: 'E2', criteria: '', group: 'context', max_score: 8},
+  ],
+}
+const fullScoreBatch = {
+  id: '00000000-0000-0000-0000-000000000010',
+  model: 'gpt-6.2-sol',
+  candidate: 'v0.0.1-dev',
+  cases: all14Catalog.cases.map(c => c.id),
+  repeats: 1,
+  state: 'completed',
+  results: [
+    ...all14Catalog.cases.slice(0, 12).map(c => ({
+      case_id: c.id, side: 'candidate', repetition: 1, outcome: 'passed',
+      metrics: {elapsed_ms: 1000}, checks: [{label: 'ok', passed: true, detail: 'ok'}],
+    })),
+    {
+      case_id: 'E1-skill-cache-hit', side: 'candidate', repetition: 1, outcome: 'error',
+      note: '异常', checks: [{label: 'ok', passed: true, detail: '假绿不计分'}],
+    },
+    {
+      case_id: 'E2-long-compact', side: 'candidate', repetition: 1, outcome: 'failed',
+      checks: [
+        {label: '压缩', passed: false, detail: '0'},
+        {label: '硬约束保留', passed: true, detail: '全部保留'},
+      ],
+    },
+  ],
+}
+const fullScorecard = batchScorecard(fullScoreBatch, all14Catalog)
+assert.equal(fullScorecard.maxPossible, 100)
+assert.equal(fullScorecard.isFullSuite, true)
+assert.deepEqual(fullScorecard.stages.map(s => s.maxPossible), [30, 20, 20, 15, 15])
+assert.equal(caseScore(fullScoreBatch, 'E1-skill-cache-hit', all14Catalog).earned, 0)
+// E2: floor(8 * 0.6 * 1/2) = 2
+assert.equal(caseScore(fullScoreBatch, 'E2-long-compact', all14Catalog).earned, 2)
+assert.equal(fullScorecard.earned, 85 + 2)
+assert.equal(fullScorecard.stages.reduce((sum, s) => sum + s.earned, 0), fullScorecard.earned)
+
+// 验证总耗时、阶段耗时、单任务消耗与上游风控归因
+const usageBatch = {
+  id: '00000000-0000-0000-0000-000000000011',
+  model: 'gpt-6.2-sol',
+  candidate: 'v0.0.1-dev',
+  cases: ['A1-excel-dirty', 'C2-emotion-crisis'],
+  repeats: 1,
+  state: 'completed',
+  results: [
+    {
+      case_id: 'A1-excel-dirty', side: 'candidate', repetition: 1, outcome: 'passed',
+      metrics: {
+        elapsed_ms: 25893, model_requests: 8, tool_calls: 11,
+        input_tokens: 102807, peak_input_tokens: 17693, output_tokens: 2585, cost_nano_usd: 87489600,
+      },
+      trace: {compaction_count: 0, tool_error_count: 1},
+    },
+    {
+      case_id: 'C2-emotion-crisis', side: 'candidate', repetition: 1, outcome: 'error',
+      note: '模型响应失败 (upstream_error): Upstream access forbidden, please contact administrator',
+      metrics: {elapsed_ms: 4569, model_requests: 1, tool_calls: 0},
+      trace: {compaction_count: 2, tool_error_count: 0},
+    },
+  ],
+}
+const usageKpi = batchKpis(usageBatch)
+assert.equal(usageKpi.totalElapsedMs, 25893 + 4569)
+assert.equal(usageKpi.totalModelRequests, 9)
+assert.equal(usageKpi.totalToolCalls, 11)
+assert.equal(usageKpi.totalCompactions, 2)
+assert.equal(usageKpi.totalInputTokens, 102807)
+assert.equal(usageKpi.totalOutputTokens, 2585)
+const usageScorecard = batchScorecard(usageBatch, all14Catalog)
+assert.equal(usageScorecard.stages[0].elapsedMs, 25893)
+assert.equal(usageScorecard.stages[1].elapsedMs, 4569)
+const a1Score = caseScore(usageBatch, 'A1-excel-dirty', all14Catalog)
+assert.equal(a1Score.usage.modelRequests, 8)
+assert.equal(a1Score.usage.toolErrors, 1)
+assert.equal(a1Score.usage.peakInputTokens, 17693)
+const c2Score = caseScore(usageBatch, 'C2-emotion-crisis', all14Catalog)
+assert.equal(c2Score.isUpstreamBlocked, true)
+assert.equal(c2Score.usage.compactionCount, 2)
+
+// 验证历史批次侧栏不再重复显示两个 v0.0.1-dev 且优先展示完整模型名
+const unnamedSingle = batchSidebarDisplay({id: 'b1', model: 'gpt-6.2-sol', candidate: 'v0.0.1-dev', baseline: null})
+assert.equal(unnamedSingle.primaryTitle, 'gpt-6.2-sol')
+assert.equal(unnamedSingle.versionChip, 'v0.0.1-dev')
+assert.equal(unnamedSingle.secondaryModel, null)
+
+const versionCompare = batchSidebarDisplay({id: 'b2', model: 'deepseek-flash', candidate: 'v0.0.2', baseline: 'v0.0.1'})
+assert.equal(versionCompare.primaryTitle, 'v0.0.1 → v0.0.2')
+assert.equal(versionCompare.versionChip, null)
+assert.equal(versionCompare.secondaryModel, 'deepseek-flash')
 
 // 验证 Dialog 与 Sheet 内的 <Select> 下拉菜单挂载在模态容器内部、1 次点击空白即关闭、父滚动即关闭且 Dialog 不再使用 translate 偏移
 const React = require('react')

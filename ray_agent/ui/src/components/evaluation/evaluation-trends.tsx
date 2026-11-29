@@ -2,13 +2,14 @@ import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {SettingsSegment} from '@/components/settings/settings-row'
 import {Badge} from '@/components/ui/badge'
 import {Select} from '@/components/ui/select'
-import type {EvaluationBatch} from '@/lib/api/evaluation'
-import {batchKpis, elapsed, versionLabels} from '@/lib/evaluation-summary'
+import type {EvaluationBatch, EvaluationOverview} from '@/lib/api/evaluation'
+import {batchKpis, batchScorecard, elapsed, versionLabels} from '@/lib/evaluation-summary'
 import {cn} from '@/lib/utils'
 
-type TrendMetric = 'passRate' | 'medianMs' | 'cacheHitRate' | 'judgeAvg'
+type TrendMetric = 'score' | 'passRate' | 'medianMs' | 'cacheHitRate' | 'judgeAvg'
 
 const metricOptions: {value: TrendMetric; label: string}[] = [
+  {value: 'score', label: '综合得分'},
   {value: 'passRate', label: '通过率'},
   {value: 'medianMs', label: '中位耗时'},
   {value: 'cacheHitRate', label: '缓存命中'},
@@ -17,7 +18,11 @@ const metricOptions: {value: TrendMetric; label: string}[] = [
 
 const shortDateFmt = new Intl.DateTimeFormat('zh-CN', {month: 'numeric', day: 'numeric'})
 
-function metricValue(batch: EvaluationBatch, metric: TrendMetric): number | null {
+function metricValue(batch: EvaluationBatch, metric: TrendMetric, catalog?: EvaluationOverview['catalog']): number | null {
+  if (metric === 'score') {
+    const sc = batchScorecard(batch, catalog)
+    return sc.maxPossible > 0 ? sc.normalized100 : null
+  }
   const kpi = batchKpis(batch)
   if (metric === 'passRate') {
     return kpi.totalRuns > 0 ? Math.round((kpi.candPassed / kpi.totalRuns) * 1000) / 10 : null
@@ -33,6 +38,7 @@ function metricValue(batch: EvaluationBatch, metric: TrendMetric): number | null
 
 function formatMetric(value: number | null, metric: TrendMetric): string {
   if (value == null) return '—'
+  if (metric === 'score') return `${value} / 100`
   if (metric === 'passRate' || metric === 'cacheHitRate') return `${value.toFixed(1)}%`
   if (metric === 'medianMs') return `${value.toFixed(1)} 秒`
   return `${value.toFixed(2)} / 5`
@@ -40,7 +46,7 @@ function formatMetric(value: number | null, metric: TrendMetric): string {
 
 function axisBounds(values: (number | null)[], metric: TrendMetric): {min: number; max: number; ticks: number[]} {
   const valid = values.filter((v): v is number => v != null)
-  if (metric === 'passRate' || metric === 'cacheHitRate') {
+  if (metric === 'score' || metric === 'passRate' || metric === 'cacheHitRate') {
     return {min: 0, max: 100, ticks: [0, 25, 50, 75, 100]}
   }
   if (metric === 'judgeAvg') {
@@ -64,7 +70,7 @@ export function EvaluationTrends({
   const hostRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(520)
   const [modelFilter, setModelFilter] = useState<string>('all')
-  const [metric, setMetric] = useState<TrendMetric>('passRate')
+  const [metric, setMetric] = useState<TrendMetric>('score')
   const [focusIdx, setFocusIdx] = useState<number | null>(null)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
 
@@ -257,6 +263,7 @@ export function EvaluationTrends({
               <th className="px-3 py-2 font-medium">版本</th>
               <th className="px-3 py-2 font-medium">批次</th>
               <th className="px-3 py-2 font-medium">模型</th>
+              <th className="px-3 py-2 font-medium text-right">得分</th>
               <th className="px-3 py-2 font-medium text-right">通过率</th>
               <th className="px-3 py-2 font-medium text-right">中位耗时</th>
               <th className="px-3 py-2 font-medium text-right">缓存命中</th>
@@ -266,6 +273,7 @@ export function EvaluationTrends({
           <tbody className="divide-y divide-border/60">
             {series.slice().reverse().map(item => {
               const kpi = batchKpis(item)
+              const sc = batchScorecard(item)
               const passText = kpi.totalRuns > 0 ? `${kpi.candPassed}/${kpi.totalRuns} (${Math.round((kpi.candPassed / kpi.totalRuns) * 100)}%)` : '—'
               const cacheText = kpi.cacheHitRate != null ? `${(kpi.cacheHitRate * 100).toFixed(1)}%` : '—'
               const isCurrent = item.id === currentBatchId
@@ -288,6 +296,7 @@ export function EvaluationTrends({
                     {item.pinned_baseline && <span className="ml-1.5 text-[10px] text-signal">★ 基线</span>}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">{item.model}</td>
+                  <td className="px-3 py-2 text-right font-medium tabular-nums text-foreground">{sc.earned}/{sc.maxPossible}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{passText}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{elapsed(kpi.medianMs, 1)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{cacheText}</td>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import secrets
@@ -36,6 +37,121 @@ class CoreVersion:
     label: str
     command: tuple[str, ...]
     info: EvaluationVersionInfo | None = None
+
+
+async def _emit_progress(callback: Any, payload: dict[str, Any]) -> None:
+    if callback is None:
+        return
+    try:
+        res = callback(payload)
+        if inspect.isawaitable(res):
+            await res
+    except Exception:
+        pass
+
+
+def _build_live_snapshot(events: list[dict], *, turn_idx: int, turns_total: int) -> dict[str, Any]:
+    current_sub_turn = 1
+    model_requests = 0
+    tool_calls = 0
+    tool_errors = 0
+    compaction_count = 0
+    reply_preview: str | None = None
+    steps_order: list[str] = []
+    steps_map: dict[str, dict[str, Any]] = {}
+    pending_approval_fn: str | None = None
+    latest_compact = False
+
+    for event in events:
+        ev_type = event.get("event")
+        data = event.get("data") or {}
+        if ev_type == "turn" and data.get("phase") == "started":
+            if isinstance(data.get("index"), int):
+                current_sub_turn = data["index"]
+            model_requests += 1
+            latest_compact = False
+        elif ev_type == "compact":
+            compaction_count += 1
+            latest_compact = True
+        elif ev_type == "approval":
+            if data.get("status") == "pending":
+                pending_approval_fn = str(data.get("function_name") or "工具")
+            else:
+                pending_approval_fn = None
+        elif ev_type == "message" and data.get("role") == "assistant":
+            msg = str(data.get("message") or "").strip()
+            if msg:
+                compact_msg = " ".join(msg.split())
+                reply_preview = compact_msg[:120] + ("…" if len(compact_msg) > 120 else "")
+        elif ev_type == "tool":
+            status = data.get("status")
+            fn = str(data.get("function") or data.get("function_name") or "")
+            call_id = str(data.get("tool_call_id") or "")
+            args = data.get("args") if isinstance(data.get("args"), dict) else {}
+            if status == "calling" and fn:
+                key = call_id or f"anon-{len(steps_order)}"
+                if key not in steps_map:
+                    steps_order.append(key)
+                    steps_map[key] = {
+                        "turn": current_sub_turn,
+                        "function_name": fn,
+                        "status": "running",
+                        "duration_ms": None,
+                        "arg_summary": _summarize_args(args),
+                        "error": None,
+                    }
+                latest_compact = False
+            elif status == "called" and fn:
+                key = call_id or next(
+                    (k for k in reversed(steps_order) if steps_map[k]["function_name"] == fn and steps_map[k]["status"] == "running"),
+                    f"anon-{len(steps_order)}",
+                )
+                if key not in steps_map:
+                    steps_order.append(key)
+                denied_by = data.get("denied_by")
+                content = data.get("content") if isinstance(data.get("content"), dict) else {}
+                outcome = content.get("outcome") if isinstance(content.get("outcome"), dict) else {}
+                ok = not denied_by and outcome.get("success") is not False
+                err = f"denied:{denied_by}" if denied_by else (str(outcome.get("message") or "")[:120] or "failed") if not ok else None
+                dur = data.get("duration_ms")
+                steps_map[key] = {
+                    "turn": steps_map.get(key, {}).get("turn", current_sub_turn),
+                    "function_name": fn,
+                    "status": "ok" if ok else "error",
+                    "duration_ms": dur if isinstance(dur, int) else None,
+                    "arg_summary": steps_map.get(key, {}).get("arg_summary") or _summarize_args(args),
+                    "error": err,
+                }
+                tool_calls += 1
+                if not ok:
+                    tool_errors += 1
+
+    all_steps = [steps_map[k] for k in steps_order]
+    running_step = next((s for s in reversed(all_steps) if s["status"] == "running"), None)
+    last_step = all_steps[-1] if all_steps else None
+    turn_prefix = f"第 {turn_idx + 1}/{turns_total} 轮 · " if turns_total > 1 else ""
+    if running_step:
+        current_action = f"{turn_prefix}正在执行 {running_step['function_name']}"
+    elif pending_approval_fn:
+        current_action = f"{turn_prefix}等待策略确认：{pending_approval_fn}"
+    elif latest_compact:
+        current_action = f"{turn_prefix}已完成上下文压缩，继续生成"
+    elif last_step:
+        current_action = f"{turn_prefix}模型处理中（刚完成 {last_step['function_name']}）"
+    else:
+        current_action = f"{turn_prefix}模型思考与生成中"
+
+    return {
+        "turn_index": turn_idx + 1,
+        "turns_total": turns_total,
+        "model_requests": model_requests,
+        "tool_calls": tool_calls,
+        "tool_errors": tool_errors,
+        "compaction_count": compaction_count,
+        "current_action": current_action,
+        "reply_preview": reply_preview,
+        "recent_steps": all_steps[-6:],
+    }
 
 
 def _summarize_args(args: Any) -> str | None:
@@ -358,14 +474,15 @@ class EvaluationCore:
         local_execution: bool = False,
         instruction: str | None = None,
         memories: list[dict] | None = None,
-        files: dict[str, bytes] | None = None,
+        files: dict[str, str | bytes] | None = None,
         index_timeout: float = 30.0,
     ) -> str:
         folder.mkdir(parents=True, exist_ok=True)
         for rel, content in (files or {}).items():
             target = folder / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
+            raw = content.encode("utf-8") if isinstance(content, str) else content
+            target.write_bytes(raw)
 
         grant = await self.request(
             "POST",
@@ -492,6 +609,7 @@ class EvaluationCore:
         active_preset_id: str | None = None,
         on_wait: Any = None,
         on_approval: Any = None,
+        on_progress: Any = None,
         check_previews: bool = False,
         inspect_workspace_memories: bool = False,
     ) -> CaseRun:
@@ -514,8 +632,15 @@ class EvaluationCore:
         all_runs: list[dict] = []
         detail: dict[str, Any] = {"runs": [], "events": []}
         expired = False
+        last_snapshot: dict[str, Any] | None = None
 
         for turn_idx, message in enumerate(turns):
+            initial_snap = _build_live_snapshot(detail.get("events") or [], turn_idx=turn_idx, turns_total=len(turns))
+            initial_snap["current_action"] = (
+                f"第 {turn_idx + 1}/{len(turns)} 轮 · 提交请求到模型" if len(turns) > 1 else "提交请求并等待模型首字输出"
+            )
+            last_snapshot = initial_snap
+            await _emit_progress(on_progress, initial_snap)
             accepted = await self.request("POST", f"/sessions/{session}/chat", json={
                 "message": message,
                 "attachments": attachments if turn_idx == 0 else [],
@@ -528,6 +653,10 @@ class EvaluationCore:
             current_run: dict | None = None
             while True:
                 detail = await self.request("GET", f"/sessions/{session}")
+                snapshot = _build_live_snapshot(detail.get("events") or [], turn_idx=turn_idx, turns_total=len(turns))
+                if snapshot != last_snapshot:
+                    last_snapshot = snapshot
+                    await _emit_progress(on_progress, snapshot)
                 current_run = next((record for record in detail["runs"] if record["run_id"] == run_id), None)
                 if current_run and current_run["status"] not in ACTIVE:
                     break
@@ -605,8 +734,13 @@ class EvaluationCore:
             try:
                 resp = await self.request("GET", "/previews", params={"session_id": session})
                 for item in resp.get("previews") or []:
-                    entry = {"preview_id": item.get("preview_id"), "kind": item.get("kind"), "status_code": None, "ok": False}
-                    url = item.get("url")
+                    entry = {
+                        "preview_id": item.get("id") or item.get("preview_id"),
+                        "kind": item.get("kind"),
+                        "status_code": None,
+                        "ok": False,
+                    }
+                    url = item.get("preview_url") or item.get("url")
                     if url:
                         try:
                             async with httpx.AsyncClient(timeout=5, trust_env=False) as probe_client:
@@ -617,12 +751,15 @@ class EvaluationCore:
                             pass
                     elif item.get("root_id"):
                         try:
-                            mount = await self.request("POST", "/previews/static/mounts", json={
-                                "kind": "root_file" if item.get("relative_path") else "root_dir",
+                            mount_kind = "root_file" if item.get("relative_path") else "root_dir"
+                            mount_payload: dict[str, Any] = {
+                                "kind": mount_kind,
                                 "root_id": item["root_id"],
                                 "relative_path": item.get("relative_path") or "",
-                                "entry_path": item.get("entry_path") or "",
-                            })
+                            }
+                            if mount_kind == "root_dir":
+                                mount_payload["entry_path"] = item.get("entry_path") or ""
+                            mount = await self.request("POST", "/previews/static/mounts", json=mount_payload)
                             async with httpx.AsyncClient(timeout=5, trust_env=False) as probe_client:
                                 probe = await probe_client.get(mount["preview_url"])
                             entry["status_code"] = probe.status_code

@@ -4562,6 +4562,7 @@ export interface components {
             reviews?: components["schemas"]["EvaluationHumanReview"][];
             /** Current */
             current?: string | null;
+            live?: components["schemas"]["EvaluationLiveProgress"] | null;
             /** Error */
             error?: string | null;
         };
@@ -4601,6 +4602,13 @@ export interface components {
              * @default false
              */
             supports_ablation: boolean;
+            /**
+             * Max Score
+             * @default 0
+             */
+            max_score: number;
+            /** Turns */
+            turns?: string[];
             /** Rubric Labels */
             rubric_labels?: string[];
         };
@@ -4647,6 +4655,11 @@ export interface components {
             description: string;
             /** Order */
             order: number;
+            /**
+             * Max Score
+             * @default 0
+             */
+            max_score: number;
         };
         /** EvaluationHumanReview */
         EvaluationHumanReview: {
@@ -4697,6 +4710,85 @@ export interface components {
             pairwise_consistent?: boolean | null;
             /** Pairwise Reason */
             pairwise_reason?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** EvaluationLiveProgress */
+        EvaluationLiveProgress: {
+            /** Case Id */
+            case_id?: string | null;
+            /** Case Title */
+            case_title?: string | null;
+            /** Side */
+            side?: ("baseline" | "candidate") | null;
+            /** Repetition */
+            repetition?: number | null;
+            /**
+             * Phase
+             * @default preparing
+             * @enum {string}
+             */
+            phase: "preparing" | "setup_env" | "running" | "verifying" | "judging";
+            /** Phase Label */
+            phase_label: string;
+            /** Started At Ms */
+            started_at_ms?: number | null;
+            /**
+             * Turn Index
+             * @default 1
+             */
+            turn_index: number;
+            /**
+             * Turns Total
+             * @default 1
+             */
+            turns_total: number;
+            /**
+             * Model Requests
+             * @default 0
+             */
+            model_requests: number;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
+            /**
+             * Compaction Count
+             * @default 0
+             */
+            compaction_count: number;
+            /** Current Action */
+            current_action?: string | null;
+            /** Reply Preview */
+            reply_preview?: string | null;
+            /** Recent Steps */
+            recent_steps?: components["schemas"]["EvaluationLiveStep"][];
+        };
+        /** EvaluationLiveStep */
+        EvaluationLiveStep: {
+            /**
+             * Turn
+             * @default 1
+             */
+            turn: number;
+            /** Function Name */
+            function_name: string;
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "running" | "ok" | "error";
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Arg Summary */
+            arg_summary?: string | null;
             /** Error */
             error?: string | null;
         };

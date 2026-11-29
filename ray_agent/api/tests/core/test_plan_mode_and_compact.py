@@ -466,3 +466,58 @@ def test_compact_sse_payload_uses_estimate_objects():
         "context_window", "max_tokens", "method"}
     assert set(data) >= {"summarized_turns", "kept_turns", "summary", "reinjected_event_seqs",
                          "omitted_user_messages", "usage"}
+
+
+def test_compactor_uses_dynamic_headroom_and_high_pressure_skips_min_gain():
+    from dataclasses import replace
+
+    # 即使 system + tools 占用较高固定配额，保留区仍按净可用水位计算；高压力（>=90% limit）时 _ensure_capacity 跳过 min_gain 拦截
+    session, _ = seeded_session(2, payload="小", extra=echo_round(2, BIG, calls=4))
+    h, _ = compact_service(session, [text(SUMMARY)])
+    compactor = Compactor(h.llm, h.loop._config)
+    messages = memory_messages(session)
+    # 加入较高固定 system tokens 验证 kept_limit 不被固定输入挤干
+    heavy_messages = [{"role": "system", "content": "规" * 18000}, *messages[1:]]
+    before = compactor.fresh_budget().estimate(heavy_messages, [])
+    high_pressure_est = replace(before, history=max(before.history, int(before.limit * 0.92)))
+    compacted = run(compactor.compact(heavy_messages, [], high_pressure_est, "watermark", AsyncMock(return_value=[]), min_gain=False))
+    assert compacted.status == CompactionStatus.COMPACTED and compacted.compact.kept_turns >= 1
+
+
+def test_fold_oversized_tool_results_recovers_single_round_parallel_overflow():
+    from app.domain.services.context.budget import estimate_message
+    from app.domain.services.context.compaction import fold_oversized_tool_results
+
+    big_text = "审计记录行WH-101正常。\n" * 600
+    calls = [{"id": f"call-{idx}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}} for idx in range(8)]
+    tool_msgs = [
+        {
+            "role": "tool",
+            "tool_call_id": f"call-{idx}",
+            "function_name": "read_file",
+            "content": json.dumps({"success": True, "message": "", "data": {"filepath": f"审计分册_{idx}.md", "content": big_text}}, ensure_ascii=False),
+        }
+        for idx in range(8)
+    ]
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "读取全部 8 本分册"},
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        *tool_msgs,
+    ]
+    tokens_before = sum(estimate_message(m) for m in tool_msgs)
+    folded = fold_oversized_tool_results(messages, excess_tokens=6000)
+    assert folded is not None
+    # 保留 assistant + 8 个 tool 的严格配对与文件路径元数据，且至少消减超出上限的 token 量
+    assert len(folded) == len(messages) - 1
+    first_tool = json.loads(folded[-8]["content"])
+    assert first_tool["data"]["folded"] is True
+    assert first_tool["data"]["filepath"] == "审计分册_0.md"
+    tokens_after = sum(estimate_message(m) for m in folded[-8:])
+    assert tokens_before - tokens_after >= 6000
+
+    folded_tight = fold_oversized_tool_results(messages, excess_tokens=25000)
+    assert folded_tight is not None
+    assert sum(estimate_message(m) for m in folded_tight[-8:]) < tokens_before * 0.5
+
+

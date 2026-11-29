@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import shutil
 import sys
 import tempfile
+import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -18,6 +20,9 @@ from app.domain.models.evaluation import (
     EvaluationBatch,
     EvaluationCatalog,
     EvaluationHumanReview,
+    EvaluationLivePhase,
+    EvaluationLiveProgress,
+    EvaluationLiveStep,
     EvaluationOverview,
     EvaluationPatch,
     EvaluationRerunRequest,
@@ -45,6 +50,42 @@ def _artifact_id_valid(artifact_id: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", artifact_id))
 
 
+def _is_transient_upstream_error(message: str | None) -> bool:
+    """仅对明确可恢复的网关瞬断/限流触发轻量重试，避免掩盖鉴权或配置失败。"""
+    text = (message or "").lower()
+    if not text or any(perm in text for perm in ("forbidden", "unauthorized", "invalid_api_key", "insufficient")):
+        return False
+    return any(
+        marker in text
+        for marker in (
+            "temporarily unavailable",
+            "bad gateway",
+            "gateway timeout",
+            "rate limit",
+            "too many requests",
+            "502",
+            "503",
+            "504",
+            "429",
+            "overloaded",
+        )
+    )
+
+
+def _eval_workspace_parent(fallback: Path) -> Path:
+    """选择不会被 FolderPolicy 系统目录规则拦截的评测工作区父目录（避开 macOS /tmp -> /private/tmp）。"""
+    candidate = (
+        Path.home() / "Library" / "Caches" / "com.rayagent.desktop" / "eval-workspaces"
+        if sys.platform == "darwin"
+        else Path.home() / ".cache" / "rayagent" / "eval-workspaces"
+    )
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        return candidate
+    except OSError:
+        return fallback
+
+
 class EvaluationService:
     def __init__(self, root: Path, save_artifact=None, get_sampling=None, judge=None):
         self.root = root
@@ -53,6 +94,47 @@ class EvaluationService:
         self.judge = judge
         self.task: asyncio.Task | None = None
         self.active: UUID | None = None
+        self._live: dict[UUID, EvaluationLiveProgress] = {}
+
+    def _set_live(
+        self,
+        batch_id: UUID,
+        *,
+        case_id: str | None = None,
+        case_title: str | None = None,
+        side: str | None = None,
+        repetition: int | None = None,
+        phase: EvaluationLivePhase = "preparing",
+        phase_label: str,
+        started_at_ms: int | None = None,
+        turn_index: int = 1,
+        turns_total: int = 1,
+        model_requests: int = 0,
+        tool_calls: int = 0,
+        tool_errors: int = 0,
+        compaction_count: int = 0,
+        current_action: str | None = None,
+        reply_preview: str | None = None,
+        recent_steps: list[dict] | None = None,
+    ) -> None:
+        self._live[batch_id] = EvaluationLiveProgress(
+            case_id=case_id,
+            case_title=case_title,
+            side=side,  # type: ignore[arg-type]
+            repetition=repetition,
+            phase=phase,
+            phase_label=phase_label,
+            started_at_ms=started_at_ms,
+            turn_index=turn_index,
+            turns_total=turns_total,
+            model_requests=model_requests,
+            tool_calls=tool_calls,
+            tool_errors=tool_errors,
+            compaction_count=compaction_count,
+            current_action=current_action,
+            reply_preview=reply_preview,
+            recent_steps=[EvaluationLiveStep.model_validate(item) for item in (recent_steps or [])],
+        )
 
     def _path(self, batch_id: UUID) -> Path:
         return self.root / f"{batch_id}.json"
@@ -95,7 +177,8 @@ class EvaluationService:
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._path(batch.id)
         pending = path.with_suffix(".tmp")
-        pending.write_text(batch.model_dump_json(), encoding="utf-8")
+        stored = batch.model_copy(update={"live": None}) if batch.live is not None else batch
+        pending.write_text(stored.model_dump_json(), encoding="utf-8")
         pending.replace(path)
 
     @staticmethod
@@ -116,6 +199,8 @@ class EvaluationService:
             batch.current = None
             batch.error = "评测在核心关闭期间中断，已完成的用例仍可查看"
             self._write(batch)
+        elif batch.state == "running" and batch_id == self.active and batch_id in self._live:
+            batch = batch.model_copy(update={"live": self._live[batch_id]})
         return self.redact_for_response(batch) if redact else batch
 
     def overview(self) -> EvaluationOverview:
@@ -140,7 +225,7 @@ class EvaluationService:
         worktree_cache = list_worktrees(self.root / "worktrees")
         return EvaluationOverview(
             catalog=EvaluationCatalog(
-                cases=[case.info for case in CASES.values()],
+                cases=[case.info.model_copy(update={"turns": list(case.turns)}) for case in CASES.values()],
                 groups=list(GROUPS),
                 candidate=candidate.label,
                 baseline=baseline.label if baseline else None,
@@ -361,17 +446,23 @@ class EvaluationService:
                 if repo_root is None:
                     raise EvaluationExecutionError("当前不是开发态 Git 仓库，无法检出历史版本 Tag")
                 batch.current = f"准备版本工作树 {baseline_tag}"
+                self._set_live(batch.id, phase="preparing", phase_label="检出历史版本工作树", current_action=f"正在准备 Git Tag {baseline_tag}")
                 self._write(batch)
                 baseline = await ensure_worktree(baseline_tag, self.root / "worktrees", repo_root)
                 batch.baseline = baseline.label
                 batch.baseline_info = baseline.info
                 self._write(batch)
+            self._set_live(batch.id, phase="preparing", phase_label="初始化评测核心与采样配置", current_action=f"校验模型 {batch.model} 并启动隔离核心")
             sampling = await self.get_sampling(batch.model)
             # macOS 的 Unix socket 路径需要明显短于应用数据根下的深层路径。
             short_root = "/tmp" if sys.platform == "darwin" else None
             with tempfile.TemporaryDirectory(prefix="ray-eval-", dir=short_root) as directory:
                 root = Path(directory)
+                ws_root: Path | None = None
                 async with AsyncExitStack() as stack:
+                    if any((c := get_case(cid)) is not None and c.info.requires_workspace for cid in batch.cases):
+                        ws_parent = _eval_workspace_parent(root)
+                        ws_root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ws-", dir=str(ws_parent))))
                     current = await stack.enter_async_context(open_core(candidate, root / "candidate"))
                     old = await stack.enter_async_context(open_core(baseline, root / "baseline")) if baseline else None
                     if old:
@@ -426,13 +517,14 @@ class EvaluationService:
                                 files_out: dict[str, bytes] = {}
                                 result = await self._case(
                                     batch, case_id, side, repetition, core, version, run_model, preset_id,
-                                    root=root, sampling=sampling, files_out=files_out,
+                                    root=root, ws_root=ws_root, sampling=sampling, files_out=files_out,
                                 )
                                 captured_files[(case_id, side, repetition)] = files_out
                                 batch.results.append(result)
                                 self._write(batch)
             if batch.judge_model:
                 batch.current = f"Judge 辅助评审（{batch.judge_model}）"
+                self._set_live(batch.id, phase="judging", phase_label=f"Judge 辅助评审（{batch.judge_model}）", current_action="开始单侧分项评审与位置对调盲评")
                 self._write(batch)
                 await self._apply_judge(batch, captured_files)
             batch.state = "completed"
@@ -448,6 +540,7 @@ class EvaluationService:
         finally:
             batch.current = None
             self.active = None
+            self._live.pop(batch.id, None)
             self._write(batch)
 
     def _load_result_files(self, source_batch_id: UUID, result: EvaluationResult) -> dict[str, bytes]:
@@ -477,10 +570,21 @@ class EvaluationService:
         judge = self.judge or EvaluationJudge()
         by_key = {(r.case_id, r.side, r.repetition): r for r in batch.results}
 
-        for result in batch.results:
+        total_judge = len(batch.results)
+        for idx, result in enumerate(batch.results, start=1):
             case = get_case(result.case_id)
             if case is None:
                 continue
+            self._set_live(
+                batch.id,
+                case_id=case.info.id,
+                case_title=case.info.title,
+                side=result.side,
+                repetition=result.repetition,
+                phase="judging",
+                phase_label=f"Judge 辅助评审（{judge_model}）",
+                current_action=f"正在对第 {idx}/{total_judge} 项结果进行分项打分",
+            )
             files = captured_files.get((result.case_id, result.side, result.repetition), {})
             result.judge = await judge.score_single(case, result, files, judge_model)
 
@@ -491,6 +595,16 @@ class EvaluationService:
                 cand = by_key.get((case_id, "candidate", repetition))
                 if case is None or base is None or cand is None or cand.judge is None:
                     continue
+                self._set_live(
+                    batch.id,
+                    case_id=case.info.id,
+                    case_title=case.info.title,
+                    side="candidate",
+                    repetition=repetition,
+                    phase="judging",
+                    phase_label=f"Judge 换位盲评（{judge_model}）",
+                    current_action=f"正反位置对调对比 · {case.info.title}",
+                )
                 winner, consistent, reason = await judge.compare_pairwise(
                     case,
                     base,
@@ -527,6 +641,7 @@ class EvaluationService:
         preset_id: str | None,
         *,
         root: Path | None = None,
+        ws_root: Path | None = None,
         sampling: dict | None = None,
         files_out: dict[str, bytes] | None = None,
     ) -> EvaluationResult:
@@ -545,10 +660,47 @@ class EvaluationService:
             preset_id=preset_id,
         )
         verify_context: dict = {}
+        case_started_ms = int(time.time() * 1000)
+        turns_total = len(case.turns)
+
+        def _update_case_live(
+            *,
+            phase: EvaluationLivePhase,
+            phase_label: str,
+            current_action: str | None = None,
+            turn_index: int = 1,
+            model_requests: int = 0,
+            tool_calls: int = 0,
+            tool_errors: int = 0,
+            compaction_count: int = 0,
+            reply_preview: str | None = None,
+            recent_steps: list[dict] | None = None,
+        ) -> None:
+            self._set_live(
+                batch.id,
+                case_id=case_id,
+                case_title=case.info.title,
+                side=side,
+                repetition=repetition,
+                phase=phase,
+                phase_label=phase_label,
+                started_at_ms=case_started_ms,
+                turn_index=turn_index,
+                turns_total=turns_total,
+                model_requests=model_requests,
+                tool_calls=tool_calls,
+                tool_errors=tool_errors,
+                compaction_count=compaction_count,
+                current_action=current_action,
+                reply_preview=reply_preview,
+                recent_steps=recent_steps,
+            )
+
         try:
             async with AsyncExitStack() as case_stack:
                 active_core = core
                 if case.isolate_fake_home and root is not None:
+                    _update_case_live(phase="setup_env", phase_label="搭建隔离环境", current_action="启动带隔离主目录的独立子核心")
                     fake_home = root / f"fake-home-{side}-{case_id}-{repetition}"
                     (fake_home / "Desktop").mkdir(parents=True, exist_ok=True)
                     verify_context["fake_home"] = fake_home
@@ -559,6 +711,7 @@ class EvaluationService:
                     if sampling is not None:
                         await active_core.setup(model, sampling)
                 elif case.synthetic_skills_count > 0 and root is not None:
+                    _update_case_live(phase="setup_env", phase_label="搭建 Skill 测试环境", current_action=f"启动独立子核心并导入 {case.synthetic_skills_count} 个合成 Skill")
                     active_core = await case_stack.enter_async_context(
                         open_core(core_version, root / f"e1-core-{side}-{repetition}")
                     )
@@ -567,8 +720,10 @@ class EvaluationService:
                     await active_core.import_synthetic_skills(make_synthetic_skills(case.synthetic_skills_count))
 
                 workspace_id: str | None = None
-                if case.info.requires_workspace and root is not None:
-                    ws_dir = root / f"ws-{side}-{case_id}-{repetition}"
+                ws_base = ws_root or root
+                if case.info.requires_workspace and ws_base is not None:
+                    _update_case_live(phase="setup_env", phase_label="初始化评测工作区", current_action="创建工作区、写入测试材料并等待文档索引完成")
+                    ws_dir = ws_base / f"ws-{side}-{case_id}-{repetition}"
                     workspace_id = await active_core.setup_workspace(
                         ws_dir,
                         name=f"eval-{case_id}-{repetition}",
@@ -580,6 +735,7 @@ class EvaluationService:
 
                 window_probed = False
                 if case.dynamic_compact_window and sampling is not None:
+                    _update_case_live(phase="setup_env", phase_label="探测压缩安全窗口", current_action="检查可用安全输入下限并调整测试窗口")
                     await active_core.probe_compact_window(model, sampling)
                     window_probed = True
 
@@ -589,6 +745,12 @@ class EvaluationService:
                     on_approval = lambda _ev, d=decision: d
 
                 try:
+                    _update_case_live(
+                        phase="running",
+                        phase_label="正在执行评测任务",
+                        current_action="上传附件并开启会话",
+                        turn_index=1,
+                    )
                     run_kwargs: dict = {}
                     if workspace_id is not None:
                         run_kwargs["workspace_id"] = workspace_id
@@ -600,12 +762,42 @@ class EvaluationService:
                         run_kwargs["check_previews"] = True
                     if case.inspect_workspace_memories:
                         run_kwargs["inspect_workspace_memories"] = True
+                    if "on_progress" in inspect.signature(active_core.run).parameters:
+                        run_kwargs["on_progress"] = lambda snap: _update_case_live(
+                            phase="running",
+                            phase_label="正在执行评测任务",
+                            turn_index=int(snap.get("turn_index") or 1),
+                            model_requests=int(snap.get("model_requests") or 0),
+                            tool_calls=int(snap.get("tool_calls") or 0),
+                            tool_errors=int(snap.get("tool_errors") or 0),
+                            compaction_count=int(snap.get("compaction_count") or 0),
+                            current_action=snap.get("current_action"),
+                            reply_preview=snap.get("reply_preview"),
+                            recent_steps=snap.get("recent_steps") or [],
+                        )
                     prompt_arg = list(case.turns) if len(case.turns) > 1 else case.prompt
-                    run = await active_core.run(prompt_arg, case.materials, model, **run_kwargs)
+                    for attempt in range(2):
+                        run = await active_core.run(prompt_arg, case.materials, model, **run_kwargs)
+                        run_status = run.run.get("status")
+                        if run.timeout or run_status in ("completed", "waiting") or attempt > 0:
+                            break
+                        err_msg = next(
+                            (e["data"].get("error") for e in reversed(run.events) if e["event"] == "error"),
+                            None,
+                        )
+                        if not _is_transient_upstream_error(err_msg):
+                            break
+                        _update_case_live(
+                            phase="running",
+                            phase_label="上游瞬断自动重试",
+                            current_action="检测到临时服务不可用，短暂退避后重跑该用例",
+                        )
+                        await asyncio.sleep(2.0)
                 finally:
                     if window_probed and sampling is not None:
                         await active_core.restore_sampling(model, sampling)
 
+                _update_case_live(phase="verifying", phase_label="L1 确定性核验中", current_action="解析交付字节并执行客观检查断言")
                 result.run_id = run.run.get("run_id")
                 result.metrics = run.metrics()
                 result.trace = run.trace()
@@ -645,6 +837,7 @@ class EvaluationService:
                 batch.state = "cancelled"
                 batch.current = None
                 self.active = None
+                self._live.pop(batch_id, None)
                 self._write(batch)
         return self.get(batch_id, redact=True)
 

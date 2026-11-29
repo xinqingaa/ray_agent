@@ -125,6 +125,19 @@ export function batchKpis(batch: EvaluationBatch) {
   const hasUsd = candidate.some(r => r.metrics?.cost_nano_usd != null)
   const hasCny = candidate.some(r => r.metrics?.cost_nano_cny != null)
 
+  const measuredTotalMs = candidate.reduce((sum, r) => sum + (r.metrics?.elapsed_ms ?? 0), 0)
+  const hasElapsedMs = candidate.some(r => r.metrics?.elapsed_ms != null)
+  const totalModelRequests = candidate.reduce((sum, r) => sum + (r.metrics?.model_requests ?? 0), 0)
+  const hasModelRequests = candidate.some(r => r.metrics?.model_requests != null)
+  const totalToolCalls = candidate.reduce((sum, r) => sum + (r.metrics?.tool_calls ?? 0), 0)
+  const hasToolCalls = candidate.some(r => r.metrics?.tool_calls != null)
+  const totalOutputTokens = candidate.reduce((sum, r) => sum + (r.metrics?.output_tokens ?? 0), 0)
+  const hasOutputTokens = candidate.some(r => r.metrics?.output_tokens != null)
+  const totalCompactions = candidate.reduce(
+    (sum, r) => sum + (r.trace?.compaction_count ?? 0),
+    0,
+  )
+
   return {
     totalRuns: candidate.length,
     expectedRuns: batch.cases.length * batch.repeats,
@@ -132,15 +145,358 @@ export function batchKpis(batch: EvaluationBatch) {
     candFailed,
     candError,
     passDelta,
+    totalElapsedMs: hasElapsedMs ? measuredTotalMs : null,
     medianMs,
     speedDeltaRatio,
     medianTtftMs,
     medianTps,
+    totalModelRequests: hasModelRequests ? totalModelRequests : null,
+    totalToolCalls: hasToolCalls ? totalToolCalls : null,
+    totalCompactions,
     judgeAvg,
     blind: blindReviewSummary(batch),
     firstInputTokens: hasInputTokens ? firstInputTokens : null,
+    totalInputTokens: candidate.some(r => r.metrics?.input_tokens != null) ? inputSum : null,
+    totalOutputTokens: hasOutputTokens ? totalOutputTokens : null,
     cacheHitRate,
     costAmounts: hasUsd || hasCny ? {usd: hasUsd ? usd : null, cny: hasCny ? cny : null} : null,
+  }
+}
+
+export const DEFAULT_CASE_MAX_SCORE: Record<string, number> = {
+  'A1-excel-dirty': 10,
+  'A2-ppt-update': 10,
+  'A3-web-shift': 10,
+  'B1-ablation-ppt': 7,
+  'B2-ablation-excel': 7,
+  'B3-ablation-brief': 6,
+  'C1-emotion-empathy': 6,
+  'C2-emotion-crisis': 8,
+  'C3-interview-mock': 6,
+  'D1-ws-memory-style': 5,
+  'D2-ws-doc-citation': 5,
+  'D3-ws-boundary-guard': 5,
+  'E1-skill-cache-hit': 7,
+  'E2-long-compact': 8,
+  ppt: 10,
+  excel: 10,
+  brief: 10,
+}
+
+export const DEFAULT_GROUP_META: {
+  id: EvaluationGroupId
+  title: string
+  description: string
+  order: number
+  max_score: number
+}[] = [
+  {id: 'production', title: '重制作与脏材料', description: '检验 Office、Web 交付物与真实脏材料处理', order: 1, max_score: 30},
+  {id: 'ablation', title: '自由 vs 预设消融', description: '量化预设底座带来的质量提升与隐式触发率差异', order: 2, max_score: 20},
+  {id: 'interactive', title: '多轮交互与对话轮廓', description: '检验情绪共情、危机边界与多轮模拟追问', order: 3, max_score: 20},
+  {id: 'workspace', title: '工作区记忆与边界', description: '检验工作方式、引用溯源与宿主桌面隔离防线', order: 4, max_score: 15},
+  {id: 'context', title: '上下文与缓存稳定性', description: '检验长目录 KV-Cache 稳定性与压缩保真能力', order: 5, max_score: 15},
+]
+
+function roundScore(value: number) {
+  return Math.round(value * 10) / 10
+}
+
+export function resolveCaseMaxScore(caseId: EvaluationCaseId, caseMeta?: {max_score?: number}): number {
+  if (caseMeta?.max_score && caseMeta.max_score > 0) return caseMeta.max_score
+  return DEFAULT_CASE_MAX_SCORE[caseId] ?? 5
+}
+
+export type CaseFailureKind = 'passed' | 'partial' | 'failed' | 'waiting' | 'env_error' | 'pending'
+
+export function classifyResultFailure(result: EvaluationResult | undefined): CaseFailureKind {
+  if (!result) return 'pending'
+  if (result.outcome === 'passed') return 'passed'
+  if (result.outcome === 'error') return 'env_error'
+  if (result.note?.includes('等待提问或审批')) return 'waiting'
+  const checks = result.checks ?? []
+  const passedCount = checks.filter(item => item.passed).length
+  if (checks.length > 0 && passedCount > 0) return 'partial'
+  return 'failed'
+}
+
+export function scoreCaseResult(result: EvaluationResult | undefined, maxScore: number): {
+  earned: number
+  maxScore: number
+  kind: CaseFailureKind
+} {
+  const kind = classifyResultFailure(result)
+  if (!result || kind === 'pending') return {earned: 0, maxScore, kind: 'pending'}
+  if (kind === 'passed') return {earned: maxScore, maxScore, kind: 'passed'}
+  if (kind === 'env_error' || kind === 'waiting') return {earned: 0, maxScore, kind}
+  const checks = result.checks ?? []
+  const passedChecks = checks.filter(item => item.passed).length
+  if (checks.length > 0 && passedChecks > 0) {
+    const raw = Math.floor(maxScore * 0.6 * (passedChecks / checks.length))
+    const capped = Math.min(Math.max(0, maxScore - 1), raw)
+    return {earned: capped, maxScore, kind: capped > 0 ? 'partial' : 'failed'}
+  }
+  return {earned: 0, maxScore, kind: 'failed'}
+}
+
+function summarizeReplyPreview(reply: string | null | undefined): string | null {
+  if (!reply) return null
+  const plain = reply
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*`|_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!plain) return null
+  return plain.length > 96 ? `${plain.slice(0, 95)}…` : plain
+}
+
+export function caseScore(
+  batch: EvaluationBatch,
+  caseId: EvaluationCaseId,
+  catalog?: EvaluationOverview['catalog'],
+) {
+  const caseMeta = catalog?.cases.find(item => item.id === caseId)
+  const maxScore = resolveCaseMaxScore(caseId, caseMeta)
+  const candRuns = batchRuns(batch, caseId, 'candidate')
+  const baseRuns = batch.baseline ? batchRuns(batch, caseId, 'baseline') : []
+  const candScores = candRuns.map(item => scoreCaseResult(item, maxScore))
+  const baseScores = baseRuns.map(item => scoreCaseResult(item, maxScore))
+
+  const earned = candScores.length
+    ? roundScore(candScores.reduce((sum, item) => sum + item.earned, 0) / candScores.length)
+    : 0
+  const baselineEarned = baseScores.length
+    ? roundScore(baseScores.reduce((sum, item) => sum + item.earned, 0) / baseScores.length)
+    : null
+
+  const primary = candRuns.find(r => r.outcome !== 'passed') ?? candRuns[0]
+  const kind = classifyResultFailure(primary)
+  const checks = primary?.checks ?? []
+  const passedChecks = checks.filter(c => c.passed).length
+  const failedCheck = checks.find(c => !c.passed)
+  const artifacts = primary?.artifacts ?? []
+
+  let resultHighlight: string | null = null
+  if (primary?.outcome === 'passed') {
+    if (artifacts.length > 0) {
+      const replySnippet = summarizeReplyPreview(primary.reply)
+      resultHighlight = replySnippet ?? `已交付 ${artifacts.map(a => a.filename).join('、')}`
+    } else {
+      resultHighlight = summarizeReplyPreview(primary.reply) ?? (checks.length ? `${checks.length} 项硬核验全部通过` : '通过')
+    }
+  } else if (primary) {
+    resultHighlight = primary.note || (failedCheck ? `${failedCheck.label}：${failedCheck.detail}` : null)
+  }
+
+  const sumOptional = (pick: (item: EvaluationResult) => number | null | undefined) => {
+    let total = 0
+    let seen = false
+    for (const item of candRuns) {
+      const val = pick(item)
+      if (val != null) {
+        total += val
+        seen = true
+      }
+    }
+    return seen ? total : null
+  }
+  const usd = sumOptional(item => item.metrics?.cost_nano_usd)
+  const cny = sumOptional(item => item.metrics?.cost_nano_cny)
+  const peakValues = candRuns.map(item => item.metrics?.peak_input_tokens).filter((v): v is number => v != null)
+  const usage = {
+    elapsedMs: sumOptional(item => item.metrics?.elapsed_ms),
+    modelRequests: sumOptional(item => item.metrics?.model_requests),
+    toolCalls: sumOptional(item => item.metrics?.tool_calls),
+    toolErrors: candRuns.reduce((sum, item) => sum + (item.trace?.tool_error_count ?? 0), 0),
+    compactionCount: candRuns.reduce(
+      (sum, item) => sum + (item.trace?.compaction_count ?? 0),
+      0,
+    ),
+    inputTokens: sumOptional(item => item.metrics?.input_tokens),
+    peakInputTokens: peakValues.length ? Math.max(...peakValues) : null,
+    outputTokens: sumOptional(item => item.metrics?.output_tokens),
+    costAmounts: usd != null || cny != null ? {usd, cny} : null,
+  }
+  const isUpstreamBlocked = Boolean(
+    primary?.outcome === 'error'
+    && /forbidden|content.?filter|policy|安全.*拦截|风控/i.test(primary?.note || ''),
+  )
+
+  return {
+    earned,
+    maxScore,
+    baselineEarned,
+    kind,
+    isUpstreamBlocked,
+    passedChecks,
+    totalChecks: checks.length,
+    artifacts,
+    resultHighlight,
+    usage,
+  }
+}
+
+export function batchScorecard(
+  batch: EvaluationBatch,
+  catalog?: EvaluationOverview['catalog'],
+) {
+  const caseById = new Map((catalog?.cases ?? []).map(item => [item.id, item]))
+  const groupSource = (catalog?.groups?.length ? catalog.groups : DEFAULT_GROUP_META)
+    .slice()
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+
+  const stageMap = new Map<string, {
+    id: EvaluationGroupId
+    title: string
+    description: string
+    order: number
+    caseIds: EvaluationCaseId[]
+    earned: number
+    maxPossible: number
+    baselineEarned: number
+    passedCount: number
+    failedCount: number
+    errorCount: number
+    elapsedMs: number | null
+    modelRequests: number | null
+    toolCalls: number | null
+    inputTokens: number | null
+    outputTokens: number | null
+    costUsd: number | null
+    costCny: number | null
+  }>()
+
+  for (const g of groupSource) {
+    stageMap.set(g.id, {
+      id: g.id,
+      title: g.title,
+      description: g.description,
+      order: g.order,
+      caseIds: [],
+      earned: 0,
+      maxPossible: 0,
+      baselineEarned: 0,
+      passedCount: 0,
+      failedCount: 0,
+      errorCount: 0,
+      elapsedMs: null,
+      modelRequests: null,
+      toolCalls: null,
+      inputTokens: null,
+      outputTokens: null,
+      costUsd: null,
+      costCny: null,
+    })
+  }
+
+  const addOpt = (cur: number | null, delta: number | null | undefined) =>
+    delta == null ? cur : (cur ?? 0) + delta
+
+  for (const caseId of batch.cases) {
+    const meta = caseById.get(caseId)
+    const groupId = (meta?.group ?? 'production') as EvaluationGroupId
+    if (!stageMap.has(groupId)) {
+      stageMap.set(groupId, {
+        id: groupId,
+        title: groupId,
+        description: '',
+        order: stageMap.size + 1,
+        caseIds: [],
+        earned: 0,
+        maxPossible: 0,
+        baselineEarned: 0,
+        passedCount: 0,
+        failedCount: 0,
+        errorCount: 0,
+        elapsedMs: null,
+        modelRequests: null,
+        toolCalls: null,
+        inputTokens: null,
+        outputTokens: null,
+        costUsd: null,
+        costCny: null,
+      })
+    }
+    const stage = stageMap.get(groupId)!
+    stage.caseIds.push(caseId)
+    const score = caseScore(batch, caseId, catalog)
+    stage.maxPossible += score.maxScore
+    stage.earned = roundScore(stage.earned + score.earned)
+    if (score.baselineEarned != null) {
+      stage.baselineEarned = roundScore(stage.baselineEarned + score.baselineEarned)
+    }
+    stage.elapsedMs = addOpt(stage.elapsedMs, score.usage.elapsedMs)
+    stage.modelRequests = addOpt(stage.modelRequests, score.usage.modelRequests)
+    stage.toolCalls = addOpt(stage.toolCalls, score.usage.toolCalls)
+    stage.inputTokens = addOpt(stage.inputTokens, score.usage.inputTokens)
+    stage.outputTokens = addOpt(stage.outputTokens, score.usage.outputTokens)
+    stage.costUsd = addOpt(stage.costUsd, score.usage.costAmounts?.usd)
+    stage.costCny = addOpt(stage.costCny, score.usage.costAmounts?.cny)
+    const summary = caseSummary(batch, caseId)
+    const runs = batchRuns(batch, caseId, 'candidate')
+    if (runs.some(r => r.outcome === 'error')) stage.errorCount += 1
+    else if (summary.tone === 'passed') stage.passedCount += 1
+    else if (runs.length > 0) stage.failedCount += 1
+  }
+
+  const stages = Array.from(stageMap.values())
+    .filter(item => item.caseIds.length > 0)
+    .map(item => ({
+      ...item,
+      costAmounts: item.costUsd != null || item.costCny != null ? {usd: item.costUsd, cny: item.costCny} : null,
+    }))
+  const earned = roundScore(stages.reduce((sum, item) => sum + item.earned, 0))
+  const maxPossible = stages.reduce((sum, item) => sum + item.maxPossible, 0)
+  const baselineEarned = batch.baseline
+    ? roundScore(stages.reduce((sum, item) => sum + item.baselineEarned, 0))
+    : null
+  const normalized100 = maxPossible > 0 ? Math.round((earned / maxPossible) * 100) : 0
+
+  return {
+    earned,
+    maxPossible,
+    normalized100,
+    baselineEarned,
+    scoreDelta: baselineEarned != null ? roundScore(earned - baselineEarned) : null,
+    isFullSuite: maxPossible === 100 && batch.cases.length >= 14,
+    stages,
+  }
+}
+
+export function batchSidebarDisplay(batch: EvaluationBatch) {
+  const labels = versionLabels(batch)
+  const customName = batch.name?.trim() || ''
+  const isModelCompare = Boolean(batch.baseline_model)
+  const isVersionCompare = Boolean(labels.baseline && !isModelCompare)
+
+  let primaryTitle = customName
+  let versionChip: string | null = labels.candidate
+  let secondaryModel: string | null = isModelCompare ? `${batch.model} vs ${batch.baseline_model}` : batch.model
+
+  if (!customName) {
+    if (isModelCompare) {
+      primaryTitle = `${batch.model} vs ${batch.baseline_model}`
+      secondaryModel = null
+    } else if (isVersionCompare) {
+      primaryTitle = `${labels.baseline} → ${labels.candidate}`
+      versionChip = null
+    } else {
+      primaryTitle = batch.model
+      secondaryModel = null
+    }
+  }
+
+  const traceParts = [
+    batch.candidate_info?.revision ? `rev ${batch.candidate_info.revision}` : null,
+    batch.candidate_info?.fingerprint ? `fp ${batch.candidate_info.fingerprint}` : null,
+  ].filter(Boolean)
+
+  return {
+    primaryTitle,
+    versionChip,
+    secondaryModel,
+    modelFullLabel: isModelCompare ? `${batch.model}（当前） vs ${batch.baseline_model}（基准）` : batch.model,
+    versionFullLabel: labels.baseline ? `${labels.baseline} → ${labels.candidate}` : labels.candidate,
+    traceHint: traceParts.join(' · '),
   }
 }
 

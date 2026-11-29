@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 EvaluationCaseId = str
 EvaluationSide = Literal["baseline", "candidate"]
@@ -11,6 +11,7 @@ EvaluationOutcome = Literal["passed", "failed", "error"]
 EvaluationState = Literal["running", "completed", "cancelled", "interrupted", "failed"]
 EvaluationMode = Literal["single", "saved_version", "git_tag", "models", "preset_ablation"]
 EvaluationGroupId = Literal["production", "ablation", "interactive", "workspace", "context"]
+EvaluationLivePhase = Literal["preparing", "setup_env", "running", "verifying", "judging"]
 
 
 class EvaluationGroupMeta(BaseModel):
@@ -18,9 +19,12 @@ class EvaluationGroupMeta(BaseModel):
     title: str
     description: str
     order: int
+    max_score: int = 0
 
 
 class EvaluationCase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: EvaluationCaseId
     title: str
     criteria: str
@@ -30,6 +34,8 @@ class EvaluationCase(BaseModel):
     requires_workspace: bool = False
     turns_count: int = 1
     supports_ablation: bool = False
+    max_score: int = 0
+    turns: list[str] = Field(default_factory=list)
     rubric_labels: list[str] = Field(default_factory=list)
 
 
@@ -180,6 +186,34 @@ class EvaluationResult(BaseModel):
     reply: str | None = None
 
 
+class EvaluationLiveStep(BaseModel):
+    turn: int = 1
+    function_name: str
+    status: Literal["running", "ok", "error"] = "ok"
+    duration_ms: int | None = None
+    arg_summary: str | None = None
+    error: str | None = None
+
+
+class EvaluationLiveProgress(BaseModel):
+    case_id: EvaluationCaseId | None = None
+    case_title: str | None = None
+    side: EvaluationSide | None = None
+    repetition: int | None = None
+    phase: EvaluationLivePhase = "preparing"
+    phase_label: str
+    started_at_ms: int | None = None
+    turn_index: int = 1
+    turns_total: int = 1
+    model_requests: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    compaction_count: int = 0
+    current_action: str | None = None
+    reply_preview: str | None = None
+    recent_steps: list[EvaluationLiveStep] = Field(default_factory=list)
+
+
 class EvaluationBatch(BaseModel):
     id: UUID
     created_at: datetime
@@ -206,6 +240,7 @@ class EvaluationBatch(BaseModel):
     results: list[EvaluationResult] = Field(default_factory=list)
     reviews: list[EvaluationHumanReview] = Field(default_factory=list)
     current: str | None = None
+    live: EvaluationLiveProgress | None = None
     error: str | None = None
 
 

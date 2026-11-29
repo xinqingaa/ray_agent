@@ -12,7 +12,7 @@ import {Textarea} from '@/components/ui/textarea'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import type {EvaluationBatch, EvaluationOverview, EvaluationPatch} from '@/lib/api/evaluation'
 import {menuItem, type MenuEntry} from '@/lib/context-menu-policy'
-import {batchKpis, evaluationStates, versionLabels} from '@/lib/evaluation-summary'
+import {batchKpis, batchScorecard, batchSidebarDisplay, evaluationStates} from '@/lib/evaluation-summary'
 import {cn} from '@/lib/utils'
 
 function BatchStateIcon({state}: {state: EvaluationBatch['state']}) {
@@ -123,46 +123,74 @@ export function EvaluationSidebar({
 
   function renderRow(batch: EvaluationBatch) {
     const active = batch.id === selectedId
-    const labels = versionLabels(batch)
+    const display = batchSidebarDisplay(batch)
     const kpi = batchKpis(batch)
+    const scorecard = batchScorecard(batch, overview?.catalog)
     const hasFailed = batch.results?.some(r => r.side === 'candidate' && r.outcome !== 'passed')
-    const title = batch.name || (labels.baseline ? `${labels.baseline} → ${labels.candidate}` : labels.candidate)
-    const traceHint = [
-      batch.candidate_info?.revision ? `rev ${batch.candidate_info.revision}` : null,
-      batch.candidate_info?.fingerprint ? `fp ${batch.candidate_info.fingerprint}` : null,
-    ].filter(Boolean).join(' · ')
 
     return <ContextMenuSurface key={batch.id} items={menuEntries(batch)}>
       <div className={cn(
         'group/batch relative flex items-start gap-2 rounded-lg px-2.5 py-2 transition-colors',
         active ? 'bg-signal-soft/75 text-foreground' : 'hover:bg-muted/70 text-foreground/90',
       )}>
-        <button
-          type="button"
-          onClick={() => {onSelect(batch.id); setOpenMobile(false)}}
-          aria-current={active ? 'true' : undefined}
-          className="absolute inset-0 z-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`查看评测 ${title}`}
-        />
+        <Tooltip delayDuration={250}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() => {onSelect(batch.id); setOpenMobile(false)}}
+              aria-current={active ? 'true' : undefined}
+              className="absolute inset-0 z-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={`查看评测 ${display.primaryTitle}`}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="right" className="max-w-xs space-y-1 text-left">
+            <p className="font-medium text-foreground">{display.primaryTitle}</p>
+            <p className="text-[11px] text-muted-foreground">模型：{display.modelFullLabel}</p>
+            {batch.judge_model && <p className="text-[11px] text-muted-foreground">裁判：{batch.judge_model}</p>}
+            <p className="text-[11px] tabular-nums text-muted-foreground">
+              版本：{display.versionFullLabel}{display.traceHint ? ` (${display.traceHint})` : ''}
+            </p>
+            <p className="text-[11px] tabular-nums text-muted-foreground">
+              得分：{scorecard.earned}/{scorecard.maxPossible} 分 · 通过 {kpi.candPassed}/{kpi.expectedRuns} · {evaluationStates[batch.state]}
+            </p>
+            {batch.state === 'running' && batch.live && (
+              <p className="text-[11px] text-signal">
+                当前：{batch.live.case_id ? `${batch.live.case_id} · ` : ''}{batch.live.current_action || batch.live.phase_label}
+              </p>
+            )}
+            {batch.notes && <p className="text-[11px] text-muted-foreground">备注：{batch.notes}</p>}
+          </TooltipContent>
+        </Tooltip>
         <span className="pointer-events-none relative mt-0.5"><BatchStateIcon state={batch.state}/></span>
         <div className="pointer-events-none relative min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className={cn('min-w-0 flex-1 truncate text-xs font-medium', active && 'text-signal')}>{title}</span>
-            <Tooltip delayDuration={300}>
-              <TooltipTrigger asChild>
-                <span className="pointer-events-auto shrink-0 rounded bg-muted px-1 py-0.5 text-[10.5px] font-medium tabular-nums text-muted-foreground">
-                  {labels.candidate}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="right">{traceHint || evaluationStates[batch.state]}</TooltipContent>
-            </Tooltip>
+            <span className={cn('min-w-0 flex-1 truncate text-xs font-medium', active && 'text-signal')}>
+              {display.primaryTitle}
+            </span>
+            {display.versionChip && (
+              <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                {display.versionChip}
+              </span>
+            )}
           </div>
           <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] tabular-nums text-muted-foreground">
-            <span className="truncate">{batch.model}</span>
+            {display.secondaryModel && (
+              <>
+                <span className="min-w-0 truncate">{display.secondaryModel}</span>
+                <span aria-hidden>·</span>
+              </>
+            )}
+            {batch.state === 'running' ? (
+              <span className="shrink-0 font-medium text-signal">
+                {batch.live?.case_id ? `执行 ${batch.live.case_id}` : (batch.live?.phase_label || '运行中')}
+              </span>
+            ) : (
+              <span className="shrink-0 font-medium text-foreground/80">{scorecard.earned}/{scorecard.maxPossible} 分</span>
+            )}
             <span aria-hidden>·</span>
-            <span>{kpi.candPassed}/{kpi.expectedRuns}</span>
+            <span className="shrink-0">{kpi.candPassed}/{kpi.expectedRuns}</span>
             <span aria-hidden>·</span>
-            <span>{shortDate(batch)}</span>
+            <span className="shrink-0">{shortDate(batch)}</span>
           </p>
         </div>
         <DropdownMenu>

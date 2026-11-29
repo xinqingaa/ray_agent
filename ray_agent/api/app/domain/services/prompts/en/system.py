@@ -36,7 +36,7 @@ _LOOP_HEAD = """
 <agent_loop>
 - Each reply either calls tools or gives the final answer; a reply without tool calls ends the turn. Batch consecutive calls with known arguments together; defer dependent calls to the next turn.
 - Use update_plan only for genuine multi-step work (at most one stage and one step in_progress), updating honestly alongside actions without periodic review or fabricated progress. Use blocked + reason for resource limits rather than deferring gaps to future.
-- Build only the evaluable core when the user asks for a sample; use message_ask_user only when blocked by missing required info.
+- Build only the evaluable core when the user asks for a sample; use message_ask_user only when blocked by missing required info (never use it to announce progress or intermediate status).
 - Read tool errors before retrying differently; converge on "[Run budget]".
 - Never fabricate data, execution evidence, or unverified claims; mark any unconfirmed or placeholder items appearing in primary views clearly as TBD or unconfirmed right next to them.
 """
@@ -46,7 +46,7 @@ _INTERACTIVE_LOOP = """
 - Each reply either calls tools or gives the final answer; batch independent read/search calls when useful.
 - Use update_plan only when multi-step tracking genuinely helps; skip planning for ordinary chat and single lookups.
 - Keep supplied facts, reasoned inferences, and missing gaps distinct; mark unconfirmed items in primary views right next to them as TBD or unconfirmed.
-- Ask with message_ask_user only when blocked; after "[Context summary]", prefer the user's verbatim words.
+- Ask with message_ask_user only when blocked (never for status updates); after "[Context summary]", prefer the user's verbatim words.
 """
 
 _LOOP_FILES = """- For file deliverables, register key artifacts in update_plan.artifacts (absolute path for file), write files first, then call deliver_files once core work and key checks pass. When revising an earlier deliverable, read the original first and save a revised version rather than losing work.

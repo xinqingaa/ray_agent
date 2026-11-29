@@ -22,7 +22,7 @@ class MessageTool(BaseTool):
 
     @tool(
         name=ASK_USER_TOOL,
-        description="向用户提问并等待回复。只在缺少必要信息且无法合理假设时使用；调用后本轮暂停，用户的回复会作为本调用的结果返回。",
+        description="向用户提问并等待回复（调用后立即暂停执行！仅在缺少关键信息且无法继续时使用；严禁用于发送进度更新、操作预告或中间说明，进度请直接随普通文本或计划更新表达）。",
         parameters={
             "text": {
                 "type": "string",

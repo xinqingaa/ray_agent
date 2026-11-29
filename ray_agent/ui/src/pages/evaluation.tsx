@@ -8,10 +8,13 @@ import {EvaluationStartDialog} from '@/components/evaluation/evaluation-start'
 import {EvaluationTrends} from '@/components/evaluation/evaluation-trends'
 import {LoadError} from '@/components/settings/form'
 import {SettingsSegment} from '@/components/settings/settings-row'
+import {CostValue} from '@/components/settings/usage-charts'
+import {tokenLabel} from '@/components/settings/usage-format'
 import {MainShell, TopbarActions} from '@/components/sidebar-chrome'
 import {TaskLayout} from '@/components/task-layout'
+import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
-import {AlertCircle, Check, ChevronRight, Clock3, Loader2, Repeat2, Stop} from '@/components/ui/icons'
+import {AlertCircle, Check, ChevronRight, FileText, Loader2, Repeat2, Stop} from '@/components/ui/icons'
 import {SegmentedControl} from '@/components/ui/segmented-control'
 import {Sheet, SheetContent, SheetDescription, SheetTitle} from '@/components/ui/sheet'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
@@ -20,11 +23,15 @@ import {
   evaluationApi,
   type EvaluationBatch,
   type EvaluationCaseId,
+  type EvaluationGroupId,
   type EvaluationOverview,
   type EvaluationPatch,
   type EvaluationStart,
 } from '@/lib/api/evaluation'
 import {
+  batchKpis,
+  batchScorecard,
+  caseScore,
   caseSummary,
   elapsed,
   evaluationError,
@@ -62,83 +69,381 @@ function withBatch(overview: EvaluationOverview, batch: EvaluationBatch): Evalua
   }
 }
 
-function Outcome({status}: {status: ReturnType<typeof caseSummary>}) {
-  const Icon = status.tone === 'failed' ? AlertCircle : status.tone === 'passed' ? Check : Clock3
-  return <span className={cn('inline-flex items-center gap-1.5 text-meta',
-    status.tone === 'failed' ? 'text-state-failed' : status.tone === 'passed' ? 'text-state-success' : 'text-muted-foreground')}>
-    <Icon className="size-3.5 shrink-0" aria-hidden/>{status.label}
-  </span>
+const kindPill: Record<ReturnType<typeof caseScore>['kind'], {label: string; cls: string}> = {
+  passed: {label: '全部达标', cls: 'bg-state-success-soft text-state-success'},
+  partial: {label: '部分达标', cls: 'bg-state-waiting-soft text-state-waiting'},
+  failed: {label: '未达标', cls: 'bg-state-failed-soft text-state-failed'},
+  waiting: {label: '等待提问未完成', cls: 'bg-state-waiting-soft text-state-waiting'},
+  env_error: {label: '环境/接口异常', cls: 'bg-state-failed-soft text-state-failed'},
+  pending: {label: '排队中', cls: 'bg-muted text-muted-foreground'},
 }
 
-const wideColumn = 'hidden @xl/evaluation:block'
-const numberColumn = 'text-right tabular-nums'
+function RunningProgressPanel({
+  batch,
+  recorded,
+  expectedTotal,
+  stopping,
+  onStop,
+}: {
+  batch: EvaluationBatch
+  recorded: number
+  expectedTotal: number
+  stopping: boolean
+  onStop: () => void
+}) {
+  const live = batch.live
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!live?.started_at_ms) return
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [live?.started_at_ms])
+
+  const caseElapsedMs = live?.started_at_ms ? Math.max(0, nowMs - live.started_at_ms) : null
+  const progressPct = expectedTotal > 0 ? Math.min(100, Math.round((recorded / expectedTotal) * 100)) : 0
+  const steps = live?.recent_steps ?? []
+
+  return (
+    <section
+      role="status"
+      aria-label="评测实时进度"
+      className="mb-4 space-y-3 rounded-xl border border-signal/35 bg-signal-soft/35 p-3.5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Loader2 className="size-4 shrink-0 text-signal motion-safe:animate-spin" aria-hidden/>
+            <span className="text-sm font-semibold text-foreground">
+              {live?.case_title || batch.current || '正在准备评测环境'}
+            </span>
+            {live?.phase_label && (
+              <Badge variant="outline" className="border-signal/30 bg-background/80 text-[11px] font-medium text-signal">
+                {live.phase_label}
+              </Badge>
+            )}
+            {live?.side && (
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                {live.side === 'baseline' ? '基准版' : '当前版'}{batch.repeats > 1 && live.repetition ? ` · 第 ${live.repetition} 次` : ''}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground/90">{live?.current_action || batch.current || '正在执行中…'}</span>
+            {live && live.turns_total > 1 && (
+              <span className="tabular-nums">轮次 {live.turn_index}/{live.turns_total}</span>
+            )}
+            {live && (live.model_requests > 0 || live.tool_calls > 0) && (
+              <span className="tabular-nums">
+                模型请求 {live.model_requests} · 工具 {live.tool_calls}
+                {live.tool_errors > 0 && <span className="ml-1 text-state-failed">（异常 {live.tool_errors}）</span>}
+              </span>
+            )}
+            {live && live.compaction_count > 0 && (
+              <span className="rounded bg-state-waiting-soft px-1.5 py-0.5 text-[11px] text-state-waiting">
+                已触发压缩 {live.compaction_count} 次
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="text-right text-xs tabular-nums">
+            <div className="font-semibold text-foreground">{recorded}/{expectedTotal} 项（{progressPct}%）</div>
+            {caseElapsedMs != null && <div className="text-muted-foreground">当前题已耗时 {elapsed(caseElapsedMs, 0)}</div>}
+          </div>
+          <Button size="xs" variant="outline" disabled={stopping} onClick={onStop}>
+            <Stop aria-hidden/>停止
+          </Button>
+        </div>
+      </div>
+
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-background/80" aria-hidden>
+        <div className="h-full rounded-full bg-signal transition-[width] duration-300" style={{width: `${Math.max(4, progressPct)}%`}}/>
+      </div>
+
+      {steps.length > 0 && (
+        <div className="space-y-1.5 border-t border-border/55 pt-2.5">
+          <p className="text-[11px] font-medium text-muted-foreground">最近执行轨迹</p>
+          <ol className="flex flex-wrap gap-1.5 text-xs">
+            {steps.map((step, idx) => (
+              <li
+                key={`${step.turn}:${step.function_name}:${idx}`}
+                title={step.error || step.arg_summary || step.function_name}
+                className={cn(
+                  'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1',
+                  step.status === 'running'
+                    ? 'border-signal/40 bg-background text-signal'
+                    : step.status === 'error'
+                      ? 'border-state-failed/30 bg-state-failed-soft/60 text-state-failed'
+                      : 'border-border/70 bg-background/75 text-foreground/85',
+                )}
+              >
+                {step.status === 'running' ? (
+                  <Loader2 className="size-3 shrink-0 motion-safe:animate-spin" aria-hidden/>
+                ) : step.status === 'error' ? (
+                  <AlertCircle className="size-3 shrink-0" aria-hidden/>
+                ) : (
+                  <Check className="size-3 shrink-0 text-state-success" aria-hidden/>
+                )}
+                <span className="font-mono text-[11px] font-medium">{step.function_name}</span>
+                {step.arg_summary && (
+                  <span className="max-w-36 truncate text-[11px] text-muted-foreground">{step.arg_summary}</span>
+                )}
+                {step.duration_ms != null && (
+                  <span className="tabular-nums text-[10.5px] text-muted-foreground">{step.duration_ms}ms</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {live?.reply_preview && (
+        <p className="truncate border-t border-border/55 pt-2 text-xs text-muted-foreground">
+          阶段输出：{live.reply_preview}
+        </p>
+      )}
+    </section>
+  )
+}
 
 function CasesTable({
   batch,
   overview,
   caseIds,
   selected,
+  stageFilter = 'all',
+  onSelectStage,
   onSelect,
 }: {
   batch: EvaluationBatch
   overview: EvaluationOverview
   caseIds: EvaluationCaseId[]
   selected: EvaluationCaseId | null
+  stageFilter?: EvaluationGroupId | 'all'
+  onSelectStage?: (stage: EvaluationGroupId | 'all') => void
   onSelect: (id: EvaluationCaseId, trigger: HTMLButtonElement) => void
 }) {
-  const columns = batch.baseline
-    ? '@xl/evaluation:grid-cols-[minmax(0,1.65fr)_minmax(7rem,0.9fr)_6rem_6rem_5rem_1rem]'
-    : '@xl/evaluation:grid-cols-[minmax(0,1.8fr)_minmax(7rem,0.85fr)_6rem_1rem]'
-  const grid = cn('grid grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-2', columns)
+  const scorecard = batchScorecard(batch, overview.catalog)
+  const allowedSet = new Set(caseIds)
+  const visibleStages = scorecard.stages
+    .filter(stage => stageFilter === 'all' || stage.id === stageFilter)
+    .map(stage => ({
+      ...stage,
+      filteredIds: stage.caseIds.filter(id => allowedSet.has(id)),
+    }))
+    .filter(stage => stage.filteredIds.length > 0)
+
   const choose = (event: MouseEvent, id: EvaluationCaseId) => {
     const trigger = event.currentTarget.querySelector('button')
     if (trigger) onSelect(id, trigger)
   }
 
-  return <div className="border-t border-border/75" role="table" aria-label="评测用例对比">
-    <div role="row" className={cn(grid, 'px-2.5 py-2 text-meta text-muted-foreground')}>
-      <span role="columnheader">用例</span>
-      <span role="columnheader" className={wideColumn}>交付结果</span>
-      {batch.baseline && <span role="columnheader" className={cn(wideColumn, numberColumn)}>基准用时</span>}
-      <span role="columnheader" className={cn(wideColumn, numberColumn)}>当前用时</span>
-      <span role="columnheader" className={cn(numberColumn, !batch.baseline && '@xl/evaluation:hidden')}>
-        {batch.baseline ? '耗时变化' : '用时'}
-      </span>
-      <span aria-hidden/>
-    </div>
-    <div role="rowgroup" className="divide-y divide-border/55 border-y border-border/60">
-      {caseIds.map(id => {
-        const entry = overview.catalog.cases.find(item => item.id === id)
-        const status = caseSummary(batch, id)
-        const active = selected === id
-        const base = status.baseTime == null ? '—' : elapsed(status.baseTime, 1)
-        const current = status.currentTime == null ? '—' : elapsed(status.currentTime, 1)
-        return <div key={id} role="row" onClick={event => choose(event, id)} className={cn(grid,
-          'relative min-h-15 cursor-pointer rounded-md px-2.5 py-2 hover:bg-muted/65',
-          active && 'bg-signal-soft/70 hover:bg-signal-soft/70')}>
-          <div role="cell" className="min-w-0">
-            <button type="button" aria-expanded={active} aria-controls={active ? 'evaluation-case-detail' : undefined}
-              className={cn('block max-w-full rounded-sm text-left text-sm font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring', active && 'text-signal')}>
-              {entry?.title ?? id}
-            </button>
-            <div className="mt-0.5 @xl/evaluation:hidden">
-              <Outcome status={status}/>
-              {batch.baseline && (status.baseTime != null || status.currentTime != null) &&
-                <p className="mt-0.5 text-meta tabular-nums text-muted-foreground">{base} → {current}</p>}
-            </div>
-            {status.reason && <p className="mt-0.5 line-clamp-2 text-meta wrap-anywhere text-muted-foreground">{status.reason}</p>}
-          </div>
-          <span role="cell" className={wideColumn}><Outcome status={status}/></span>
-          {batch.baseline && <span role="cell" className={cn(wideColumn, numberColumn, 'text-meta text-muted-foreground')}>{base}</span>}
-          <span role="cell" className={cn(wideColumn, numberColumn, 'text-meta')}>{current}</span>
-          <span role="cell" className={cn(numberColumn, 'whitespace-nowrap text-meta text-muted-foreground', !batch.baseline && '@xl/evaluation:hidden')}>
-            {batch.baseline ? timingChange(status.delta) : current}
-          </span>
-          <ChevronRight className="size-3.5 text-faint" aria-hidden/>
+  if (!visibleStages.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-border/75 px-4 py-8 text-center text-sm text-muted-foreground">
+        当前筛选条件下没有匹配用例。
+        {stageFilter !== 'all' && onSelectStage && (
+          <Button type="button" size="xs" variant="ghost" className="ml-2" onClick={() => onSelectStage('all')}>
+            显示全部阶段
+          </Button>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {stageFilter !== 'all' && onSelectStage && (
+        <div className="flex items-center justify-between rounded-lg bg-muted/45 px-3 py-1.5 text-xs text-muted-foreground">
+          <span>已聚焦查看当前阶段</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => onSelectStage('all')}>查看全部阶段</Button>
         </div>
-      })}
+      )}
+      {visibleStages.map((stage, stageIndex) => (
+        <section key={stage.id} className="overflow-hidden rounded-xl border border-border/75 bg-card" aria-label={`阶段 ${stageIndex + 1} · ${stage.title}`}>
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 bg-muted/35 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs font-semibold tracking-tight text-foreground">
+                  {stage.title}
+                </h3>
+                <span className="text-[11px] text-muted-foreground">{stage.description}</span>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
+              {stage.elapsedMs != null && (
+                <span className="text-muted-foreground">阶段耗时 {elapsed(stage.elapsedMs, 1)}</span>
+              )}
+              <span className="text-muted-foreground">{stage.passedCount}/{stage.caseIds.length} 通过</span>
+              <Badge variant="outline" className="font-semibold text-foreground">
+                {stage.earned} / {stage.maxPossible} 分
+              </Badge>
+            </div>
+          </header>
+
+          <div role="list" className="divide-y divide-border/55">
+            {stage.filteredIds.map(id => {
+              const entry = overview.catalog.cases.find(item => item.id === id)
+              const status = caseSummary(batch, id)
+              const score = caseScore(batch, id, overview.catalog)
+              const pill = kindPill[score.kind]
+              const active = selected === id
+              const isLiveRow = Boolean(batch.state === 'running' && batch.live?.case_id === id)
+              const liveAction = isLiveRow ? batch.live?.current_action : null
+              const base = status.baseTime == null ? '—' : elapsed(status.baseTime, 1)
+              const current = status.currentTime == null ? '—' : elapsed(status.currentTime, 1)
+
+              return (
+                <div
+                  key={id}
+                  role="listitem"
+                  onClick={event => choose(event, id)}
+                  className={cn(
+                    'flex cursor-pointer items-start justify-between gap-3 px-3.5 py-3 transition-colors hover:bg-muted/55',
+                    isLiveRow && 'bg-signal-soft/45',
+                    active && 'bg-signal-soft/75 hover:bg-signal-soft/75',
+                  )}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isLiveRow && (
+                        <Loader2 className="size-3.5 shrink-0 text-signal motion-safe:animate-spin" aria-hidden/>
+                      )}
+                      <button
+                        type="button"
+                        aria-expanded={active}
+                        aria-controls={active ? 'evaluation-case-detail' : undefined}
+                        className={cn(
+                          'max-w-full rounded-sm text-left text-sm font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          (active || isLiveRow) && 'text-signal',
+                        )}
+                      >
+                        {entry?.title ?? id}
+                      </button>
+                      {isLiveRow ? (
+                        <>
+                          <Badge variant="outline" className="border-transparent bg-signal-soft px-1.5 py-0 text-[11px] font-medium text-signal">
+                            执行中
+                          </Badge>
+                          {batch.live && (batch.live.tool_calls > 0 || batch.live.model_requests > 0) && (
+                            <span className="text-[11px] tabular-nums text-muted-foreground">
+                              请求 {batch.live.model_requests} · 工具 {batch.live.tool_calls}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              'border-transparent px-1.5 py-0 text-[11px] font-semibold tabular-nums',
+                              score.kind === 'pending'
+                                ? 'bg-muted text-muted-foreground'
+                                : score.earned === score.maxScore
+                                  ? 'bg-state-success-soft text-state-success'
+                                  : score.earned > 0
+                                    ? 'bg-state-waiting-soft text-state-waiting'
+                                    : 'bg-state-failed-soft text-state-failed',
+                            )}
+                          >
+                            {score.kind === 'pending' ? `满分 ${score.maxScore} 分` : `${score.earned}/${score.maxScore} 分`}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              'border-transparent px-1.5 py-0 text-[11px] font-normal',
+                              score.isUpstreamBlocked ? 'bg-state-waiting-soft text-state-waiting' : pill.cls,
+                            )}
+                          >
+                            {score.isUpstreamBlocked ? '上游风控拦截' : pill.label}
+                          </Badge>
+                        </>
+                      )}
+                    </div>
+
+                    {entry?.criteria && (
+                      <p className="text-xs leading-5 text-muted-foreground">{entry.criteria}</p>
+                    )}
+
+                    {liveAction && (
+                      <p className="text-xs font-medium text-signal">{liveAction}</p>
+                    )}
+
+                    {!isLiveRow && (score.artifacts.length > 0 || score.resultHighlight || status.reason) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+                        {score.artifacts.map((art, idx) => (
+                          <span
+                            key={`${art.filename}:${idx}`}
+                            className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground"
+                          >
+                            <FileText className="size-3 shrink-0 text-signal" aria-hidden/>
+                            <span className="max-w-44 truncate">{art.filename}</span>
+                          </span>
+                        ))}
+                        {(status.reason || score.resultHighlight) && (
+                          <span className={cn(
+                            'min-w-0 line-clamp-1 wrap-anywhere',
+                            score.kind === 'passed' ? 'text-muted-foreground' : 'text-state-failed',
+                          )}>
+                            {score.kind === 'passed' ? score.resultHighlight : (status.reason || score.resultHighlight)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {!isLiveRow && score.kind !== 'pending' && (
+                      score.usage.elapsedMs != null ||
+                      score.usage.modelRequests != null ||
+                      score.usage.inputTokens != null ||
+                      score.usage.costAmounts != null
+                    ) && (
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground">
+                        {score.usage.elapsedMs != null && <span>耗时 {elapsed(score.usage.elapsedMs, 1)}</span>}
+                        {score.usage.modelRequests != null && <span>请求 {score.usage.modelRequests} 轮</span>}
+                        {score.usage.toolCalls != null && (
+                          <span>
+                            工具 {score.usage.toolCalls} 次
+                            {score.usage.toolErrors > 0 && (
+                              <span className="text-state-failed">（异常 {score.usage.toolErrors}）</span>
+                            )}
+                          </span>
+                        )}
+                        {score.usage.compactionCount > 0 && (
+                          <span className="text-foreground/80">压缩 {score.usage.compactionCount} 次</span>
+                        )}
+                        {score.usage.inputTokens != null && (
+                          <span>
+                            输入 {tokenLabel(score.usage.inputTokens)}
+                            {score.usage.peakInputTokens != null ? `（峰值 ${tokenLabel(score.usage.peakInputTokens)}）` : ''}
+                          </span>
+                        )}
+                        {score.usage.outputTokens != null && <span>输出 {tokenLabel(score.usage.outputTokens)}</span>}
+                        {score.usage.costAmounts != null && (
+                          <span className="inline-flex items-center gap-0.5">
+                            费用 <CostValue amounts={score.usage.costAmounts}/>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2 pt-0.5 text-meta tabular-nums text-muted-foreground">
+                    <span className="hidden sm:inline">
+                      {batch.baseline ? `${base} → ${current}` : current}
+                      {batch.baseline && status.delta != null ? ` (${timingChange(status.delta)})` : ''}
+                    </span>
+                    <ChevronRight className="size-4 text-faint" aria-hidden/>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ))}
     </div>
-  </div>
+  )
 }
 
 function EvaluationWorkbench() {
@@ -147,6 +452,7 @@ function EvaluationWorkbench() {
   const [caseId, setCaseId] = useState<EvaluationCaseId | null>(null)
   const [mainTab, setMainTab] = useState<MainTab>('overview')
   const [caseFilter, setCaseFilter] = useState<CaseFilter>('all')
+  const [stageFilter, setStageFilter] = useState<EvaluationGroupId | 'all'>('all')
   const [startOpen, setStartOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -179,14 +485,14 @@ function EvaluationWorkbench() {
         if (!active) return
         setOverview(previous => previous && withBatch(previous, next))
         setError(null)
-        if (next.state === 'running') timer = window.setTimeout(refresh, 2000)
+        if (next.state === 'running') timer = window.setTimeout(refresh, 1200)
       } catch (reason) {
         if (!active) return
         setError(evaluationError(reason))
-        timer = window.setTimeout(refresh, 4000)
+        timer = window.setTimeout(refresh, 3000)
       }
     }
-    timer = window.setTimeout(refresh, 850)
+    timer = window.setTimeout(refresh, 600)
     return () => {active = false; window.clearTimeout(timer)}
   }, [runningId])
 
@@ -194,6 +500,7 @@ function EvaluationWorkbench() {
     setBatchId(id)
     setCaseId(null)
     setDetailOpen(false)
+    setStageFilter('all')
     rowTrigger.current = null
   }
 
@@ -272,6 +579,7 @@ function EvaluationWorkbench() {
   const details = batch && caseId && batch.cases.includes(caseId)
   const recorded = batch?.results?.length ?? 0
   const labels = batch ? versionLabels(batch) : null
+  const kpi = batch ? batchKpis(batch) : null
   const hasFailed = Boolean(batch?.results?.some(r => r.side === 'candidate' && r.outcome !== 'passed'))
 
   const filteredCaseIds = useMemo(() => {
@@ -373,19 +681,38 @@ function EvaluationWorkbench() {
               </div>
             )}
 
-            {batch?.state === 'running' && <div className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/55 px-2.5 py-1">
-              <div role="status" className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
-                <Loader2 className="size-3.5 shrink-0 text-signal motion-safe:animate-spin" aria-hidden/>
-                <span>{batch.current}</span>
-                <span className="shrink-0 tabular-nums">{recorded}/{batch.cases.length * batch.repeats * (batch.baseline ? 2 : 1)} 次已记录</span>
-              </div>
-              <Button size="xs" variant="ghost" disabled={stopping} onClick={() => void stop(batch.id)}><Stop aria-hidden/>停止评测</Button>
-            </div>}
+            {batch?.state === 'running' && (
+              <RunningProgressPanel
+                batch={batch}
+                recorded={recorded}
+                expectedTotal={batch.cases.length * batch.repeats * (batch.baseline ? 2 : 1)}
+                stopping={stopping}
+                onStop={() => void stop(batch.id)}
+              />
+            )}
             {batch?.error && <p role="alert" className="mb-3 text-sm text-state-failed">{batch.error}</p>}
 
             {batch && overview && mainTab === 'overview' && <>
-              <EvaluationOverviewCards batch={batch} catalog={overview.catalog}/>
-              <CasesTable batch={batch} overview={overview} caseIds={batch.cases} selected={detailOpen ? caseId : null} onSelect={showCase}/>
+              <EvaluationOverviewCards
+                batch={batch}
+                catalog={overview.catalog}
+                selectedStage={stageFilter}
+                onSelectStage={setStageFilter}
+              />
+              {kpi && kpi.candError > 0 && (
+                <p className="mb-3 rounded-lg border border-state-failed/25 bg-state-failed-soft/60 px-3 py-2 text-xs text-state-failed">
+                  本批存在 {kpi.candError} 项因执行环境或接口异常未完成运行（计 0 分），此类异常不代表模型在题目本身的能力失分，可点击条目查看详细报错。
+                </p>
+              )}
+              <CasesTable
+                batch={batch}
+                overview={overview}
+                caseIds={batch.cases}
+                selected={detailOpen ? caseId : null}
+                stageFilter={stageFilter}
+                onSelectStage={setStageFilter}
+                onSelect={showCase}
+              />
               {batch.repeats > 1 && <p className="mt-2 text-meta text-muted-foreground">用时显示已测运行的中位数，两版数据齐全时给出变化。</p>}
             </>}
 
@@ -403,7 +730,13 @@ function EvaluationWorkbench() {
                 />
                 <span className="text-xs tabular-nums text-muted-foreground">{filteredCaseIds.length} 项</span>
               </div>
-              <CasesTable batch={batch} overview={overview} caseIds={filteredCaseIds} selected={detailOpen ? caseId : null} onSelect={showCase}/>
+              <CasesTable
+                batch={batch}
+                overview={overview}
+                caseIds={filteredCaseIds}
+                selected={detailOpen ? caseId : null}
+                onSelect={showCase}
+              />
             </>}
 
             {batch && overview && mainTab === 'trends' && (
@@ -443,9 +776,11 @@ function EvaluationWorkbench() {
             <EvaluationDetail
               key={`${batch.id}:${caseId}`}
               batch={batch}
+              catalog={overview?.catalog}
               caseId={caseId}
               title={selectedCase?.title ?? caseId}
               criteria={selectedCase?.criteria}
+              turns={selectedCase?.turns}
               caseOptions={(mainTab === 'cases' ? filteredCaseIds : batch.cases).map(id => ({
                 id,
                 title: overview?.catalog.cases.find(c => c.id === id)?.title ?? id,

@@ -3,11 +3,13 @@
 压缩只作用于发给模型的记忆。保留 system 与最近 K 轮原样（一轮 = 一条助手消息及其全部工具结果），
 范围边界总是落在某一轮的结束处，调用与结果不会被拆开；最后一轮（其结果正等待模型回复）永远在保留区。
 """
+import copy
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.domain.models.memory import Memory
+from app.domain.services.context.budget import estimate_message
 from .vision import content_text
 from app.domain.services.prompts.compact import (
     OMITTED_NOTE,
@@ -168,3 +170,65 @@ def summary_message(summary: str, summarized_turns: int, omitted: int) -> Dict[s
         lines.append(OMITTED_NOTE.format(count=omitted))
     lines.append(f"<summary>\n{summary.strip()}\n</summary>")
     return {"role": "user", "content": "\n".join(lines)}
+
+
+def _fold_tool_payload(raw: str, target_chars: int) -> str:
+    """保留 ToolResult 结构及短元信息（如文件路径），只对超长文本字段做头尾折叠。"""
+    note = "本轮并行工具返回总长超出当前窗口可用上限，已折叠中间内容；如需细节请分批或指定行段重读。"
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return f"{_clip(raw, target_chars)}\n[{note}]"
+    if not isinstance(parsed, dict):
+        return f"{_clip(raw, target_chars)}\n[{note}]"
+    data = parsed.get("data")
+    if isinstance(data, dict):
+        kept_meta = {k: v for k, v in data.items() if isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 120)}
+        body_items = {k: v for k, v in data.items() if k not in kept_meta}
+        body_str = json.dumps(body_items, ensure_ascii=False) if body_items else json.dumps(data, ensure_ascii=False)
+        folded_data = {**kept_meta, "folded": True, "preview": _clip(body_str, max(120, target_chars)), "note": note}
+    elif data is not None:
+        data_str = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+        folded_data = {"folded": True, "preview": _clip(data_str, max(120, target_chars)), "note": note}
+    else:
+        folded_data = {"folded": True, "note": note}
+    msg = str(parsed.get("message") or "")
+    if len(msg) > max(200, target_chars):
+        msg = _clip(msg, max(160, target_chars))
+    return json.dumps({**parsed, "message": msg, "data": folded_data}, ensure_ascii=False)
+
+
+def fold_oversized_tool_results(messages: Messages, excess_tokens: int) -> Optional[Messages]:
+    """当跨轮压缩仍无法消除当前轮超限时，按比例折叠末轮中体积较大的工具结果。
+
+    返回 ``messages[1:]`` 的副本；无较大工具结果或未能有效缩减时返回 None。
+    """
+    rounds = Memory(messages=messages).rounds()
+    if not rounds or excess_tokens <= 0:
+        return None
+    start, end = rounds[-1]
+    sized = [
+        (idx, estimate_message(messages[idx]))
+        for idx in range(start, end)
+        if messages[idx].get("role") == "tool"
+    ]
+    large = [(idx, tok) for idx, tok in sized if tok > 220]
+    if not large:
+        return None
+    total_large_tokens = sum(tok for _, tok in large)
+    needed = excess_tokens + 250
+    target_total = max(len(large) * 140, total_large_tokens - needed)
+    ratio = min(0.8, target_total / total_large_tokens)
+
+    updated = copy.deepcopy(messages[1:])
+    changed = False
+    for idx, _tok in large:
+        if idx < 1 or idx - 1 >= len(updated):
+            continue
+        raw = str(messages[idx].get("content") or "")
+        target_chars = max(200, int(len(raw) * ratio) - 180)
+        folded = _fold_tool_payload(raw, target_chars)
+        if len(folded) < len(raw):
+            updated[idx - 1]["content"] = folded
+            changed = True
+    return updated if changed else None

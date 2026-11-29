@@ -58,6 +58,7 @@ from app.domain.repositories.uow import IUnitOfWork
 from app.domain.services.agents.tool_call_compat import extract_embedded_tool_calls
 from app.domain.models.run import RunMode
 from app.domain.services.context.budget import ContextBudget, ContextEstimate, fixed_input_estimate, FIXED_INPUT_GUIDANCE
+from app.domain.services.context.compaction import fold_oversized_tool_results
 from app.domain.services.context.compactor import CompactionStatus, Compactor
 from app.domain.services.context.shaping import ResultShaper, WriteOutputFn
 from app.domain.models.plan import ExecutionStatus, Plan
@@ -1711,6 +1712,24 @@ class AgentLoop(BaseFlow):
             if self._capacity_error is not None:
                 return
             estimate = self.estimate_context()
+            if estimate.over_limit or (force and not compacted):
+                for _ in range(2):
+                    if not estimate.over_limit and not (force and not compacted):
+                        break
+                    excess = max(1, estimate.total - estimate.limit)
+                    folded = fold_oversized_tool_results(self._request_messages(), excess)
+                    if folded is None:
+                        break
+                    self._memory.replace(folded)
+                    self._task_context = None
+                    self.budget.reset()
+                    await self._save_memory()
+                    yield ContextEvent(op=ContextOp.REPLACE, messages=copy.deepcopy(folded))
+                    compacted = True
+                    estimate = self.estimate_context()
+                    logger.info(
+                        f"会话[{self._session_id}] 当前轮工具结果折叠完成，重新估算 {estimate.total}/{estimate.limit} tokens"
+                    )
             if force and not compacted:
                 self._capacity_error = "模型服务以上下文超长拒绝请求，且没有可压缩的较早历史"
                 return
@@ -1730,9 +1749,10 @@ class AgentLoop(BaseFlow):
 
         with usage_scope(session_id=self._session_id, run_id=getattr(self, "run_id", None),
                          workspace_id=getattr(self, "workspace_id", None)):
+            high_pressure = before.over_limit or (before.limit > 0 and before.total >= int(before.limit * 0.9))
             result = await self._compactor.compact(
                 self._request_messages(), self._tool_schemas(), before, trigger, load_user_events,
-                min_gain=trigger == "watermark")
+                min_gain=(trigger == "watermark") and not high_pressure)
         self.model_requests += result.usage.attempts
         self.budget_used += result.usage.attempts
         if result.status == CompactionStatus.SKIPPED:

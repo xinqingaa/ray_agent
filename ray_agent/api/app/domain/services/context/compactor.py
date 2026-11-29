@@ -102,9 +102,11 @@ class Compactor:
         pinned = [copy.deepcopy(m) for m in messages[1:] if (m.get("_ray_skill") or {}).get("kind") in ("catalog", "body")]
         messages = [m for m in messages if (m.get("_ray_skill") or {}).get("kind") not in ("catalog", "body")]
         system = messages[:1]
+        fixed_tokens = sum(raw_parts([*system, *pinned], tools).values())
+        kept_limit = fixed_tokens + max(0, before.watermark - fixed_tokens) * KEPT_WATERMARK_SHARE
         plan = plan_compaction(
             messages, self._config.compact_keep_turns,
-            lambda kept: sum(raw_parts([*system, *pinned, *kept], tools).values()) <= before.watermark * KEPT_WATERMARK_SHARE)
+            lambda kept: sum(raw_parts([*system, *pinned, *kept], tools).values()) <= kept_limit)
         if plan is None:
             logger.info(f"{self._label} 没有可摘要的完整轮次，跳过压缩")
             return CompactionResult(CompactionStatus.SKIPPED, reason=SkipReason.NO_ROUNDS)
