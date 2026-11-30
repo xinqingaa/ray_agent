@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img">
-  <title>RayAgent 系统协作与三层安全边界</title>
-  <desc>展示桌面界面、桌面控制壳、本机核心、受控执行层以及本机持久化与原位文件夹之间的信任边界和能力拆分。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1020" width="1680" height="1020" role="img">
+  <title>RayAgent 系统总体架构与三层信任边界</title>
+  <desc>展示桌面界面、桌面控制壳、本机核心、外部模型与脱离式执行层，以及本机持久化与用户原位文件夹之间的职责划分与零交叉安全边界。</desc>
   <defs>
     <style>
       .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
@@ -26,123 +26,112 @@
     </marker>
   </defs>
 
-  <!-- Canvas -->
-  <rect x="0" y="0" width="1600" height="900" fill="#fdfbf7"/>
+  <rect x="0" y="0" width="1680" height="1020" fill="#fdfbf7"/>
 
   <!-- Header -->
-  <path d="M 48 40 Q 430 28 910 38 L 896 90 Q 410 78 55 92 Z" fill="#fef3c7"/>
-  <text x="64" y="78" class="font title">RayAgent：三层信任边界与原位协同</text>
-  <text x="64" y="122" class="font subtitle">界面与磁盘权限分离，能力收拢于本机核心，工作材料留在用户文件夹原地</text>
+  <path d="M 48 40 Q 450 28 920 38 L 906 90 Q 430 78 55 92 Z" fill="#fef3c7"/>
+  <text x="64" y="78" class="font title">RayAgent：系统架构与三层信任边界</text>
+  <text x="64" y="122" class="font subtitle">界面与磁盘权限分离，控制权收拢于本机核心，工作材料留在用户文件夹原地</text>
 
-  <!-- Left Zone: Desktop Shell & UI -->
-  <rect x="52" y="156" width="376" height="436" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="76" y="192" class="font zone-title">桌面窗口与权限边界</text>
+  <!-- Left Zone: Desktop Window & Permission Boundary -->
+  <rect x="52" y="156" width="388" height="454" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="78" y="192" class="font zone-title">桌面窗口与权限边界</text>
 
-  <rect x="80" y="218" width="320" height="142" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
-  <rect x="102" y="242" width="44" height="36" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
-  <path d="M 112 254 L 136 254 M 112 264 L 128 264" stroke="#b45309" stroke-width="2.5" stroke-linecap="round"/>
-  <text x="162" y="268" class="font node-title">共享界面</text>
-  <text x="102" y="316" class="font node-tag">仅作状态投影 · 无磁盘路径权</text>
+  <rect x="80" y="220" width="332" height="148" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <text x="108" y="276" class="font node-title">共享界面</text>
+  <text x="108" y="318" class="font node-tag">仅作状态投影 · 无磁盘绝对路径权</text>
 
-  <rect x="80" y="422" width="320" height="142" rx="18" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
-  <rect x="102" y="446" width="44" height="36" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="2"/>
-  <path d="M 116 464 L 132 464 M 124 456 L 124 472" stroke="#7e22ce" stroke-width="2.5" stroke-linecap="round"/>
-  <text x="162" y="472" class="font node-title">桌面控制壳</text>
-  <text x="102" y="520" class="font node-tag">原生文件选择器 · 生命周期托管</text>
+  <rect x="80" y="434" width="332" height="148" rx="18" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
+  <text x="108" y="490" class="font node-title">桌面控制壳</text>
+  <text x="108" y="532" class="font node-tag">原生文件夹选择器 · 生命周期托管</text>
 
-  <!-- Arrow between UI and Shell -->
-  <path d="M 240 422 L 240 368" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
-  <text x="256" y="399" class="font edge-label">系统选择器回调</text>
+  <path d="M 246 434 L 246 376" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
+  <text x="262" y="410" class="font edge-label">系统选择器回调</text>
 
   <!-- Center Zone: Local Core -->
-  <rect x="524" y="156" width="540" height="436" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="550" y="192" class="font zone-title">本机核心（单实例闭环控制面）</text>
+  <rect x="546" y="156" width="568" height="454" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="572" y="192" class="font zone-title">本机核心（单实例闭环控制面）</text>
 
-  <rect x="554" y="218" width="480" height="104" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
-  <circle cx="592" cy="270" r="18" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
-  <path d="M 584 270 L 590 276 L 602 262" fill="none" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="626" y="264" class="font node-title">分域鉴权与写协调入口</text>
-  <text x="626" y="298" class="font node-tag">回环限定 · 短期资源票据 · 统一写租约</text>
+  <rect x="576" y="220" width="508" height="106" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
+  <text x="606" y="264" class="font node-title">分域鉴权与统一写协调</text>
+  <text x="606" y="300" class="font node-tag">回环限定 · 短期资源票据 · 持久化写租约</text>
 
-  <rect x="554" y="340" width="480" height="104" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
-  <circle cx="592" cy="392" r="18" fill="#ffedd5" stroke="#ea580c" stroke-width="2"/>
-  <path d="M 583 392 A 9 9 0 1 1 595 400" fill="none" stroke="#c2410c" stroke-width="2.5" stroke-linecap="round"/>
-  <text x="626" y="386" class="font node-title">单循环引擎与守卫管线</text>
-  <text x="626" y="420" class="font node-tag">场景裁剪 · 纵深防线 · 核验与交付分离</text>
+  <rect x="576" y="346" width="508" height="106" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
+  <text x="606" y="390" class="font node-title">单循环引擎与工具守卫管线</text>
+  <text x="606" y="426" class="font node-tag">计划账本 · 顺序守卫 · 提示词与三级压缩</text>
 
-  <rect x="554" y="462" width="480" height="104" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
-  <circle cx="592" cy="514" r="18" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
-  <rect x="583" y="505" width="18" height="18" rx="4" fill="none" stroke="#15803d" stroke-width="2.2"/>
-  <text x="626" y="508" class="font node-title">上下文、目录与隔离预览</text>
-  <text x="626" y="542" class="font node-tag">缓存前缀 · 模型账本 · 独立静态预览服</text>
+  <rect x="576" y="472" width="508" height="106" rx="18" fill="#eff6ff" stroke="#3b82f6" stroke-width="2.5"/>
+  <text x="606" y="516" class="font node-title">知识记忆、模型目录与隔离预览</text>
+  <text x="606" y="552" class="font node-tag">发布水位线 · 独立静态预览 · 评测编排</text>
 
-  <!-- Right Zone: External Services & Supervised Runtime -->
-  <rect x="1160" y="156" width="388" height="436" rx="22" fill="#f9fafb" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="1186" y="192" class="font zone-title">外部能力与脱离式执行层</text>
+  <!-- Right Zone: External Services & Supervised Execution -->
+  <rect x="1220" y="156" width="408" height="454" rx="22" fill="#f9fafb" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="1246" y="192" class="font zone-title">外部模型与受控执行层</text>
 
-  <rect x="1188" y="218" width="332" height="104" rx="18" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
-  <text x="1216" y="264" class="font node-title">大模型与云端语音</text>
-  <text x="1216" y="298" class="font node-tag">唯一目录路由 · 双币种精算</text>
+  <rect x="1248" y="220" width="352" height="106" rx="18" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
+  <text x="1276" y="264" class="font node-title">外部大模型与云端语音</text>
+  <text x="1276" y="300" class="font node-tag">按核心唯一能力目录路由</text>
 
-  <rect x="1188" y="340" width="332" height="104" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
-  <text x="1216" y="386" class="font node-title">脱离式进程树监管</text>
-  <text x="1216" y="420" class="font node-tag">只读运行时 · 浏览器 · 离线语音</text>
+  <rect x="1248" y="346" width="352" height="106" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="1276" y="390" class="font node-title">脱离式进程树监管</text>
+  <text x="1276" y="426" class="font node-tag">受控脚本 · 浏览器 · 离线语音</text>
 
-  <rect x="1188" y="462" width="332" height="104" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
-  <text x="1216" y="508" class="font node-title">MCP 工具与远端协作</text>
-  <text x="1216" y="542" class="font node-tag">别名隔离 · 默认人工确认</text>
+  <rect x="1248" y="472" width="352" height="106" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="1276" y="516" class="font node-title">外部工具与远端留口</text>
+  <text x="1276" y="552" class="font node-tag">别名隔离 · 默认人工审批</text>
 
-  <!-- Horizontal Connectors -->
-  <path d="M 400 264 L 546 264" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
-  <path d="M 546 292 L 408 292" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
-  <text x="473" y="250" text-anchor="middle" class="font edge-label">交互指令</text>
-  <text x="473" y="320" text-anchor="middle" class="font edge-label">实时投影</text>
+  <!-- Horizontal Connectors Left <-> Center -->
+  <path d="M 412 274 L 568 274" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <path d="M 568 304 L 420 304" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <text x="490" y="260" text-anchor="middle" class="font edge-label">交互指令</text>
+  <text x="490" y="332" text-anchor="middle" class="font edge-label">实时投影</text>
 
-  <path d="M 400 492 L 546 492" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
-  <text x="473" y="478" text-anchor="middle" class="font edge-label">内存握手</text>
+  <path d="M 412 508 L 568 508" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
+  <text x="490" y="492" text-anchor="middle" class="font edge-label">内存握手</text>
 
-  <path d="M 1034 270 L 1180 270" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
-  <text x="1107" y="254" text-anchor="middle" class="font edge-label">模型协议</text>
+  <!-- Horizontal Connectors Center -> Right -->
+  <path d="M 1084 273 L 1240 273" fill="none" stroke="#9333ea" stroke-width="3" marker-end="url(#arr-purple)"/>
+  <text x="1162" y="257" text-anchor="middle" class="font edge-label">模型调用</text>
 
-  <path d="M 1034 392 L 1180 392" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
-  <text x="1107" y="376" text-anchor="middle" class="font edge-label">受管派生</text>
+  <path d="M 1084 399 L 1240 399" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <text x="1162" y="383" text-anchor="middle" class="font edge-label">受管派生</text>
 
-  <path d="M 1034 514 L 1180 514" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
-  <text x="1107" y="498" text-anchor="middle" class="font edge-label">协议扩展</text>
+  <path d="M 1084 525 L 1240 525" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <text x="1162" y="509" text-anchor="middle" class="font edge-label">协议扩展</text>
 
-  <!-- Bottom Persistence Zone -->
-  <rect x="52" y="646" width="1496" height="190" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="76" y="678" class="font zone-title">本机持久化边界</text>
+  <!-- Bottom Persistence Zone (124px routing gutter, ZERO crossings!) -->
+  <rect x="52" y="734" width="1576" height="208" rx="22" fill="#f7fcf8" stroke="#4ade80" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="78" y="770" class="font zone-title">本机持久化与原位磁盘边界</text>
 
-  <rect x="80" y="698" width="328" height="116" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
-  <text x="108" y="746" class="font node-title">事务业务库</text>
-  <text x="108" y="782" class="font node-tag">取消安全 · 单写多读 · 全文索引</text>
+  <rect x="80" y="794" width="348" height="122" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="108" y="844" class="font node-title">本地事务业务库</text>
+  <text x="108" y="882" class="font node-tag">单写多读 · 取消安全 · 全文索引</text>
 
-  <rect x="444" y="698" width="328" height="116" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
-  <text x="472" y="746" class="font node-title">语义向量与 OCR</text>
-  <text x="472" y="782" class="font node-tag">按发布指针版本一致读取</text>
+  <rect x="466" y="794" width="348" height="122" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="494" y="844" class="font node-title">语义向量与文字识别</text>
+  <text x="494" y="882" class="font node-tag">固定表版本 · 按发布水位线对齐</text>
 
-  <rect x="808" y="698" width="340" height="116" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
-  <text x="836" y="746" class="font node-title">内部数据命名空间</text>
-  <text x="836" y="782" class="font node-tag">写前备份 · 技能快照 · 隔离评测</text>
+  <rect x="852" y="794" width="356" height="122" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="880" y="844" class="font node-title">应用数据命名空间</text>
+  <text x="880" y="882" class="font node-tag">写前备份 · 技能快照 · 隔离评测</text>
 
-  <rect x="1184" y="698" width="336" height="116" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.8"/>
-  <text x="1212" y="746" class="font node-title">用户原位文件夹</text>
-  <text x="1212" y="782" class="font node-tag">不搬迁 · 防逃逸开锁 · 可折叠撤销</text>
+  <rect x="1246" y="794" width="354" height="122" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.8"/>
+  <text x="1274" y="844" class="font node-title">用户原位文件夹</text>
+  <text x="1274" y="882" class="font node-tag">零搬迁 · 防逃逸开锁 · 折叠撤销</text>
 
-  <!-- Vertical Connectors to Persistence (strictly clear of group title & separated channels) -->
-  <path d="M 650 566 L 650 612 L 320 612 L 320 690" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
-  <path d="M 730 566 L 730 612 L 608 612 L 608 690" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
-  <path d="M 850 566 L 850 612 L 978 612 L 978 690" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
-  <path d="M 950 566 L 950 626 L 1352 626 L 1352 690" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <!-- Strictly monotonic non-crossing bottom connectors -->
+  <path d="M 640 578 L 640 644 L 340 644 L 340 786" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 760 578 L 760 672 L 640 672 L 640 786" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 900 578 L 900 672 L 1030 672 L 1030 786" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 1020 578 L 1020 644 L 1423 644 L 1423 786" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
 
   <!-- Footer Legend -->
-  <line x1="64" y1="866" x2="104" y2="866" stroke="#ea580c" stroke-width="3"/>
-  <text x="114" y="871" class="font legend">主控制与原位执行</text>
-  <line x1="300" y1="866" x2="340" y2="866" stroke="#2563eb" stroke-width="3"/>
-  <text x="350" y="871" class="font legend">投影与协议扩展</text>
-  <line x1="530" y1="866" x2="570" y2="866" stroke="#16a34a" stroke-width="3"/>
-  <text x="580" y="871" class="font legend">本地数据与快照持久化</text>
-  <line x1="810" y1="866" x2="850" y2="866" stroke="#9333ea" stroke-width="3"/>
-  <text x="860" y="871" class="font legend">宿主授权与模型协议</text>
+  <line x1="64" y1="980" x2="104" y2="980" stroke="#ea580c" stroke-width="3"/>
+  <text x="114" y="985" class="font legend">主控制与原位文件操作</text>
+  <line x1="330" y1="980" x2="370" y2="980" stroke="#2563eb" stroke-width="3"/>
+  <text x="380" y="985" class="font legend">状态投影与协议扩展</text>
+  <line x1="580" y1="980" x2="620" y2="980" stroke="#16a34a" stroke-width="3"/>
+  <text x="630" y="985" class="font legend">本地数据库、索引与快照</text>
+  <line x1="860" y1="980" x2="900" y2="980" stroke="#9333ea" stroke-width="3"/>
+  <text x="910" y="985" class="font legend">宿主原生授权与模型协议</text>
 </svg>

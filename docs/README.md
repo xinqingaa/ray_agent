@@ -19,7 +19,7 @@
 | [Function Tool 体系](deep-dive/function-tools.md) | 工具动态裁剪、顺序敏感的拦截守卫链、只读并发与不可重放副作用、浏览器/抗代理抓取/分段文档/隔离预览 |
 | [提示词工程与上下文工程](deep-dive/prompt-and-context.md) | 模块化提示装配、运行轮廓心智裁剪、防注入与计划模式双保险；KV-Cache 前缀锁死、轮前剔除与三级容量防线 |
 | [知识检索与长期记忆](deep-dive/knowledge-and-memory.md) | 磁盘 × 全文 × 向量 × 渐进 OCR 的单一发布水位线与降级兜底；异步长期记忆的截止序号、双版本乐观锁与指纹抑制 |
-| [外部能力与多 Agent 边界](deep-dive/extensibility-and-protocols.md) | 六来源 Skill 不可变快照与渐进披露、MCP 接入与默认审批、子 Agent / 多 Agent / A2A 评估取舍、模型目录与双币种账本 |
+| [外部能力与多 Agent 边界](deep-dive/extensibility-and-protocols.md) | 多源 Skill 不可变快照与渐进披露、MCP 接入与默认审批、子 Agent / 多 Agent / A2A 评估取舍、模型目录与双币种账本 |
 | [权限体系与原位文件安全](deep-dive/permissions-and-safety.md) | 分域授权与原生目录句柄、逐级防逃逸与 APFS 折叠、持久化写租约与折叠撤销、脱离式进程树、只读运行时与取消安全数据库 |
 | [量化评测平台](deep-dive/evaluation-platform.md) | 一核两端纯文件隔离架构、受管 Git Tag Worktree 跨版本对照、纯内存合成题库与三层互补裁决漏斗 |
 
@@ -48,18 +48,20 @@
 
 ## 配图清单与制图约定
 
-[`assets/`](assets) 维护 8 张架构与机制 SVG 图（1 张全局边界图 + 7 张专题核心机制图），正式引用只使用 SVG：
+[`assets/`](assets) 维护 10 张架构与机制 SVG 图（3 张首页能力/架构/技术栈全景图 + 7 张专题核心机制图），正式引用只使用 SVG：
 
 | 图 | 对应主题与回答的问题 |
 |---|---|
-| [全局边界与原位协同](assets/system-architecture.svg) | 桌面界面、控制壳、本机核心、外部执行层与本地原位存储如何划分权限边界 |
+| [核心能力全景与明确边界](assets/capability-boundaries.svg) | RayAgent 擅长哪些核心场景、凭什么保证安全可控，以及主动克制的非目标边界 |
+| [系统架构与三层信任边界](assets/system-architecture.svg) | 桌面界面、控制壳、本机核心、外部执行层与本地原位存储之间的职责划分与权限边界 |
+| [技术栈与开箱分发边界](assets/tech-stack.svg) | 各层核心技术选型，以及随包开箱内置、应用内按需下载与源码开发期工具链的清晰分界 |
 | [Agent Loop 主环与终态分离](assets/agent-loop.svg) | 单循环如何推进、如何挂起续接与修复断点，以及为何分离落盘/交付/核验 |
 | [Function Tool 守卫与执行管线](assets/function-tools-pipeline.svg) | 工具调用如何穿过顺序敏感的多道守卫并分流只读并发、单次执行与拦截回填 |
 | [提示词分层与 KV-Cache 三级防线](assets/prompt-context-kvcache.svg) | 模块化提示词如何拼装进锁定前缀区，以及上下文膨胀时三级泄压阀如何逐级接管 |
-| [知识一致水位线与双版本记忆](assets/knowledge-memory-pipeline.svg) | 多存储知识如何凭单一发布水位线保一致，异步记忆如何靠双版本乐观锁防覆盖 |
-| [外部能力扩展与多 Agent 边界](assets/extensibility-protocols.svg) | 多源 Skill 快照、MCP 接入、A2A/多 Agent 取舍与核心唯一模型账本如何协作 |
+| [知识一致水位线与双版本记忆](assets/knowledge-memory-pipeline.svg) | 多存储知识如何凭单一发布水位线保一致，异步记忆如何靠双版本乐观锁与指纹抑制防覆盖 |
+| [外部能力扩展与多 Agent 边界](assets/extensibility-protocols.svg) | 多源 Skill 快照、MCP 接入、A2A/多 Agent 三态取舍如何统一收口至核心控制面 |
 | [原位文件安全、写租约与撤销链](assets/workspace-io-lease-undo.svg) | 无系统沙箱下如何安全写入本地文件夹、按生命周期释放租约并做断层感知撤销 |
-| [量化评测平台隔离闭环](assets/evaluation-platform.svg) | 一核两端纯文件隔离评测如何借 Worktree 对照、内存题库与三层裁决驱动迭代 |
+| [量化评测平台双域隔离架构](assets/evaluation-platform.svg) | 评测域如何与日常主工作台物理隔离，并通过 Worktree 侧挂 A/B 对照与三层裁决迭代 |
 
 ### 制图约定
 

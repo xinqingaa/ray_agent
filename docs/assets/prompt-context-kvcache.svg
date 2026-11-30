@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img">
-  <title>提示词分层与 KV-Cache 三级防线</title>
-  <desc>展示模块化系统提示词如何按能力拼装进入左侧锁死前缀区，以及上下文在右侧动态膨胀时由三级正交泄压阀逐级接管。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1160" width="1680" height="1160" role="img">
+  <title>提示词分层与 KV-Cache 三级容量防线</title>
+  <desc>展示模块化系统提示词如何按能力拼装进入左侧锁死前缀区，以及上下文在右侧动态膨胀时由三条零交叉通道触发三级正交泄压防线。</desc>
   <defs>
     <style>
       .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
-      .title { font-size: 40px; font-weight: 700; fill: #0f172a; }
-      .subtitle { font-size: 19px; fill: #475569; }
-      .zone-title { font-size: 20px; font-weight: 700; fill: #334155; }
-      .node-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .title { font-size: 42px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 20px; fill: #475569; }
+      .zone-title { font-size: 21px; font-weight: 700; fill: #334155; }
+      .node-title { font-size: 23px; font-weight: 700; fill: #0f172a; }
       .node-tag { font-size: 16px; fill: #475569; }
       .edge-label { font-size: 15px; font-weight: 600; fill: #334155; }
-      .legend { font-size: 15px; fill: #475569; }
+      .legend { font-size: 16px; fill: #475569; }
     </style>
     <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
@@ -26,124 +26,127 @@
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="1600" height="1000" fill="#fdfbf7"/>
+  <rect x="0" y="0" width="1680" height="1160" fill="#fdfbf7"/>
 
   <!-- Header -->
-  <path d="M 48 38 Q 430 26 880 36 L 866 86 Q 410 76 55 88 Z" fill="#fef3c7"/>
-  <text x="64" y="74" class="font title">提示词分层与 KV-Cache 三级容量防线</text>
-  <text x="64" y="116" class="font subtitle">按能力模块化拼装提示词锁进缓存前缀，动态尾部按空间、时间、瞬时并发三级泄压</text>
+  <path d="M 48 40 Q 450 28 920 38 L 906 90 Q 430 78 55 92 Z" fill="#fef3c7"/>
+  <text x="64" y="78" class="font title">提示词分层与 KV-Cache 三级容量防线</text>
+  <text x="64" y="122" class="font subtitle">模块化系统提示锁入稳定前缀保缓存，动态尾部按空间、时间、瞬时并发三级泄压</text>
 
   <!-- Band 1: Modular Prompt Assembly -->
-  <rect x="52" y="148" width="1496" height="148" rx="20" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="76" y="182" class="font zone-title">第一层：提示词工程（按运行轮廓与实际能力模块化拼装，通用内核不写个案词）</text>
+  <rect x="52" y="156" width="1576" height="172" rx="22" fill="#fffdf5" stroke="#eab308" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="78" y="194" class="font zone-title">第一层：提示词工程（按运行轮廓与实际能力模块化拼装，通用内核不写个案词）</text>
 
-  <rect x="76" y="198" width="332" height="78" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="242" y="232" text-anchor="middle" class="font node-title">四类运行轮廓定调</text>
-  <text x="242" y="258" text-anchor="middle" class="font node-tag">纯对话 / 互动 / 工作区心智隔离</text>
+  <rect x="78" y="216" width="356" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="256" y="254" text-anchor="middle" class="font node-title">四类运行轮廓定调</text>
+  <text x="256" y="284" text-anchor="middle" class="font node-tag">纯对话 / 互动 / 工作区心智隔离</text>
 
-  <rect x="440" y="198" width="332" height="78" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="606" y="232" text-anchor="middle" class="font node-title">按能力条件拼块</text>
-  <text x="606" y="258" text-anchor="middle" class="font node-tag">未开能力不拼规则 · 附环境实况</text>
+  <rect x="466" y="216" width="356" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="644" y="254" text-anchor="middle" class="font node-title">按能力条件拼块</text>
+  <text x="644" y="284" text-anchor="middle" class="font node-tag">未开能力不拼规则 · 附环境实况</text>
 
-  <rect x="804" y="198" width="332" height="78" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="970" y="232" text-anchor="middle" class="font node-title">计划后缀与防注入声明</text>
-  <text x="970" y="258" text-anchor="middle" class="font node-tag">软提示对齐硬守卫 · 外部材料不可信</text>
+  <rect x="854" y="216" width="356" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="1032" y="254" text-anchor="middle" class="font node-title">计划后缀与防注入声明</text>
+  <text x="1032" y="284" text-anchor="middle" class="font node-tag">软提示对齐硬守卫 · 外部材料不可信</text>
 
-  <rect x="1168" y="198" width="356" height="78" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
-  <text x="1346" y="232" text-anchor="middle" class="font node-title">场景预设独立槽位</text>
-  <text x="1346" y="258" text-anchor="middle" class="font node-tag">领域打法外置 · 保持中英结构同构</text>
+  <rect x="1242" y="216" width="360" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
+  <text x="1422" y="254" text-anchor="middle" class="font node-title">场景预设独立槽位</text>
+  <text x="1422" y="284" text-anchor="middle" class="font node-tag">领域打法外置 · 保持中英结构同构</text>
 
-  <!-- Feed from all 4 Band 1 modules into Left Locked Prefix -->
-  <path d="M 242 276 L 242 326" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
-  <path d="M 1346 276 L 1346 310 L 242 310" fill="none" stroke="#16a34a" stroke-width="2.4"/>
-  <path d="M 606 276 L 606 310" fill="none" stroke="#16a34a" stroke-width="2.4"/>
-  <path d="M 970 276 L 970 310" fill="none" stroke="#16a34a" stroke-width="2.4"/>
+  <!-- Clean non-overlapping convergence into Band 2 Prefix -->
+  <path d="M 1422 304 L 1422 356 L 220 356 L 220 398" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 256 304 L 256 356" fill="none" stroke="#16a34a" stroke-width="2.6"/>
+  <path d="M 644 304 L 644 356" fill="none" stroke="#16a34a" stroke-width="2.6"/>
+  <path d="M 1032 304 L 1032 356" fill="none" stroke="#16a34a" stroke-width="2.6"/>
 
   <!-- Band 2: Context Window Memory Strip -->
-  <rect x="52" y="336" width="1496" height="238" rx="22" fill="#ffffff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="76" y="370" class="font zone-title">第二层：请求上下文窗口结构（左侧字节锁死护缓存，右侧随轮次演进）</text>
+  <rect x="52" y="408" width="1576" height="264" rx="22" fill="#ffffff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="78" y="446" class="font zone-title">第二层：请求上下文窗口结构（左侧字节锁死护缓存，右侧随轮次演进）</text>
 
   <!-- Locked Prefix -->
-  <rect x="76" y="388" width="760" height="164" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.8"/>
-  <text x="102" y="422" class="font zone-title" fill="#166534">KV-Cache 锁死前缀区（全程保持字节不变）</text>
+  <rect x="78" y="468" width="796" height="178" rx="18" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.8"/>
+  <text x="104" y="504" class="font zone-title" fill="#166534">KV-Cache 锁死前缀区（全程保持字节不变）</text>
 
-  <rect x="98" y="442" width="224" height="90" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
-  <text x="210" y="482" text-anchor="middle" class="font node-title">模块化系统提示</text>
-  <text x="210" y="510" text-anchor="middle" class="font node-tag">含激活场景预设</text>
+  <rect x="102" y="526" width="234" height="98" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+  <text x="219" y="570" text-anchor="middle" class="font node-title">模块化系统提示</text>
+  <text x="219" y="600" text-anchor="middle" class="font node-tag">含激活场景预设</text>
 
-  <rect x="344" y="442" width="224" height="90" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
-  <text x="456" y="482" text-anchor="middle" class="font node-title">工作区冻结背景</text>
-  <text x="456" y="510" text-anchor="middle" class="font node-tag">记忆与初始召回</text>
+  <rect x="358" y="526" width="234" height="98" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+  <text x="475" y="570" text-anchor="middle" class="font node-title">工作区冻结背景</text>
+  <text x="475" y="600" text-anchor="middle" class="font node-tag">记忆与初始召回</text>
 
-  <rect x="590" y="442" width="224" height="90" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
-  <text x="702" y="482" text-anchor="middle" class="font node-title">静态序技能目录</text>
-  <text x="702" y="510" text-anchor="middle" class="font node-tag">超限转按需索引</text>
+  <rect x="614" y="526" width="236" height="98" rx="14" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+  <text x="732" y="570" text-anchor="middle" class="font node-title">静态序技能目录</text>
+  <text x="732" y="600" text-anchor="middle" class="font node-tag">超限转按需索引</text>
 
   <!-- Filter Gate -->
-  <rect x="854" y="396" width="124" height="148" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.4"/>
-  <text x="916" y="454" text-anchor="middle" class="font node-title">轮前单向</text>
-  <text x="916" y="484" text-anchor="middle" class="font node-title">剔除闸口</text>
-  <text x="916" y="516" text-anchor="middle" class="font node-tag">撤回不改前缀</text>
+  <rect x="896" y="476" width="132" height="162" rx="16" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
+  <text x="962" y="538" text-anchor="middle" class="font node-title">轮前单向</text>
+  <text x="962" y="568" text-anchor="middle" class="font node-title">剔除闸口</text>
+  <text x="962" y="604" text-anchor="middle" class="font node-tag">撤回不改前缀</text>
 
   <!-- Dynamic Tail -->
-  <rect x="996" y="388" width="526" height="164" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
-  <text x="1022" y="422" class="font zone-title" fill="#92400e">动态生长尾部（轮次演进与泄压主战场）</text>
+  <rect x="1050" y="468" width="552" height="178" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <text x="1078" y="504" class="font zone-title" fill="#92400e">动态生长尾部（轮次演进与泄压主战场）</text>
 
-  <rect x="1020" y="442" width="232" height="90" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
-  <text x="1136" y="482" text-anchor="middle" class="font node-title">历史轮次与回执</text>
-  <text x="1136" y="510" text-anchor="middle" class="font node-tag">工作记忆主增量</text>
+  <rect x="1076" y="526" width="244" height="98" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+  <text x="1198" y="570" text-anchor="middle" class="font node-title">历史轮次与回执</text>
+  <text x="1198" y="600" text-anchor="middle" class="font node-tag">工作记忆主增量</text>
 
-  <rect x="1272" y="442" width="226" height="90" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
-  <text x="1385" y="482" text-anchor="middle" class="font node-title">活动技能与新输入</text>
-  <text x="1385" y="510" text-anchor="middle" class="font node-tag">追问与末期提醒</text>
+  <rect x="1338" y="526" width="240" height="98" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+  <text x="1458" y="570" text-anchor="middle" class="font node-title">活动技能与新输入</text>
+  <text x="1458" y="600" text-anchor="middle" class="font node-tag">追问与末期提醒</text>
 
-  <path d="M 836 470 L 848 470" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
-  <path d="M 978 470 L 990 470" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <path d="M 874 557 L 888 557" fill="none" stroke="#16a34a" stroke-width="3" marker-end="url(#arr-green)"/>
+  <path d="M 1028 557 L 1042 557" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
 
-  <!-- Band 3: Three Orthogonal Pressure-Relief Valves -->
-  <rect x="52" y="624" width="1496" height="296" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
-  <text x="76" y="660" class="font zone-title">第三层：三级容量泄压防线（针对三种正交膨胀来源逐级接管）</text>
+  <!-- Band 3: Three Orthogonal Pressure-Relief Valves (generous 128px routing gutter above!) -->
+  <rect x="52" y="796" width="1576" height="292" rx="22" fill="#f8fbff" stroke="#60a5fa" stroke-width="2" stroke-dasharray="8,6"/>
+  <text x="78" y="832" class="font zone-title">第三层：三级容量泄压防线</text>
 
   <!-- Valve 1 -->
-  <rect x="84" y="684" width="440" height="206" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
-  <rect x="112" y="704" width="132" height="32" rx="10" fill="#dbeafe"/>
-  <text x="178" y="725" text-anchor="middle" class="font edge-label" fill="#1e40af">第一道 · 空间型</text>
-  <text x="112" y="772" class="font node-title">单条巨型输出落盘整形</text>
-  <text x="112" y="808" class="font node-tag">完整正文旁路存盘 · 留头尾关键报错</text>
-  <text x="112" y="848" class="font node-tag">防止大日志或大文件一次撑爆窗口</text>
+  <rect x="84" y="858" width="466" height="202" rx="18" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <rect x="112" y="878" width="136" height="32" rx="10" fill="#dbeafe"/>
+  <text x="180" y="899" text-anchor="middle" class="font edge-label" fill="#1e40af">第一道 · 空间型</text>
+  <text x="112" y="948" class="font node-title">单条巨型输出落盘整形</text>
+  <text x="112" y="986" class="font node-tag">完整正文旁路存盘 · 留头尾关键报错</text>
+  <text x="112" y="1022" class="font node-tag">防止大日志或大文件一次撑爆窗口</text>
 
   <!-- Valve 2 -->
-  <rect x="580" y="684" width="440" height="206" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
-  <rect x="608" y="704" width="132" height="32" rx="10" fill="#fef3c7"/>
-  <text x="674" y="725" text-anchor="middle" class="font edge-label" fill="#92400e">第二道 · 时间型</text>
-  <text x="608" y="772" class="font node-title">轮次边界摘要与旧图退像素</text>
-  <text x="608" y="808" class="font node-tag">已读旧图降格 · 钉住计划与最近原文</text>
-  <text x="608" y="848" class="font node-tag">高压越线时跳过最小净收益门槛</text>
+  <rect x="606" y="858" width="466" height="202" rx="18" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <rect x="634" y="878" width="136" height="32" rx="10" fill="#fef3c7"/>
+  <text x="702" y="899" text-anchor="middle" class="font edge-label" fill="#92400e">第二道 · 时间型</text>
+  <text x="634" y="948" class="font node-title">轮次边界摘要与旧图退像素</text>
+  <text x="634" y="986" class="font node-tag">已读旧图降格 · 钉住计划与最近原文</text>
+  <text x="634" y="1022" class="font node-tag">高压越线时跳过最小净收益门槛</text>
 
   <!-- Valve 3 -->
-  <rect x="1076" y="684" width="440" height="206" rx="18" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
-  <rect x="1104" y="704" width="132" height="32" rx="10" fill="#fee2e2"/>
-  <text x="1170" y="725" text-anchor="middle" class="font edge-label" fill="#991b1b">第三道 · 并发型</text>
-  <text x="1104" y="772" class="font node-title">当前轮两阶段比例折叠</text>
-  <text x="1104" y="808" class="font node-tag">先按预算均摊瘦身 · 再激进压至底线</text>
-  <text x="1104" y="848" class="font node-tag">兜底同轮密集并发读与上游超长报错</text>
+  <rect x="1128" y="858" width="468" height="202" rx="18" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <rect x="1156" y="878" width="136" height="32" rx="10" fill="#fee2e2"/>
+  <text x="1224" y="899" text-anchor="middle" class="font edge-label" fill="#991b1b">第三道 · 并发型</text>
+  <text x="1156" y="948" class="font node-title">当前轮两阶段比例折叠</text>
+  <text x="1156" y="986" class="font node-tag">先按预算均摊瘦身 · 再激进压至底线</text>
+  <text x="1156" y="1022" class="font node-tag">兜底同轮密集并发读与上游超长报错</text>
 
   <!-- Progressive Valve Arrows -->
-  <path d="M 524 787 L 572 787" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
-  <path d="M 1020 787 L 1068 787" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arr-red)"/>
+  <path d="M 550 959 L 598 959" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <path d="M 1072 959 L 1120 959" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arr-red)"/>
 
-  <!-- Staggered non-overlapping lanes from Dynamic Zone down to 3 Valves -->
-  <path d="M 1259 552 L 1259 586 L 304 586 L 304 676" fill="none" stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
-  <path d="M 1136 552 L 1136 600 L 800 600 L 800 676" fill="none" stroke="#ea580c" stroke-width="2.8" marker-end="url(#arr-orange)"/>
-  <path d="M 1385 552 L 1385 614 L 1296 614 L 1296 676" fill="none" stroke="#dc2626" stroke-width="2.8" marker-end="url(#arr-red)"/>
+  <!-- MATHEMATICALLY ZERO-CROSSING monotonic lanes from Dynamic Tail (left->mid->right) to Valves (left->mid->right) -->
+  <!-- Leftmost port x=1120 -> top lane y=706 -> Valve 1 (x=420, strictly right of zone title) -->
+  <path d="M 1120 646 L 1120 706 L 420 706 L 420 850" fill="none" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+  <!-- Middle port x=1280 -> mid lane y=736 -> Valve 2 (x=839) -->
+  <path d="M 1280 646 L 1280 736 L 839 736 L 839 850" fill="none" stroke="#ea580c" stroke-width="3" marker-end="url(#arr-orange)"/>
+  <!-- Rightmost port x=1458 -> bottom lane y=766 -> Valve 3 (x=1362) -->
+  <path d="M 1458 646 L 1458 766 L 1362 766 L 1362 850" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arr-red)"/>
 
   <!-- Footer Legend -->
-  <line x1="64" y1="960" x2="104" y2="960" stroke="#16a34a" stroke-width="3"/>
-  <text x="114" y="965" class="font legend">模块化提示拼入与稳定前缀</text>
-  <line x1="340" y1="960" x2="380" y2="960" stroke="#2563eb" stroke-width="3"/>
-  <text x="390" y="965" class="font legend">单条巨型输出整形</text>
-  <line x1="570" y1="960" x2="610" y2="960" stroke="#ea580c" stroke-width="3"/>
-  <text x="620" y="965" class="font legend">动态生长与轮间摘要</text>
-  <line x1="820" y1="960" x2="860" y2="960" stroke="#dc2626" stroke-width="3"/>
-  <text x="870" y="965" class="font legend">瞬时并发极压兜底</text>
+  <line x1="64" y1="1124" x2="104" y2="1124" stroke="#16a34a" stroke-width="3"/>
+  <text x="114" y="1129" class="font legend">模块化提示拼入与稳定前缀</text>
+  <line x1="350" y1="1124" x2="390" y2="1124" stroke="#2563eb" stroke-width="3"/>
+  <text x="400" y="1129" class="font legend">单条巨型输出整形</text>
+  <line x1="590" y1="1124" x2="630" y2="1124" stroke="#ea580c" stroke-width="3"/>
+  <text x="640" y="1129" class="font legend">动态生长与轮间摘要</text>
+  <line x1="850" y1="1124" x2="890" y2="1124" stroke="#dc2626" stroke-width="3"/>
+  <text x="900" y="1129" class="font legend">瞬时并发极压兜底</text>
 </svg>

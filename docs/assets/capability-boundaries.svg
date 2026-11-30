@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 940" width="1640" height="940" role="img">
+  <title>RayAgent 核心能力全景与明确边界</title>
+  <desc>清晰划分 RayAgent 擅长的核心任务场景、四道安全可控兜底机制，以及主动克制不做或当前明确的非目标边界。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .title { font-size: 42px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 20px; fill: #475569; }
+      .zone-title { font-size: 22px; font-weight: 700; fill: #334155; }
+      .node-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .node-tag { font-size: 16px; fill: #475569; }
+      .badge { font-size: 15px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1640" height="940" fill="#fdfbf7"/>
+
+  <!-- Header -->
+  <path d="M 48 40 Q 450 28 920 38 L 906 90 Q 430 78 55 92 Z" fill="#fef3c7"/>
+  <text x="64" y="78" class="font title">RayAgent：核心能力全景与明确边界</text>
+  <text x="64" y="122" class="font subtitle">专注本地复杂任务闭环交付——把能做深的事做稳，对不做的边界保持透明克制</text>
+
+  <!-- Column 1: Core Capabilities (What it excels at) -->
+  <rect x="52" y="158" width="540" height="726" rx="22" fill="#f7fcf8" stroke="#16a34a" stroke-width="2.2" stroke-dasharray="8,6"/>
+  <rect x="78" y="182" width="128" height="34" rx="10" fill="#dcfce7"/>
+  <text x="142" y="204" text-anchor="middle" class="font badge" fill="#166534">核心能力区</text>
+  <text x="220" y="206" class="font zone-title">能直接替你做成什么</text>
+
+  <rect x="80" y="236" width="484" height="106" rx="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="108" y="278" class="font node-title">本地办公成品交付</text>
+  <text x="108" y="312" class="font node-tag">脏 Excel 清洗与公式核验 · 母版 PPT 改造 · 多源简报</text>
+
+  <rect x="80" y="362" width="484" height="106" rx="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="108" y="404" class="font node-title">多文档研究与页码溯源</text>
+  <text x="108" y="438" class="font node-tag">电子与扫描 PDF / Word / 表格混合检索 · 可跳转引用</text>
+
+  <rect x="80" y="488" width="484" height="106" rx="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="108" y="530" class="font node-title">互动网页与轻工具构建</text>
+  <text x="108" y="564" class="font node-tag">单文件 HTML / 看板 / 回环轻服务 · 应用内安全预览</text>
+
+  <rect x="80" y="614" width="484" height="106" rx="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="108" y="656" class="font node-title">专项陪伴与高隐私对话</text>
+  <text x="108" y="690" class="font node-tag">结构化模拟面试 · 纯对话默认零工具且不写长期记忆</text>
+
+  <rect x="80" y="740" width="484" height="114" rx="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="108" y="784" class="font node-title">开放技能扩展与量化评测</text>
+  <text x="108" y="818" class="font node-tag">多源 Skill 快照 · MCP 接入 · 隔离 A/B 回归评测台</text>
+
+  <!-- Column 2: Safety & Control Guarantees -->
+  <rect x="626" y="158" width="486" height="726" rx="22" fill="#f8fbff" stroke="#2563eb" stroke-width="2.2" stroke-dasharray="8,6"/>
+  <rect x="652" y="182" width="128" height="34" rx="10" fill="#dbeafe"/>
+  <text x="716" y="204" text-anchor="middle" class="font badge" fill="#1e40af">可控保障区</text>
+  <text x="794" y="206" class="font zone-title">凭什么敢放心放手</text>
+
+  <rect x="654" y="236" width="430" height="136" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+  <text x="682" y="286" class="font node-title">原位保留 · 改错可撤销</text>
+  <text x="682" y="324" class="font node-tag">写前内容去重留底 · 按运行折叠回退</text>
+  <text x="682" y="352" class="font node-tag">发现外部软件手改立即暂停防覆盖</text>
+
+  <rect x="654" y="396" width="430" height="136" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+  <text x="682" y="446" class="font node-title">只读规划 · 审批挂起</text>
+  <text x="682" y="484" class="font node-tag">计划模式硬拦截一切写入与命令</text>
+  <text x="682" y="512" class="font node-tag">高风险与外部工具默认挂起待人工确认</text>
+
+  <rect x="654" y="556" width="430" height="136" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+  <text x="682" y="606" class="font node-title">防逃逸读写 · 静态命令审</text>
+  <text x="682" y="644" class="font node-tag">原生选择器授权 · 逐级禁软链打开</text>
+  <text x="682" y="672" class="font node-tag">阻断工作区环境污染与外部目录越界写</text>
+
+  <rect x="654" y="716" width="430" height="138" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+  <text x="682" y="766" class="font node-title">终态、交付与核验分离</text>
+  <text x="682" y="804" class="font node-tag">不把对话结束等同于业务做对</text>
+  <text x="682" y="832" class="font node-tag">成果经显式布尔校验且绑定内容指纹</text>
+
+  <!-- Column 3: Explicit Non-Goals & Honest Boundaries -->
+  <rect x="1146" y="158" width="442" height="726" rx="22" fill="#fffdf5" stroke="#d97706" stroke-width="2.2" stroke-dasharray="8,6"/>
+  <rect x="1172" y="182" width="128" height="34" rx="10" fill="#fef3c7"/>
+  <text x="1236" y="204" text-anchor="middle" class="font badge" fill="#92400e">明确边界区</text>
+  <text x="1314" y="206" class="font zone-title">主动克制与现行边界</text>
+
+  <rect x="1174" y="236" width="386" height="136" rx="16" fill="#ffffff" stroke="#d97706" stroke-width="2.2"/>
+  <text x="1202" y="286" class="font node-title">不做云端托管与容器沙箱</text>
+  <text x="1202" y="324" class="font node-tag">数据全留本机，零上传同步成本</text>
+  <text x="1202" y="352" class="font node-tag">换取对本机权限边界的精细治理</text>
+
+  <rect x="1174" y="396" width="386" height="136" rx="16" fill="#ffffff" stroke="#d97706" stroke-width="2.2"/>
+  <text x="1202" y="446" class="font node-title">暂不铺开重型多 Agent</text>
+  <text x="1202" y="484" class="font node-tag">单人桌面任务单循环保真度更高</text>
+  <text x="1202" y="512" class="font node-tag">A2A 仅保留轻协议扩展留口</text>
+
+  <rect x="1174" y="556" width="386" height="136" rx="16" fill="#fef2f2" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="1202" y="606" class="font node-title" fill="#991b1b">非操作系统内核级沙箱</text>
+  <text x="1202" y="644" class="font node-tag">本地命令沿当前系统用户权限运行</text>
+  <text x="1202" y="672" class="font node-tag">可随时关闭执行开关 · 脚本仅留观测</text>
+
+  <rect x="1174" y="716" width="386" height="138" rx="16" fill="#ffffff" stroke="#94a3b8" stroke-width="2.2"/>
+  <text x="1202" y="766" class="font node-title">当前平台与发版阶段边界</text>
+  <text x="1202" y="804" class="font node-tag">当前聚焦 Apple Silicon macOS</text>
+  <text x="1202" y="832" class="font node-tag">公证签名、自动更新与跨端留待后续</text>
+</svg>

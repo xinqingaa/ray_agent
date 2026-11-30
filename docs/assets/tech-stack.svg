@@ -1,0 +1,274 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 980" width="1600" height="980" role="img">
+  <title>RayAgent 技术栈分层清单</title>
+  <desc>按前端/桌面端、本机核心服务端、本地存储与检索、受管执行运行时及开发构建链五大清单分组展示 RayAgent 完整技术栈，并标注开箱内置与按需下载边界。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'PingFang SC', 'SF Pro Display', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+      .mono { font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', monospace; }
+      .h1 { font-size: 38px; font-weight: 800; fill: #0f172a; letter-spacing: -0.5px; }
+      .sub { font-size: 18px; fill: #475569; }
+      .sec-title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .sec-en { font-size: 13px; font-weight: 600; fill: #64748b; letter-spacing: 0.8px; }
+      .row-label { font-size: 16px; font-weight: 700; fill: #1e293b; }
+      .row-desc { font-size: 14px; fill: #64748b; }
+      .chip-text { font-size: 14px; font-weight: 600; }
+      .badge-text { font-size: 13px; font-weight: 700; }
+      .foot-title { font-size: 17px; font-weight: 700; fill: #334155; }
+    </style>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.05"/>
+    </filter>
+    <linearGradient id="header-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="50%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Clean Alabaster Architectural Canvas -->
+  <rect x="0" y="0" width="1600" height="980" fill="#f8fafc"/>
+  <!-- Top crisp 6px accent stripe -->
+  <rect x="0" y="0" width="1600" height="6" fill="url(#header-bar)"/>
+
+  <!-- Header Area -->
+  <text x="56" y="68" class="font h1">RayAgent 技术栈拆解清单</text>
+  <text x="56" y="102" class="font sub">按工程分层组织 · 终端发布包内置冻结核心与独立 Python / Node 运行时，用户零预装开箱即用</text>
+
+  <!-- Top-Right Delivery Legend Pills -->
+  <rect x="1062" y="42" width="144" height="34" rx="17" fill="#dcfce7" stroke="#86efac" stroke-width="1.2"/>
+  <circle cx="1082" cy="59" r="5" fill="#16a34a"/>
+  <text x="1096" y="64" class="font badge-text" fill="#166534">随包开箱内置</text>
+
+  <rect x="1220" y="42" width="152" height="34" rx="17" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+  <circle cx="1240" cy="59" r="5" fill="#2563eb"/>
+  <text x="1254" y="64" class="font badge-text" fill="#1e40af">应用内按需下载</text>
+
+  <rect x="1386" y="42" width="158" height="34" rx="17" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <circle cx="1406" cy="59" r="5" fill="#d97706"/>
+  <text x="1420" y="64" class="font badge-text" fill="#92400e">仅源码开发期</text>
+
+  <!-- ==================== ROW 1 (2 Cards) ==================== -->
+
+  <!-- CARD 1: Desktop & Frontend -->
+  <g filter="url(#card-shadow)">
+    <rect x="56" y="132" width="726" height="328" rx="20" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  </g>
+  <!-- Left color accent -->
+  <rect x="56" y="156" width="6" height="44" rx="3" fill="#2563eb"/>
+  <!-- Minimal Window Icon -->
+  <rect x="82" y="158" width="38" height="36" rx="9" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+  <line x1="82" y1="170" x2="120" y2="170" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="91" cy="164" r="2" fill="#3b82f6"/>
+  <circle cx="98" cy="164" r="2" fill="#3b82f6"/>
+  <text x="134" y="176" class="font sec-title">前端与桌面端</text>
+  <text x="134" y="196" class="mono sec-en">DESKTOP HOST &amp; SHARED UI</text>
+  <rect x="652" y="158" width="104" height="28" rx="14" fill="#dcfce7"/>
+  <text x="704" y="177" text-anchor="middle" class="font badge-text" fill="#166534">开箱内置</text>
+
+  <line x1="82" y1="216" x2="756" y2="216" stroke="#f1f5f9" stroke-width="1.5"/>
+
+  <!-- Item 1.1 -->
+  <text x="84" y="248" class="font row-label">桌面宿主</text>
+  <rect x="196" y="226" width="94" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="243" y="246" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">Tauri 2</text>
+  <rect x="300" y="226" width="66" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="333" y="246" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">Rust</text>
+  <text x="196" y="278" class="font row-desc">窗口生命周期 · 系统原生文件夹选择器授权 · 子进程托管</text>
+
+  <!-- Item 1.2 -->
+  <text x="84" y="324" class="font row-label">共享界面</text>
+  <rect x="196" y="302" width="96" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="244" y="322" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">React 19</text>
+  <rect x="302" y="302" width="118" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="361" y="322" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">TypeScript</text>
+  <rect x="430" y="302" width="66" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="463" y="322" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">Vite</text>
+  <rect x="506" y="302" width="132" height="30" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="572" y="322" text-anchor="middle" class="mono chip-text" fill="#1d4ed8">Tailwind CSS</text>
+  <text x="196" y="354" class="font row-desc">工作台对话 · 统一文档/图片预览 · 可视化配置与开发者评测视图</text>
+
+  <!-- Item 1.3 -->
+  <text x="84" y="400" class="font row-label">状态通信</text>
+  <rect x="196" y="378" width="122" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="257" y="398" text-anchor="middle" class="mono chip-text" fill="#334155">HTTP + SSE</text>
+  <rect x="328" y="378" width="114" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="385" y="398" text-anchor="middle" class="mono chip-text" fill="#334155">Tauri IPC</text>
+  <text x="196" y="430" class="font row-desc">单一事实事件投影 · 断线按序号补读 · 界面无本地磁盘路径权</text>
+
+  <!-- CARD 2: Local Core / Backend Service -->
+  <g filter="url(#card-shadow)">
+    <rect x="818" y="132" width="726" height="328" rx="20" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  </g>
+  <rect x="818" y="156" width="6" height="44" rx="3" fill="#0d9488"/>
+  <!-- Minimal Server Icon -->
+  <rect x="844" y="158" width="38" height="36" rx="9" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.5"/>
+  <line x1="853" y1="170" x2="873" y2="170" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="853" y1="181" x2="873" y2="181" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="896" y="176" class="font sec-title">本机服务端（冻结核心）</text>
+  <text x="896" y="196" class="mono sec-en">LOCAL CORE SERVICE · RAYAGENT-CORE</text>
+  <rect x="1414" y="158" width="104" height="28" rx="14" fill="#dcfce7"/>
+  <text x="1466" y="177" text-anchor="middle" class="font badge-text" fill="#166534">开箱内置</text>
+
+  <line x1="844" y1="216" x2="1518" y2="216" stroke="#f1f5f9" stroke-width="1.5"/>
+
+  <!-- Item 2.1 -->
+  <text x="846" y="248" class="font row-label">服务框架</text>
+  <rect x="958" y="226" width="118" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1017" y="246" text-anchor="middle" class="mono chip-text" fill="#0f766e">Python 3.12</text>
+  <rect x="1086" y="226" width="94" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1133" y="246" text-anchor="middle" class="mono chip-text" fill="#0f766e">FastAPI</text>
+  <rect x="1190" y="226" width="90" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1235" y="246" text-anchor="middle" class="mono chip-text" fill="#0f766e">asyncio</text>
+  <rect x="1290" y="226" width="124" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1352" y="246" text-anchor="middle" class="mono chip-text" fill="#0f766e">PyInstaller</text>
+  <text x="958" y="278" class="font row-desc">单实例回环监听 · 独立冻结二进制随包运行 · 零系统 Python 依赖</text>
+
+  <!-- Item 2.2 -->
+  <text x="846" y="324" class="font row-label">模型与协议</text>
+  <rect x="958" y="302" width="114" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1015" y="322" text-anchor="middle" class="mono chip-text" fill="#0f766e">OpenAI SDK</text>
+  <rect x="1082" y="302" width="94" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1129" y="322" text-anchor="middle" class="mono chip-text" fill="#0f766e">MCP SDK</text>
+  <rect x="1186" y="302" width="94" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1233" y="322" text-anchor="middle" class="mono chip-text" fill="#0f766e">A2A SDK</text>
+  <rect x="1290" y="302" width="76" height="30" rx="8" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <text x="1328" y="322" text-anchor="middle" class="mono chip-text" fill="#0f766e">httpx</text>
+  <text x="958" y="354" class="font row-desc">Responses / Chat 双协议 · 抗透明代理防 SSRF 抓取 · 核心唯一目录</text>
+
+  <!-- Item 2.3 -->
+  <text x="846" y="400" class="font row-label">契约与编排</text>
+  <rect x="958" y="378" width="106" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="1011" y="398" text-anchor="middle" class="mono chip-text" fill="#334155">Pydantic</text>
+  <rect x="1074" y="378" width="100" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="1124" y="398" text-anchor="middle" class="mono chip-text" fill="#334155">OpenAPI</text>
+  <rect x="1184" y="378" width="128" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="1248" y="398" text-anchor="middle" class="mono chip-text" fill="#334155">JSON Schema</text>
+  <text x="958" y="430" class="font row-desc">单循环状态机 · 工具守卫管线 · 一核两端纯文件隔离评测编排</text>
+
+  <!-- ==================== ROW 2 (2 Cards) ==================== -->
+
+  <!-- CARD 3: Local Storage & Retrieval -->
+  <g filter="url(#card-shadow)">
+    <rect x="56" y="492" width="726" height="328" rx="20" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  </g>
+  <rect x="56" y="516" width="6" height="44" rx="3" fill="#16a34a"/>
+  <!-- Minimal DB Icon -->
+  <rect x="82" y="518" width="38" height="36" rx="9" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+  <ellipse cx="101" cy="529" rx="10" ry="4" fill="none" stroke="#15803d" stroke-width="1.8"/>
+  <path d="M 91 529 V 543 A 10 4 0 0 0 111 543 V 529" fill="none" stroke="#15803d" stroke-width="1.8"/>
+  <text x="134" y="536" class="font sec-title">本地存储与检索底座</text>
+  <text x="134" y="556" class="mono sec-en">LOCAL STORAGE &amp; HYBRID RETRIEVAL</text>
+  <rect x="596" y="518" width="160" height="28" rx="14" fill="#e0f2fe"/>
+  <text x="676" y="537" text-anchor="middle" class="font badge-text" fill="#0369a1">引擎内置 · 模型按需</text>
+
+  <line x1="82" y1="576" x2="756" y2="576" stroke="#f1f5f9" stroke-width="1.5"/>
+
+  <!-- Item 3.1 -->
+  <text x="84" y="608" class="font row-label">事务与全文</text>
+  <rect x="196" y="586" width="122" height="30" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2"/>
+  <text x="257" y="606" text-anchor="middle" class="mono chip-text" fill="#166534">SQLite WAL</text>
+  <rect x="328" y="586" width="68" height="30" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2"/>
+  <text x="362" y="606" text-anchor="middle" class="mono chip-text" fill="#166534">FTS5</text>
+  <rect x="406" y="586" width="118" height="30" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2"/>
+  <text x="465" y="606" text-anchor="middle" class="mono chip-text" fill="#166534">SQLAlchemy</text>
+  <rect x="534" y="586" width="94" height="30" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2"/>
+  <text x="581" y="606" text-anchor="middle" class="mono chip-text" fill="#166534">Alembic</text>
+  <text x="196" y="638" class="font row-desc">单写多读取消安全收尾 · 写租约与撤销账本 · 升级前在线热备份</text>
+
+  <!-- Item 3.2 -->
+  <text x="84" y="684" class="font row-label">向量与 OCR</text>
+  <rect x="196" y="662" width="96" height="30" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2"/>
+  <text x="244" y="682" text-anchor="middle" class="mono chip-text" fill="#166534">LanceDB</text>
+  <rect x="302" y="662" width="144" height="30" rx="8" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="374" y="682" text-anchor="middle" class="mono chip-text" fill="#1e40af">ONNX E5 (按需)</text>
+  <rect x="456" y="662" width="150" height="30" rx="8" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="531" y="682" text-anchor="middle" class="mono chip-text" fill="#1e40af">RapidOCR (按需)</text>
+  <text x="196" y="714" class="font row-desc">固定表版本与发布水位线对齐 · 混合 PDF 电子层先亮 + 渐进 OCR</text>
+
+  <!-- Item 3.3 -->
+  <text x="84" y="760" class="font row-label">文件空间</text>
+  <rect x="196" y="738" width="134" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="263" y="758" text-anchor="middle" class="font chip-text" fill="#334155">内容寻址备份</text>
+  <rect x="340" y="738" width="134" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="407" y="758" text-anchor="middle" class="font chip-text" fill="#334155">不可变快照库</text>
+  <rect x="484" y="738" width="132" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="550" y="758" text-anchor="middle" class="mono chip-text" fill="#334155">evaluation/</text>
+  <text x="196" y="790" class="font row-desc">工作区文件留原地 · 备份与技能快照归数据根 · 评测纯文件零锁隔离</text>
+
+  <!-- CARD 4: Managed Runtime & Offline Capabilities -->
+  <g filter="url(#card-shadow)">
+    <rect x="818" y="492" width="726" height="328" rx="20" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  </g>
+  <rect x="818" y="516" width="6" height="44" rx="3" fill="#7c3aed"/>
+  <!-- Minimal Terminal/Gear Icon -->
+  <rect x="844" y="518" width="38" height="36" rx="9" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.5"/>
+  <path d="M 853 531 L 860 536 L 853 541 M 863 541 L 872 541" fill="none" stroke="#6d28d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="896" y="536" class="font sec-title">受管执行与离线运行时</text>
+  <text x="896" y="556" class="mono sec-en">BUNDLED RUNTIMES &amp; SUPERVISED TOOLS</text>
+  <rect x="1352" y="518" width="166" height="28" rx="14" fill="#dcfce7"/>
+  <text x="1435" y="537" text-anchor="middle" class="font badge-text" fill="#166534">内置运行时 · 零预装</text>
+
+  <line x1="844" y1="576" x2="1518" y2="576" stroke="#f1f5f9" stroke-width="1.5"/>
+
+  <!-- Item 4.1 -->
+  <text x="846" y="608" class="font row-label">内置脚本</text>
+  <rect x="958" y="586" width="132" height="30" rx="8" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.2"/>
+  <text x="1024" y="606" text-anchor="middle" class="mono chip-text" fill="#6d28d9">CPython 3.12</text>
+  <rect x="1100" y="586" width="70" height="30" rx="8" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.2"/>
+  <text x="1135" y="606" text-anchor="middle" class="mono chip-text" fill="#6d28d9">Node</text>
+  <rect x="1180" y="586" width="292" height="30" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.2"/>
+  <text x="1326" y="606" text-anchor="middle" class="mono chip-text" fill="#166534">openpyxl / pptx / docx / pypdf</text>
+  <text x="958" y="638" class="font row-desc">只读归档随包分发 · 首次使用时校验 SHA-256 原子展开，无需本机环境</text>
+
+  <!-- Item 4.2 -->
+  <text x="846" y="684" class="font row-label">进程与预览</text>
+  <rect x="958" y="662" width="158" height="30" rx="8" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.2"/>
+  <text x="1037" y="682" text-anchor="middle" class="font chip-text" fill="#6d28d9">脱离式 Supervisor</text>
+  <rect x="1126" y="662" width="144" height="30" rx="8" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.2"/>
+  <text x="1198" y="682" text-anchor="middle" class="font chip-text" fill="#6d28d9">回环静态预览服</text>
+  <rect x="1280" y="662" width="114" height="30" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="1337" y="682" text-anchor="middle" class="mono chip-text" fill="#334155">CSP + ZIP</text>
+  <text x="958" y="714" class="font row-desc">独立会话组整树回收防孤儿进程 · 高熵挂载前缀隔离静态 HTML 与轻服务</text>
+
+  <!-- Item 4.3 -->
+  <text x="846" y="760" class="font row-label">浏览器语音</text>
+  <rect x="958" y="738" width="248" height="30" rx="8" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="1082" y="758" text-anchor="middle" class="mono chip-text" fill="#1e40af">Playwright Chromium (按需)</text>
+  <rect x="1216" y="738" width="124" height="30" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.2"/>
+  <text x="1278" y="758" text-anchor="middle" class="mono chip-text" fill="#166534">whisper.cpp</text>
+  <rect x="1350" y="738" width="166" height="30" rx="8" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="1433" y="758" text-anchor="middle" class="mono chip-text" fill="#1e40af">Whisper 模型 (按需)</text>
+  <text x="958" y="790" class="font row-desc">按工作区隔离浏览器资料 · Apple Silicon 本地离线语音与云端转写统一门禁</text>
+
+  <!-- ==================== BOTTOM BAR: Dev & Build Toolchain ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="56" y="850" width="1488" height="86" rx="18" fill="#ffffff" stroke="#fde68a" stroke-width="1.6"/>
+  </g>
+  <rect x="56" y="866" width="6" height="54" rx="3" fill="#d97706"/>
+  <text x="84" y="888" class="font foot-title">开发、构建与测试工具链</text>
+  <text x="84" y="914" class="font row-desc">仅源码开发与打包期使用，终端用户无需安装</text>
+
+  <rect x="410" y="878" width="54" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="437" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">uv</text>
+
+  <rect x="476" y="878" width="146" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="549" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">Node 22 / pnpm</text>
+
+  <rect x="634" y="878" width="148" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="708" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">Rust Toolchain</text>
+
+  <rect x="794" y="878" width="176" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="882" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">Xcode CLT / CMake</text>
+
+  <rect x="982" y="878" width="84" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="1024" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">pytest</text>
+
+  <rect x="1078" y="878" width="114" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="1135" y="898" text-anchor="middle" class="mono chip-text" fill="#92400e">cargo test</text>
+
+  <rect x="1204" y="878" width="144" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="1276" y="898" text-anchor="middle" class="font chip-text" fill="#92400e">Git Worktree 池</text>
+
+  <rect x="1360" y="878" width="160" height="30" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="1440" y="898" text-anchor="middle" class="font chip-text" fill="#92400e">Chromium SVG 校验</text>
+</svg>

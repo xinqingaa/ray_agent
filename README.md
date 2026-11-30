@@ -12,7 +12,31 @@
 - **跨文档知识与防漂移长期记忆**：将文件夹内的电子文档、扫描 PDF 与表格纳入本地混合检索（全文 + 语义向量 + 渐进 OCR）并附可跳转来源；以工作区为单位积累工作方式与长期记忆，同时支持一键开启默认不写记忆的隐私纯对话。
 - **开放技能生态与可控质量演进**：兼容多来源 Skill（含现有外部工具目录）与 MCP 工具接入，支持本地离线语音输入、隔离静态/轻服务预览与双币种成本透明记账，并内置“一核两端”纯文件隔离的量化评测工作台。
 
-![RayAgent 全局边界与原位协同](docs/assets/system-architecture.svg)
+![RayAgent 核心能力全景与明确边界](docs/assets/capability-boundaries.svg)
+
+---
+
+## 系统架构
+
+![RayAgent 系统架构与三层信任边界](docs/assets/system-architecture.svg)
+
+---
+
+## 技术栈与开箱分发边界
+
+> **开箱即用**：正式桌面发布包已内置冻结核心、独立 CPython 3.12（预装办公处理库）、独立 Node 与离线语音执行程序——**终端用户电脑无需预装 Python、Node 或 Rust，双击即可直接运行全部基础与脚本交付能力**；浏览器、向量编码、OCR 与语音模型等大体积增强组件支持在应用内按需一键拉取。
+
+![RayAgent 技术栈与开箱分发边界](docs/assets/tech-stack.svg)
+
+| 分层 | 核心选型 | 承担职责 |
+|---|---|---|
+| 桌面宿主 | Tauri 2（Rust） | 窗口生命周期、系统原生文件夹选择器、一次性授权与子进程托管 |
+| 共享界面 | React 19 + TypeScript + Vite + Tailwind CSS | 单一事实状态投影、工作台与文档预览、可视化配置与开发者评测视图 |
+| 本机冻结核心 | Python 3.12 + FastAPI + asyncio（PyInstaller 冻结） | Agent Loop、Function Tool 管线、上下文与提示词引擎、模型账本与评测编排 |
+| 随包脚本运行时 | 只读归档 CPython 3.12（含办公库）+ 独立 Node | 用户零环境依赖直接执行本地数据处理与脚本，首次使用时原子展开至数据目录 |
+| 本地存储与检索 | SQLite WAL（FTS5）+ LanceDB + ONNX Embedding + RapidOCR | 取消安全事务库、混合全文/向量检索、渐进 OCR 补录与长期记忆 |
+| 受管执行与离线能力 | 脱离式 Supervisor + Playwright Chromium + `whisper.cpp` | 进程树托管与回收、隔离浏览器观察、本机离线语音转写 |
+| 跨端契约 | OpenAPI / JSON Schema + 统一生成脚本 | 前后端协议与事件类型单一事实生成与校验 |
 
 ---
 
@@ -43,19 +67,6 @@
 
 ---
 
-## 技术栈总览
-
-| 分层 | 核心选型 | 承担职责 |
-|---|---|---|
-| 桌面宿主 | Tauri 2（Rust） | 窗口生命周期、系统原生文件夹选择器、一次性授权与子进程托管 |
-| 共享界面 | React 19 + TypeScript + Vite + Tailwind CSS | 单一事实状态投影、工作台与文档预览、可视化配置与开发者评测视图 |
-| 本机核心 | Python 3.12 + FastAPI + asyncio（PyInstaller 冻结） | Agent Loop、Function Tool 管线、上下文与提示词引擎、模型账本与评测编排 |
-| 本地存储与检索 | SQLite WAL（FTS5）+ LanceDB + ONNX Embedding + RapidOCR | 取消安全事务库、混合全文/向量检索、渐进 OCR 补录与长期记忆 |
-| 执行与离线能力 | 脱离式 Supervisor + 只读归档 Python/Node + Playwright + `whisper.cpp` | 本机脚本与轻服务预览监管、隔离浏览器观察、本机离线语音转写 |
-| 跨端契约 | OpenAPI / JSON Schema + 统一生成脚本 | 前后端协议与事件类型单一事实生成与校验 |
-
----
-
 ## 本地开发
 
 > 当前主要适配 **Apple Silicon macOS** 开发与打包环境。完整工具链前提、环境变量、测试命令与分端说明见[运行指南](ray_agent/README.md)。
@@ -72,7 +83,7 @@
 ## 安装
 
 > **预留说明**：项目当前处于 `1.0.0` 正式封板前收敛与多轮质量扫描阶段，尚未发布公开预编译安装包。  
-> 正式封板后，此处将补充 Apple Silicon macOS 安装包下载链接、首次启动校验说明与版本更新指引。如需提前在本地构建内部 `.app` 测试包，可先参考[桌面端构建说明](ray_agent/desktop/README.md#构建内部包apple-silicon)。
+> 正式封板后的 `.app` 发布包**开箱即用，自带冻结核心与独立 Python / Node 工具运行时，普通用户无需预先安装任何开发环境**；封板后此处将补充 Apple Silicon macOS 安装包下载链接、首次启动校验说明与版本更新指引。如需提前在本地构建内部 `.app` 测试包，可先参考[桌面端构建说明](ray_agent/desktop/README.md#构建内部包apple-silicon)。
 
 ---
 
