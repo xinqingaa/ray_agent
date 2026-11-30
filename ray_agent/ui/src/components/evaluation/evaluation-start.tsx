@@ -191,7 +191,7 @@ export function EvaluationStartDialog({
         <Button size="sm" disabled={running}><Plus aria-hidden/>新建评测</Button>
       </DialogTrigger>
     )}
-    <DialogContent className="flex max-h-[calc(100dvh-3rem)] flex-col gap-0 p-0 sm:max-w-[44rem]" showCloseButton={!busy} onInteractOutside={event => event.preventDefault()}
+    <DialogContent className="flex max-h-[calc(100dvh-3rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[44rem]" showCloseButton={!busy} onInteractOutside={event => event.preventDefault()}
       onCloseAutoFocus={event => {
         if (!submitted.current) return
         submitted.current = false
@@ -202,8 +202,9 @@ export function EvaluationStartDialog({
         <DialogTitle>新建评测</DialogTitle>
         <DialogDescription>在隔离临时核心中执行评测；所有结果与交付件仅保存在本机评测目录。</DialogDescription>
       </DialogHeader>
-      <form onSubmit={event => void submit(event)} className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1 sm:px-6">
+      {/* 弹框是 fixed + inset-0 + h-fit。这里再给表单 flex-1（basis 为 0）和 min-h-0 时，WebKit 会把中间区算成 0，字段被裁掉，底栏画出卡片。 */}
+      <form onSubmit={event => void submit(event)} className="flex min-h-0 flex-col overflow-hidden">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-1 sm:px-6">
           {catalogError && <LoadError message={catalogError} onRetry={() => {setCatalogError(null); setRevision(value => value + 1)}}/>}
           {catalog && !usable.length && (
             <p role="status" className="mt-3 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
