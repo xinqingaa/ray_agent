@@ -224,11 +224,15 @@ def test_runtime_explicit_auto_and_new_run_deactivation(tmp_path):
         # 自动加载也只保留一个正文块。
         second_runtime = SkillRuntime(s, 'second-run')
         await second_runtime.initialize()
-        h2 = make_loop([tool_call('load_skill', {'name': 'example'}), text('完成')], session=h.session, extra_tools=[SkillTool(second_runtime)])
+        h2 = make_loop([
+            tool_call('enable_capabilities', {'groups': ['skills']}),
+            tool_call('load_skill', {'name': 'example'}),
+            text('完成'),
+        ], session=h.session, extra_tools=[SkillTool(second_runtime)], initial_capabilities=(), scripted_tools=False)
         h2.loop.skill_runtime, h2.loop.run_id = second_runtime, second_runtime.run_id
         _ = [e async for e in h2.loop.invoke(Message(message='新任务'))]
         assert not any(m.get('_ray_skill', {}).get('kind') == 'body' for m in h2.llm.requests[0].messages)
-        assert len([m for m in h2.llm.requests[1].messages if m.get('_ray_skill', {}).get('kind') == 'body']) == 1
+        assert len([m for m in h2.llm.requests[2].messages if m.get('_ray_skill', {}).get('kind') == 'body']) == 1
         # 等待恢复时从固定版本恢复活动正文。
         restored = SkillRuntime(s, 'second-run')
         await restored.initialize(frozen=True)

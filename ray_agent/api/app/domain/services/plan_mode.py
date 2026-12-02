@@ -11,6 +11,7 @@ from app.domain.models.tool_result import ToolResult
 from app.domain.services.flows.tool_pipeline import ToolInvocation
 
 PLAN_MODE_ALLOWED: Dict[str, str] = {
+    "enable_capabilities": "capabilities",
     "search_skills": "skill",
     "load_skill": "skill",
     "read_skill_resource": "skill",

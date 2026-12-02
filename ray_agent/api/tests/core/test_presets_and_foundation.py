@@ -220,10 +220,10 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         user_skill = await install(s, {"SKILL.md": source("extra-pack", "用户额外扩展规则").decode()})
 
         sessions = SessionService(uow_factory, read_uow_factory=read_factory, skills=s)
-        session = await sessions.create_session(active_preset_id="preset-interview")
+        session = await sessions.create_session(active_preset_id="preset-ppt")
         ledger = RunLedger(uow_factory, MemoryNotifier())
 
-        # 第 1 轮运行：自动冻结并预加载 preset-interview + research-grounding，同时并存显式 /extra-pack
+        # 第 1 轮运行：自动冻结并预加载 preset-ppt + presentation-design", "verification-critique，同时并存显式 /extra-pack
         async def accept_run1(uow):
             await s.accept(uow, session.id, SkillSelection(id=user_skill["id"], version=user_skill["version"]))
 
@@ -231,9 +231,9 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         async with read_factory() as uow:
             stored_run1 = await uow.run.get(run1.id)
         assert stored_run1 is not None
-        assert stored_run1.config_snapshot["active_preset_id"] == "preset-interview"
+        assert stored_run1.config_snapshot["active_preset_id"] == "preset-ppt"
         assert stored_run1.config_snapshot["preset_preload_ids"] == [
-            "preset-interview", "research-grounding"
+            "preset-ppt", "presentation-design", "verification-critique"
         ]
 
         rt1 = SkillRuntime(s, run1.id, session_id=session.id, preset_preload_ids=stored_run1.config_snapshot["preset_preload_ids"])
@@ -241,7 +241,7 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         h1 = make_loop([text("第1轮完成")], extra_tools=[SkillTool(rt1)])
         h1.loop.skill_runtime, h1.loop.run_id = rt1, run1.id
         _ = [e async for e in h1.loop.invoke(Message(
-            message="准备面试",
+            message="准备演示稿",
             skill=SkillSelection(id=user_skill["id"], version=user_skill["version"]),
         ))]
         active_names_1 = {
@@ -249,14 +249,14 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
             if m.get("_ray_skill", {}).get("kind") == "body"
         }
         assert active_names_1 == {
-            "preset-interview", "research-grounding", "extra-pack"
+            "preset-ppt", "presentation-design", "verification-critique", "extra-pack"
         }
 
         # 压缩保留所有已激活的预设及依赖正文
         compactor = Compactor(ScriptedLLM([text("历史摘要")], context_window=32000, max_tokens=4096), AgentConfig())
         blocks = await rt1.context()
         compact_res = await compactor.compact(
-            [{"role": "system", "content": "sys"}, {"role": "user", "content": "准备面试"}, *blocks,
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "准备演示稿"}, *blocks,
              {"role": "assistant", "content": "a"}, {"role": "assistant", "content": "b"}, {"role": "assistant", "content": "c"}],
             [], compactor.fresh_budget().estimate(blocks, []), "manual", AsyncMock(return_value=[]), False,
         )
@@ -279,13 +279,13 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         await rt2.initialize(frozen=True)
         h2 = make_loop([text("计划完成")], extra_tools=[SkillTool(rt2)])
         h2.loop.skill_runtime, h2.loop.run_id, h2.loop.mode = rt2, run2.id, RunMode.PLAN
-        _ = [e async for e in h2.loop.invoke(Message(message="继续下一题"))]
+        _ = [e async for e in h2.loop.invoke(Message(message="继续完善演示稿"))]
         active_names_2 = {
             m["_ray_skill"]["name"] for m in h2.llm.requests[0].messages
             if m.get("_ray_skill", {}).get("kind") == "body"
         }
         assert active_names_2 == {
-            "preset-interview", "research-grounding"
+            "preset-ppt", "presentation-design", "verification-critique"
         }
         await ledger.transition(session.id, run2.id, RunStatus.COMPLETED)
 
@@ -304,8 +304,8 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         s.settings.skill_active_chars = 100000
         await ledger.transition(session.id, run_budget.id, RunStatus.FAILED)
 
-        # 停用 preset-interview 后，新运行不再预加载
-        disabled.add("preset-interview")
+        # 停用 preset-ppt 后，新运行不再预加载
+        disabled.add("preset-ppt")
         run3 = await ledger.start(session.id, apply=accept_run2)
         async with read_factory() as uow:
             stored_run3 = await uow.run.get(run3.id)
@@ -468,7 +468,16 @@ def test_execution_profile_pruning_two_tier_catalog_and_reasoning_event(tmp_path
     assert "get_remote_agent_cards" not in pruned_names
     assert "call_remote_agent" not in pruned_names
     assert "finalize_artifact" not in pruned_names
-    h_prune.loop._budget_phase = BudgetPhase.FINALIZE
+    from app.domain.models.plan import Artifact, Plan
+    from app.domain.services.plan_progress import PlanProgress
+    h_prune.loop._set_budget_phase(BudgetPhase.FINALIZE)
+    assert "finalize_artifact" not in {t["function"]["name"] for t in h_prune.loop._tool_schemas()}
+    h_prune.loop.plan_tool.latest_plan = Plan(artifacts=[
+        Artifact(name="页面", path=h_prune.files.path("page.html"), delivery="file"),
+    ])
+    h_prune.loop._plan_progress = PlanProgress()
+    h_prune.loop._plan_changed = True
+    h_prune.loop._set_budget_phase(BudgetPhase.FINALIZE)
     assert "finalize_artifact" in {t["function"]["name"] for t in h_prune.loop._tool_schemas()}
 
     # 2. 两级渐进式 Skill 目录：超过 12 项时只内联子集并暴露 search_skills；dialogue 跳过目录

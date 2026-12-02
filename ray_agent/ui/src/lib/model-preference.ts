@@ -28,3 +28,11 @@ export function validModelPreference(preference: ModelSelection | null, catalog:
   return {model: model.id, reasoning: preference?.model === model.id && model.choices.includes(preference.reasoning)
     ? preference.reasoning : model.default_choice}
 }
+
+/** 仅当保存的偏好仍在目录中且档位有效时返回显式发送值；目录变化导致回退时返回 null，交由后端按预设与默认解析。 */
+export function explicitModelPreference(preference: ModelSelection | null, catalog: ModelCatalog): ModelSelection | null {
+  if (!preference) return null
+  const model = catalog.models.find(item => item.id === preference.model)
+  if (!model || !model.choices.includes(preference.reasoning)) return null
+  return {model: model.id, reasoning: preference.reasoning}
+}

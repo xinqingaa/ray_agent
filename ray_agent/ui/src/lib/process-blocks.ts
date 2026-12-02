@@ -133,10 +133,12 @@ export function processSummary(block: ProcessBlock, options = {counts: true, nar
     : ''
   const clipped = line.length > 42 ? `${line.slice(0, 42)}…` : line
   const verbs = [...new Set(calls.map(call => call.verb).filter(Boolean))].slice(0, 3)
+  // 同一轮已确认有工具调用时，折叠态摘要优先展示工具动作或计数，过渡旁白留到展开查看。
+  const showNarration = options.narration && calls.length === 0
   const parts = [
     options.counts && calls.length > 0 ? `${calls.length} 个工具` : '',
     verbs.join('、'),
-    options.narration ? clipped : '',
+    showNarration ? clipped : '',
   ].filter(Boolean)
   return parts.join(' · ') || '执行进展'
 }

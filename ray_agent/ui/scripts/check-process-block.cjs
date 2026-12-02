@@ -7,13 +7,15 @@ function load(file){
  const code=ts.transpileModule(fs.readFileSync(root+'/src/'+file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  new Function('require','exports',code)(name=>{throw Error(name)},exports);return exports;
 }
-const {groupProcessBlocks,processSettled,processBlockOpen}=load('lib/process-blocks.ts');
+const {groupProcessBlocks,processSettled,processBlockOpen,processSummary}=load('lib/process-blocks.ts');
 const live=[
  {id:'n',kind:'narration',runId:'r',at:1,text:'先看文件',turnIndex:1},
  {id:'t',kind:'tools',runId:'r',at:2,turnIndex:1,calls:[{verb:'读取文件',callId:'c'}]},
 ];
 let rows=groupProcessBlocks(live);
 assert.equal(rows.length,1);assert.equal(rows[0].type,'process');assert.equal(rows[0].block.items.length,2);
+assert.equal(processSummary(rows[0].block,{counts:true,narration:true}),'1 个工具 · 读取文件','有工具调用时折叠摘要优先显示工具计数与动作，不把过渡旁白放进摘要');
+assert.equal(processSummary({id:'n-only',runId:'r',turnIndex:1,items:[live[0]]},{counts:true,narration:true}),'先看文件','无工具调用时保留旁白摘要');
 assert.equal(processSettled(live,rows[0].block),false);
 assert.equal(processBlockOpen(false,null,false),true);
 const settled=[...live,{id:'f',kind:'final',runId:'r',at:3,text:'好',summary:null}];

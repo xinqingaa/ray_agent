@@ -268,3 +268,41 @@ def test_read_document_detects_mixed_pdf_image_pages(monkeypatch):
         assert "图片/扫描页" not in res_p1.message
 
     _run(check())
+
+
+def test_document_cursor_preserves_unicode_text_and_checks_version():
+    async def check():
+        fx = FileFixture({"note.txt": "version-one"})
+        first = ' 甲"\\\n'
+        second = " 乙𠀀 "
+        async def parser(_path, fmt):
+            return {"status": "ok", "format": fmt, "blocks": [
+                {"text": "", "locator": {}},
+                {"text": first, "locator": {"page": 1}},
+                {"text": "", "locator": {}},
+                {"text": second, "locator": {"page": 2}},
+            ]}
+        tool = FileTool(fx.scope, document_parser=parser)
+        p1 = await tool.read_document("note.txt", max_chars=3)
+        assert p1.success and p1.data["content"] == first[:3]
+        assert (p1.data["next_start_block"], p1.data["next_char_offset"]) == (2, 3)
+        assert p1.data["blocks"] == [{
+            "index": 2, "locator": {"page": 1}, "start": 0, "end": 3, "length": len(first),
+            "content_start": 0, "content_end": 3,
+        }]
+        version = p1.data["file_version"]
+        p2 = await tool.read_document("note.txt", start_block=2, char_offset=3, file_version=version,
+                                      max_chars=len(first) - 3 + 2)
+        assert p2.data["content"] == first[3:]
+        assert (p2.data["next_start_block"], p2.data["next_char_offset"]) == (4, 0)
+        p3 = await tool.read_document("note.txt", start_block=4, file_version=version)
+        assert p3.data["content"] == second and p3.data["next_start_block"] is None
+        eof = await tool.read_document("note.txt", start_block=4, char_offset=len(second))
+        assert eof.success and not eof.data["blocks"] and not eof.data["has_more"]
+        assert not (await tool.read_document("note.txt", start_block=2, char_offset=len(first) + 1)).success
+        assert not (await tool.read_document("note.txt", page_end=0)).success
+        fx.put("note.txt", "version-two with a different length")
+        changed = await tool.read_document("note.txt", start_block=2, char_offset=3, file_version=version)
+        assert not changed.success and "文件版本已变化" in changed.message
+
+    _run(check())

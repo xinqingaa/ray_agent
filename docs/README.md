@@ -17,16 +17,16 @@
 |---|---|
 | [Agent Loop 设计](deep-dive/agent-loop.md) | 单循环状态账本 vs. 多 Agent 交接、流式容错、挂起与断点恢复、两层计划不变量、终态/交付/核验三层分离 |
 | [Function Tool 体系](deep-dive/function-tools.md) | 工具动态裁剪、顺序敏感的拦截守卫链、只读并发与不可重放副作用、浏览器/抗代理抓取/分段文档/隔离预览 |
-| [提示词工程与上下文工程](deep-dive/prompt-and-context.md) | 模块化提示装配、运行轮廓心智裁剪、防注入与计划模式双保险；KV-Cache 前缀锁死、轮前剔除与三级容量防线 |
+| [提示词工程与上下文工程](deep-dive/prompt-and-context.md) | 模块化提示装配、场景预设决定的三类运行轮廓、防注入与计划模式双保险；KV-Cache 前缀锁死、轮前剔除与三级容量防线 |
 | [知识检索与长期记忆](deep-dive/knowledge-and-memory.md) | 磁盘 × 全文 × 向量 × 渐进 OCR 的单一发布水位线与降级兜底；异步长期记忆的截止序号、双版本乐观锁与指纹抑制 |
-| [外部能力与多 Agent 边界](deep-dive/extensibility-and-protocols.md) | 多源 Skill 不可变快照与渐进披露、MCP 接入与默认审批、子 Agent / 多 Agent / A2A 评估取舍、模型目录与双币种账本 |
-| [权限体系与原位文件安全](deep-dive/permissions-and-safety.md) | 分域授权与原生目录句柄、逐级防逃逸与 APFS 折叠、持久化写租约与折叠撤销、脱离式进程树、只读运行时与取消安全数据库 |
-| [量化评测平台](deep-dive/evaluation-platform.md) | 一核两端纯文件隔离架构、受管 Git Tag Worktree 跨版本对照、纯内存合成题库与三层互补裁决漏斗 |
+| [外部能力与多 Agent 边界](deep-dive/extensibility-and-protocols.md) | 多源 Skill 不可变快照、内置能力三层拆分与渐进披露、MCP 接入与默认审批、子 Agent / 多 Agent / A2A 评估取舍 |
+| [权限体系与原位文件安全](deep-dive/permissions-and-safety.md) | 分域授权与原生目录句柄、逐级防逃逸与 APFS 折叠、持久化写租约与折叠撤销，以及本地运行底座（脱离式进程树、只读运行时与取消安全数据库） |
+| [量化评测平台](deep-dive/evaluation-platform.md) | 一核两端纯文件隔离架构、受管 Git Tag Worktree 与五种对照方式、纯内存合成题库与三层互补裁决漏斗 |
 
 ### 第 3 层：工程契约与开发速查
 | 目标 | 入口 |
 |---|---|
-| 模块边界、状态迁移、写协调、数据归属与资源寿命 | [架构说明](architecture.md) |
+| 模块边界、状态迁移、写协调、数据归属、资源寿命与模型目录账本 | [架构说明](architecture.md) |
 | 全部可调默认值、超时、容量与限额（全仓唯一数字真相源） | [运行参数与限额](limits.md) |
 | 机制 → 真实源码路径 → 定向回归测试索引 | [代码地图](code-map.md) |
 | 运行配置与各端开发、打包、测试命令 | [运行指南](../ray_agent/README.md)、[API 指南](../ray_agent/api/README.md)、[UI 指南](../ray_agent/ui/README.md)、[UI 设计说明](../ray_agent/ui/DESIGN.md)、[桌面指南](../ray_agent/desktop/README.md)、[契约指南](../ray_agent/contracts/README.md) |
@@ -52,7 +52,7 @@
 
 | 图 | 对应主题与回答的问题 |
 |---|---|
-| [核心能力全景与明确边界](assets/capability-boundaries.svg) | RayAgent 擅长哪些核心场景、凭什么保证安全可控，以及主动克制的非目标边界 |
+| [核心能力全景与明确边界](assets/capability-boundaries.svg) | 两种会话形态下的六类场景与运行轮廓、凭什么保证安全可控，以及主动克制的非目标边界 |
 | [系统架构与三层信任边界](assets/system-architecture.svg) | 桌面界面、控制壳、本机核心、外部执行层与本地原位存储之间的职责划分与权限边界 |
 | [技术栈与开箱分发边界](assets/tech-stack.svg) | 各层核心技术选型，以及随包开箱内置、应用内按需下载与源码开发期工具链的清晰分界 |
 | [Agent Loop 主环与终态分离](assets/agent-loop.svg) | 单循环如何推进、如何挂起续接与修复断点，以及为何分离落盘/交付/核验 |

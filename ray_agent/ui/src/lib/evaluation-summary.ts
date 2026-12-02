@@ -20,6 +20,47 @@ export const evaluationModes: Record<NonNullable<EvaluationBatch['mode']>, strin
   git_tag: '重跑版本 Tag',
   models: '同版双模型对照',
   preset_ablation: '自由 vs 预设消融',
+  bare: '裸模型基线',
+}
+
+export function evaluationModeLabel(batch: Pick<EvaluationBatch, 'mode' | 'ablation_mode'>): string {
+  const mode = batch.mode ?? 'single'
+  if (mode === 'preset_ablation' && batch.ablation_mode === 'preset_body_only') {
+    return '单变量预设正文消融'
+  }
+  return evaluationModes[mode] ?? mode
+}
+
+export function pairComparison(
+  candidate: EvaluationResult | undefined,
+  baseline: EvaluationResult | undefined,
+  maxScore: number,
+): {
+  firstPromptRatio: number | null
+  totalInputRatio: number | null
+  elapsedDeltaMs: number | null
+  scoreDelta: number | null
+} {
+  if (!candidate || !baseline || candidate.outcome === 'error' || baseline.outcome === 'error') {
+    return {firstPromptRatio: null, totalInputRatio: null, elapsedDeltaMs: null, scoreDelta: null}
+  }
+  const candFirst = candidate.trace?.first_turn_prompt_tokens ?? candidate.metrics?.first_turn_input_tokens ?? null
+  const baseFirst = baseline.trace?.first_turn_prompt_tokens ?? baseline.metrics?.first_turn_input_tokens ?? null
+  const firstPromptRatio = candFirst != null && baseFirst != null && baseFirst > 0
+    ? Number((candFirst / baseFirst).toFixed(2))
+    : null
+  const candInput = candidate.metrics?.input_tokens ?? null
+  const baseInput = baseline.metrics?.input_tokens ?? null
+  const totalInputRatio = candInput != null && baseInput != null && baseInput > 0
+    ? Number((candInput / baseInput).toFixed(2))
+    : null
+  const candMs = candidate.metrics?.elapsed_ms ?? null
+  const baseMs = baseline.metrics?.elapsed_ms ?? null
+  const elapsedDeltaMs = candMs != null && baseMs != null ? candMs - baseMs : null
+  const candScore = scoreCaseResult(candidate, maxScore)
+  const baseScore = scoreCaseResult(baseline, maxScore)
+  const scoreDelta = candScore.earned - baseScore.earned
+  return {firstPromptRatio, totalInputRatio, elapsedDeltaMs, scoreDelta}
 }
 
 export function evaluationError(error: unknown) {

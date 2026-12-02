@@ -38,8 +38,8 @@
   <text x="78" y="194" class="font zone-title">第一层：提示词工程（按运行轮廓与实际能力模块化拼装，通用内核不写个案词）</text>
 
   <rect x="78" y="216" width="356" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
-  <text x="256" y="254" text-anchor="middle" class="font node-title">四类运行轮廓定调</text>
-  <text x="256" y="284" text-anchor="middle" class="font node-tag">纯对话 / 互动 / 工作区心智隔离</text>
+  <text x="256" y="254" text-anchor="middle" class="font node-title">三类运行轮廓定调</text>
+  <text x="256" y="284" text-anchor="middle" class="font node-tag">纯对话 / 轻量互动 / 完整执行</text>
 
   <rect x="466" y="216" width="356" height="88" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
   <text x="644" y="254" text-anchor="middle" class="font node-title">按能力条件拼块</text>

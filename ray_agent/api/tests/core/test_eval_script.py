@@ -59,3 +59,42 @@ def test_unified_cli_list_smoke_export_and_no_sqlite(tmp_path, monkeypatch, caps
     assert rc_run == 0
     assert export_md.is_file() and "B3-ablation-brief" in export_md.read_text(encoding="utf-8")
     assert not (tmp_path / "rayagent.db").exists() and not (eval_dir / "rayagent.db").exists()
+
+
+def test_bare_and_ablation_cli_and_delta_report():
+    from uuid import uuid4
+
+    import pytest
+
+    from app.application.services.evaluation_service import _update_comparisons
+    from app.domain.models.clock import utc_now
+    from app.domain.models.evaluation import EvaluationBatch, EvaluationCheck, EvaluationMetrics, EvaluationResult
+    from scripts.eval.__main__ import parse_args, render_batch_markdown
+
+    assert parse_args(["--mode", "bare"]).mode == "bare"
+    assert parse_args(["--mode", "preset_ablation", "--ablation-mode", "preset_body_only"]).ablation_mode == "preset_body_only"
+    with pytest.raises(SystemExit):
+        parse_args(["--mode", "bare", "--compare-model", "other"])
+    with pytest.raises(SystemExit):
+        parse_args(["--ablation-mode", "preset_body_only"])
+    case_id = "C2-emotion-crisis"
+    batch = EvaluationBatch(id=uuid4(), created_at=utc_now(), state="completed", mode="bare", model="m",
+                            cases=[case_id], repeats=1, candidate="test", baseline="同模型裸基线", suite_version="suite-v2")
+    base = EvaluationResult(case_id=case_id, side="baseline", repetition=1, outcome="failed",
+                            checks=[EvaluationCheck(label="a", passed=True, detail="ok"),
+                                    EvaluationCheck(label="b", passed=False, detail="missing")],
+                            metrics=EvaluationMetrics(elapsed_ms=300, first_turn_input_tokens=100))
+    cand = EvaluationResult(case_id=case_id, side="candidate", repetition=1, outcome="passed",
+                            metrics=EvaluationMetrics(elapsed_ms=250, first_turn_input_tokens=250))
+    batch.results = [base]
+    _update_comparisons(batch)
+    assert batch.total_delta.first_prompt_ratio is batch.total_delta.elapsed_delta_ms is batch.total_delta.score_delta is None
+    batch.results.append(cand)
+    _update_comparisons(batch)
+    assert batch.total_delta.model_dump() == {"first_prompt_ratio": 2.5, "elapsed_delta_ms": -50, "score_delta": 6.0}
+    assert "| 合计 | — | 2.50× | -50 | +6.00 |" in render_batch_markdown(batch)
+    base.metrics.first_turn_input_tokens = 0
+    base.condition_warnings = ["该侧无此机制"]
+    _update_comparisons(batch)
+    assert batch.total_delta.first_prompt_ratio is batch.total_delta.score_delta is None
+    assert batch.total_delta.elapsed_delta_ms == -50

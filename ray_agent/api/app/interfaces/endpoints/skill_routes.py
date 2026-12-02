@@ -10,6 +10,7 @@ from app.interfaces.service_dependencies import (
 )
 from app.domain.services.skill_packages import SkillError
 from app.domain.models.app_config import SkillConfig
+from app.domain.models.capability import Capability
 from app.application.services.folder_grants import folder_grants
 
 router = APIRouter(prefix='/skills', tags=['skill'])
@@ -100,6 +101,8 @@ class PresetItemResponse(BaseModel):
     depends_on: list[str]
     default_participate_in_memory: bool
     execution_profile: Literal['dialogue', 'interactive', 'workspace_task'] = 'workspace_task'
+    preferred_reasoning_effort: Literal['none', 'low', 'medium', 'high'] | None = None
+    required_capabilities: list[Capability] = Field(default_factory=list)
 
 
 class PresetListResponse(BaseModel):

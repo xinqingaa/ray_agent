@@ -149,7 +149,7 @@ class SkillRuntime:
         except (SkillError, ValueError) as exc:
             return ToolResult(success=False, message=str(exc), data={'operation_id': operation_id})
 
-    async def context(self, query_text: str = ''):
+    async def context(self, query_text: str = '', *, include_catalog: bool = True):
         # query_text 仅保留签名兼容；catalog_message 始终生成确定性静态前缀，避免击穿 KV-Cache
         self.entries = sorted(
             await self.service.bindings(self.run_id, workspace_id=self.workspace_id),
@@ -162,7 +162,7 @@ class SkillRuntime:
         if self.execution_profile == 'dialogue' and not explicit_active:
             return []
         catalog_pool = [entry for entry in self.entries if entry.get('id') != self.system_preset_id]
-        blocks = [catalog_message(self.run_id, catalog_pool, query_text=query_text)] if (catalog_pool or explicit_active) else []
+        blocks = [catalog_message(self.run_id, catalog_pool, query_text=query_text)] if include_catalog and (catalog_pool or explicit_active) else []
         for entry in explicit_active:
             version = await self.service.load(self.run_id, entry['id'], workspace_id=self.workspace_id)
             blocks.append(body_message(self.run_id, version, self.service.settings.skill_resource_chars))

@@ -317,6 +317,8 @@ class StaticPreviewServer:
 
     @property
     def port(self) -> Optional[int]:
+        if self._server is None or not self._server.started or self._task is None or self._task.done():
+            return None
         return self._port
 
     async def start(self) -> int:

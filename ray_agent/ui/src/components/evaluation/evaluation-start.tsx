@@ -47,6 +47,7 @@ export function EvaluationStartDialog({
   const [baselineModel, setBaselineModel] = useState('')
   const [judgeModel, setJudgeModel] = useState('')
   const [mode, setMode] = useState<EvaluationMode>('single')
+  const [ablationMode, setAblationMode] = useState<'full' | 'preset_body_only'>('full')
   const [referenceId, setReferenceId] = useState('')
   const [baselineTag, setBaselineTag] = useState('')
   const [name, setName] = useState('')
@@ -108,16 +109,18 @@ export function EvaluationStartDialog({
     ...(overview.catalog.dev_git_available && gitTags.length > 0 ? [{value: 'git_tag' as const, label: '重跑 Tag'}] : []),
     {value: 'models', label: '双模型对照'},
     ...(ablatableIds.length > 0 ? [{value: 'preset_ablation' as const, label: '预设消融'}] : []),
+    {value: 'bare', label: '裸模型基线'},
   ]
 
   const invalid = (
     (mode === 'saved_version' && !reference)
     || (mode === 'git_tag' && !baselineTag)
     || (mode === 'models' && !baselineModel)
-    || (mode === 'preset_ablation' && !selected.some(id => ablatableIds.includes(id)))
+    || (mode === 'preset_ablation' && ablationMode === 'full' && !selected.some(id => ablatableIds.includes(id)))
+    || (mode === 'preset_ablation' && ablationMode === 'preset_body_only' && (!selected.length || selected.some(id => !ablatableIds.includes(id))))
   )
 
-  const multiplier = mode === 'git_tag' || mode === 'models' ? 2
+  const multiplier = mode === 'git_tag' || mode === 'models' || mode === 'bare' ? 2
     : mode === 'preset_ablation' ? 2 : 1
   const totalRuns = mode === 'preset_ablation'
     ? selected.filter(id => ablatableIds.includes(id)).length * repeats * 2
@@ -159,6 +162,7 @@ export function EvaluationStartDialog({
     setError(null)
     const request: EvaluationStart = lastRequest.current ?? {
       mode,
+      ablation_mode: mode === 'preset_ablation' && ablationMode === 'preset_body_only' ? 'preset_body_only' : undefined,
       model,
       baseline_model: mode === 'models' ? baselineModel : undefined,
       cases: selected,
@@ -216,12 +220,37 @@ export function EvaluationStartDialog({
               <SettingsSegment label="评测模式" value={mode} options={modeOptions} disabled={busy}
                 onChange={value => {
                   setMode(value)
+                  if (value !== 'preset_ablation') setAblationMode('full')
                   if (value === 'preset_ablation' && ablatableIds.length > 0 && !selected.some(id => ablatableIds.includes(id))) {
                     setSelected(ablatableIds)
                   }
                   changed()
                 }}/>
             }/>
+            {mode === 'preset_ablation' && (
+              <SettingsRow
+                title="消融粒度"
+                description={ablationMode === 'preset_body_only' ? '保持同轮廓、记忆和底座不变，仅遮蔽预设正文；所选用例均须绑定预设。' : '对照无预设自由模式与完整预设包。'}
+                control={
+                  <SettingsSegment
+                    label="消融粒度"
+                    value={ablationMode}
+                    options={[
+                      {value: 'full', label: '自由 vs 预设整包'},
+                      {value: 'preset_body_only', label: '仅遮蔽预设正文'},
+                    ]}
+                    disabled={busy}
+                    onChange={value => {
+                      setAblationMode(value)
+                      if (value === 'preset_body_only' && ablatableIds.length > 0 && selected.some(id => !ablatableIds.includes(id))) {
+                        setSelected(ablatableIds)
+                      }
+                      changed()
+                    }}
+                  />
+                }
+              />
+            )}
             <SettingsRow title="候选模型" id="evaluation-model" htmlFor="evaluation-model-select" control={
               <Select id="evaluation-model-select" label="候选模型" value={model} disabled={!usable.length || busy} onChange={value => {setModel(value); changed()}}
                 displayValue={model || (catalog ? '没有可用模型' : '正在读取模型')}

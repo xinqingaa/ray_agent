@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 import re
 import shutil
 import sys
@@ -19,6 +20,10 @@ from app.domain.models.evaluation import (
     EvaluationArtifact,
     EvaluationBatch,
     EvaluationCatalog,
+    EvaluationConversationTurn,
+    EvaluationDelta,
+    EvaluationMode,
+    EvaluationPairDelta,
     EvaluationHumanReview,
     EvaluationLivePhase,
     EvaluationLiveProgress,
@@ -30,12 +35,97 @@ from app.domain.models.evaluation import (
     EvaluationReviewSubmit,
     EvaluationStart,
     EvaluationVersionInfo,
+    VERIFIER_REVISION,
 )
+from app.infrastructure.external.evaluation.bare import BareCore
 from app.infrastructure.external.evaluation.sidecar import EvaluationExecutionError, available_versions, open_core
 
 logger = logging.getLogger(__name__)
 BATCH_LIST_LIMIT = 60
 _TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+_MASK_PRESET_BODY = {"RAYAGENT_EVAL_MASK_PRESET_BODY": "1"}
+
+
+def _conversation(run, sensitive_values) -> list[EvaluationConversationTurn]:
+    from app.application.services.evaluation_judge import redact_evaluation_text
+
+    accepted = set(run.user_run_ids)
+    seen = set()
+    transcript = []
+    turn = 0
+    for event in sorted(run.events, key=lambda item: item["data"].get("seq") or 0):
+        if event["event"] != "message":
+            continue
+        data = event["data"]
+        if (accepted and data.get("run_id") not in accepted) or data.get("session_id", run.session_id) != run.session_id:
+            continue
+        role, message = data.get("role"), data.get("message")
+        if role not in ("user", "assistant") or not isinstance(message, str) or not message.strip():
+            continue
+        identity = data.get("event_id") or data.get("seq")
+        if identity is not None:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        if role == "user":
+            turn += 1
+        transcript.append(EvaluationConversationTurn(turn=max(turn, 1), role=role,
+                                                    text=redact_evaluation_text(message, sensitive_values)))
+    return transcript
+
+
+def _earned(result: EvaluationResult, maximum: int) -> int:
+    if result.outcome == "passed":
+        return maximum
+    if result.outcome == "error" or "等待提问或审批" in (result.note or "") or "等待审批" in (result.note or ""):
+        return 0
+    if not result.checks:
+        return 0
+    passed = sum(item.passed for item in result.checks)
+    return min(max(0, maximum - 1), math.floor(maximum * 0.6 * (passed / len(result.checks))))
+
+
+def _update_comparisons(batch: EvaluationBatch) -> None:
+    from app.application.services.evaluation_cases import get_case
+
+    if batch.mode != "bare":
+        return
+    results = {(r.case_id, r.repetition, r.side): r for r in batch.results}
+    deltas = []
+    prompt_totals = []
+    for cid in batch.cases:
+        case = get_case(cid)
+        for repetition in range(1, batch.repeats + 1):
+            base = results.get((cid, repetition, "baseline"))
+            cand = results.get((cid, repetition, "candidate"))
+            delta = EvaluationPairDelta(case_id=cid, repetition=repetition)
+            deltas.append(delta)
+            if not base or not cand or "error" in (base.outcome, cand.outcome):
+                continue
+            if base.metrics and cand.metrics:
+                delta.elapsed_delta_ms = cand.metrics.elapsed_ms - base.metrics.elapsed_ms
+                bp, cp = base.metrics.first_turn_input_tokens, cand.metrics.first_turn_input_tokens
+                if bp is not None and bp > 0 and cp is not None:
+                    prompt_totals.append((bp, cp))
+                    delta.first_prompt_ratio = cp / bp
+            if case and not (base.condition_warnings or cand.condition_warnings):
+                delta.score_delta = _earned(cand, case.info.max_score) - _earned(base, case.info.max_score)
+    batch.pair_deltas = deltas
+    batch.total_delta = EvaluationDelta(
+        first_prompt_ratio=sum(c for _, c in prompt_totals) / sum(b for b, _ in prompt_totals)
+        if prompt_totals and len(prompt_totals) == len(deltas) else None,
+        elapsed_delta_ms=sum(item.elapsed_delta_ms for item in deltas)
+        if deltas and all(item.elapsed_delta_ms is not None for item in deltas) else None,
+        score_delta=round(sum(item.score_delta for item in deltas) / batch.repeats, 2)
+        if deltas and all(item.score_delta is not None for item in deltas) else None,
+    )
+
+
+def _model_credentials() -> frozenset[str]:
+    from app.infrastructure.external.llm.model_connections import load_model_connections
+
+    return frozenset(endpoint.api_key for endpoint in load_model_connections().endpoints.values()
+                     if endpoint is not None and endpoint.api_key)
 
 
 def _safe_artifact_filename(filename: str) -> str:
@@ -237,7 +327,12 @@ class EvaluationService:
             batches=ordered,
         )
 
-    def _normalize_mode(self, body: EvaluationStart) -> str:
+    def _normalize_mode(self, body: EvaluationStart) -> EvaluationMode:
+        if body.ablation_mode is not None and body.mode != "preset_ablation":
+            raise BadRequestError("preset_body_only 仅适用于 preset_ablation")
+        if body.mode == "bare" and (body.baseline_model is not None or body.reference_id is not None
+                                   or body.baseline_tag is not None):
+            raise BadRequestError("bare 使用同模型裸基线，不能提交其他对照参数")
         if body.mode == "single":
             if body.reference_id is not None:
                 return "saved_version"
@@ -246,22 +341,24 @@ class EvaluationService:
         return body.mode
 
     def start(self, body: EvaluationStart) -> EvaluationBatch:
-        from app.application.services.evaluation_cases import CASES, SUITE_VERSION
+        from app.application.services.evaluation_cases import SUITE_VERSION, get_case
+
+        mode = self._normalize_mode(body)
         if self._path(body.request_id).exists():
             prior = self.get(body.request_id, redact=True)
-            if prior.model != body.model or prior.cases != body.cases or prior.repeats != body.repeats or prior.reference_id != body.reference_id:
+            if (prior.model, prior.cases, prior.repeats, prior.reference_id, prior.mode, prior.ablation_mode,
+                prior.baseline_model) != (body.model, body.cases, body.repeats, body.reference_id, mode,
+                                          body.ablation_mode, body.baseline_model if mode == "models" else None):
                 raise ConflictError("同一请求标识已经用于其他评测条件")
             return prior
         if self.active is not None:
             raise ConflictError("已有评测在运行")
         if len(set(body.cases)) != len(body.cases):
             raise BadRequestError("请只选择一次每个用例")
-        from app.application.services.evaluation_cases import get_case
         unknown = [case_id for case_id in body.cases if get_case(case_id) is None]
         if unknown:
             raise BadRequestError(f"存在未知用例：{', '.join(unknown)}")
 
-        mode = self._normalize_mode(body)
         candidate, env_baseline = available_versions()
         baseline_label: str | None = None
         baseline_info: EvaluationVersionInfo | None = None
@@ -299,8 +396,16 @@ class EvaluationService:
             ablatable = [cid for cid in body.cases if (c := get_case(cid)) is not None and c.info.preset_id is not None]
             if not ablatable:
                 raise BadRequestError("自由 vs 预设消融模式需要至少选择一个带预设的用例")
-            baseline_label = "自由模式"
+            if body.ablation_mode == "preset_body_only":
+                from app.builtin_skills.registry import preset_specs
+
+                valid = {spec.id for spec in preset_specs()}
+                if any(get_case(cid).info.preset_id not in valid for cid in body.cases):
+                    raise BadRequestError("单变量消融要求每道选题均有有效预设")
+            baseline_label = "屏蔽预设正文" if body.ablation_mode else "自由模式"
             baseline_info = candidate.info
+        elif mode == "bare":
+            baseline_label = "同模型裸基线"
         elif mode == "git_tag":
             if body.baseline_tag:
                 if not _TAG_RE.fullmatch(body.baseline_tag):
@@ -319,7 +424,8 @@ class EvaluationService:
             id=body.request_id,
             created_at=utc_now(),
             state="running",
-            mode=mode,  # type: ignore[arg-type]
+            mode=mode,
+            ablation_mode=body.ablation_mode,
             model=body.model,
             baseline_model=baseline_model,
             cases=body.cases,
@@ -331,6 +437,7 @@ class EvaluationService:
             reference_id=body.reference_id,
             judge_model=body.judge_model or None,
             suite_version=SUITE_VERSION,
+            verifier_revision=VERIFIER_REVISION,
             name=body.name.strip() if body.name else None,
             notes=body.notes.strip() if body.notes else None,
             current="准备独立评测环境",
@@ -375,13 +482,16 @@ class EvaluationService:
             raise ConflictError("原评测批次仍在运行")
         failed_cases = [
             cid for cid in source.cases
-            if any(r.side == "candidate" and r.case_id == cid and r.outcome != "passed" for r in source.results)
+            if any(r.case_id == cid and r.outcome != "passed" and
+                   (r.side == "candidate" or source.mode == "bare" or source.ablation_mode is not None)
+                   for r in source.results)
         ]
         if not failed_cases:
             raise BadRequestError("该批次没有未通过或异常的用例")
         start_req = EvaluationStart(
             mode=source.mode if source.mode != "git_tag" else "single",
             model=source.model,
+            ablation_mode=source.ablation_mode,
             baseline_model=source.baseline_model,
             cases=failed_cases,
             repeats=source.repeats,
@@ -454,6 +564,7 @@ class EvaluationService:
                 self._write(batch)
             self._set_live(batch.id, phase="preparing", phase_label="初始化评测核心与采样配置", current_action=f"校验模型 {batch.model} 并启动隔离核心")
             sampling = await self.get_sampling(batch.model)
+            sensitive_values = _model_credentials()
             # macOS 的 Unix socket 路径需要明显短于应用数据根下的深层路径。
             short_root = "/tmp" if sys.platform == "darwin" else None
             with tempfile.TemporaryDirectory(prefix="ray-eval-", dir=short_root) as directory:
@@ -465,6 +576,11 @@ class EvaluationService:
                         ws_root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ws-", dir=str(ws_parent))))
                     current = await stack.enter_async_context(open_core(candidate, root / "candidate"))
                     old = await stack.enter_async_context(open_core(baseline, root / "baseline")) if baseline else None
+                    masked = None
+                    if batch.ablation_mode == "preset_body_only":
+                        masked = await stack.enter_async_context(
+                            open_core(candidate, root / "baseline", env_overrides=_MASK_PRESET_BODY)
+                        )
                     if old:
                         versions = await asyncio.gather(current.model(batch.model), old.model(batch.model))
                         for field, limit in (("context_window", "context_window"), ("max_tokens", "max_output")):
@@ -473,11 +589,23 @@ class EvaluationService:
                     batch.conditions = await current.setup(batch.model, sampling)
                     if old and await old.setup(batch.model, sampling) != batch.conditions:
                         batch.condition_warnings.append("两版模型默认思考档位或采样参数存在差异，对照结果仅供参考")
+                    if masked and await masked.setup(batch.model, sampling) != batch.conditions:
+                        raise EvaluationExecutionError("单变量消融两侧模型条件不一致")
+                    bare = None
+                    if batch.mode == "bare":
+                        reasoning = current.reasoning_by_model.get(batch.model)
+                        if reasoning is None:
+                            raise EvaluationExecutionError("候选核心未确认模型思考档位")
+                        bare = BareCore(batch.model, reasoning)
+                        batch.condition_warnings.append("裸基线只发送用户轮次及可提供的附件内容，交付与 Harness 机制差异按题记录")
+                    base_sampling = sampling
                     if batch.mode == "models" and batch.baseline_model:
                         base_sampling = await self.get_sampling(batch.baseline_model)
                         await current.setup(batch.baseline_model, base_sampling)
                     captured_files: dict[tuple[str, str, int], dict[str, bytes]] = {}
                     if reference:
+                        if reference.verifier_revision != batch.verifier_revision:
+                            batch.condition_warnings.append("基线批次采用不同的 L1 核验口径")
                         if reference.conditions != batch.conditions:
                             batch.condition_warnings.append("基线批次的模型采样或思考配置与当前环境不完全一致")
                         selected_set = set(batch.cases)
@@ -493,7 +621,16 @@ class EvaluationService:
                             case = get_case(case_id)
                             assert case is not None
                             default_preset = None if case.run_free_outside_ablation else case.info.preset_id
-                            if old is not None:
+                            pair_sampling = current.sampling_by_model.get(batch.model, sampling) if bare is not None else sampling
+                            if bare is not None and case.dynamic_compact_window:
+                                pair_sampling = await current.probe_compact_window(batch.model, sampling)
+                            if bare is not None:
+                                sides = [("baseline", bare, candidate, batch.model, None),
+                                         ("candidate", current, candidate, batch.model, default_preset)]
+                            elif masked is not None:
+                                sides = [("baseline", masked, candidate, batch.model, case.info.preset_id),
+                                         ("candidate", current, candidate, batch.model, case.info.preset_id)]
+                            elif old is not None:
                                 sides = [("baseline", old, baseline, batch.model, default_preset),
                                          ("candidate", current, candidate, batch.model, default_preset)]
                             elif batch.mode == "models" and batch.baseline_model:
@@ -517,16 +654,23 @@ class EvaluationService:
                                 files_out: dict[str, bytes] = {}
                                 result = await self._case(
                                     batch, case_id, side, repetition, core, version, run_model, preset_id,
-                                    root=root, ws_root=ws_root, sampling=sampling, files_out=files_out,
+                                    root=root, ws_root=ws_root,
+                                    sampling=base_sampling if run_model != batch.model else pair_sampling,
+                                    files_out=files_out, sensitive_values=sensitive_values,
                                 )
+                                if bare is not None and side == "candidate":
+                                    result.effective_request = bare.effective_request(pair_sampling)
                                 captured_files[(case_id, side, repetition)] = files_out
                                 batch.results.append(result)
+                                _update_comparisons(batch)
                                 self._write(batch)
+                            if bare is not None and case.dynamic_compact_window:
+                                await current.restore_sampling(batch.model, sampling)
             if batch.judge_model:
                 batch.current = f"Judge 辅助评审（{batch.judge_model}）"
                 self._set_live(batch.id, phase="judging", phase_label=f"Judge 辅助评审（{batch.judge_model}）", current_action="开始单侧分项评审与位置对调盲评")
                 self._write(batch)
-                await self._apply_judge(batch, captured_files)
+                await self._apply_judge(batch, captured_files, sensitive_values=sensitive_values)
             batch.state = "completed"
         except asyncio.CancelledError:
             batch.state = "cancelled"
@@ -538,6 +682,7 @@ class EvaluationService:
             batch.state = "failed"
             batch.error = "评测环境未能完成，已完成的结果仍可查看"
         finally:
+            _update_comparisons(batch)
             batch.current = None
             self.active = None
             self._live.pop(batch.id, None)
@@ -560,14 +705,15 @@ class EvaluationService:
         self,
         batch: EvaluationBatch,
         captured_files: dict[tuple[str, str, int], dict[str, bytes]],
+        *, sensitive_values: frozenset[str] = frozenset(),
     ) -> None:
         from app.application.services.evaluation_cases import get_case
-        from app.application.services.evaluation_judge import EvaluationJudge
+        from app.application.services.evaluation_judge import EvaluationJudge, JudgeFailure
 
         judge_model = (batch.judge_model or "").strip()
         if not judge_model:
             return
-        judge = self.judge or EvaluationJudge()
+        judge = self.judge or EvaluationJudge(sensitive_values=sensitive_values)
         by_key = {(r.case_id, r.side, r.repetition): r for r in batch.results}
 
         total_judge = len(batch.results)
@@ -605,14 +751,19 @@ class EvaluationService:
                     phase_label=f"Judge 换位盲评（{judge_model}）",
                     current_action=f"正反位置对调对比 · {case.info.title}",
                 )
-                winner, consistent, reason = await judge.compare_pairwise(
-                    case,
-                    base,
-                    cand,
-                    captured_files.get((case_id, "baseline", repetition), {}),
-                    captured_files.get((case_id, "candidate", repetition), {}),
-                    judge_model,
-                )
+                try:
+                    winner, consistent, reason = await judge.compare_pairwise(
+                        case,
+                        base,
+                        cand,
+                        captured_files.get((case_id, "baseline", repetition), {}),
+                        captured_files.get((case_id, "candidate", repetition), {}),
+                        judge_model,
+                    )
+                except JudgeFailure as exc:
+                    cand.judge.pairwise_error = str(exc)
+                    cand.judge.pairwise_error_kind = exc.kind
+                    continue
                 cand.judge.pairwise_winner = winner
                 cand.judge.pairwise_consistent = consistent
                 cand.judge.pairwise_reason = reason
@@ -644,9 +795,11 @@ class EvaluationService:
         ws_root: Path | None = None,
         sampling: dict | None = None,
         files_out: dict[str, bytes] | None = None,
+        sensitive_values: frozenset[str] = frozenset(),
     ) -> EvaluationResult:
         from app.application.services.evaluation_cases import get_case, run_verifier
         from app.application.services.evaluation_fixtures import make_synthetic_skills
+        from app.application.services.evaluation_judge import redact_evaluation_text
         from app.infrastructure.external.llm.model_connections import config_path
 
         case = get_case(case_id)
@@ -658,7 +811,10 @@ class EvaluationService:
             outcome="error",
             model=model,
             preset_id=preset_id,
+            verifier_revision=VERIFIER_REVISION,
         )
+        if root is not None:
+            sensitive_values = sensitive_values | {str(root)}
         verify_context: dict = {}
         case_started_ms = int(time.time() * 1000)
         turns_total = len(case.turns)
@@ -692,11 +848,48 @@ class EvaluationService:
                 tool_errors=tool_errors,
                 compaction_count=compaction_count,
                 current_action=current_action,
-                reply_preview=reply_preview,
-                recent_steps=recent_steps,
+                reply_preview=redact_evaluation_text(reply_preview, sensitive_values) if reply_preview else None,
+                recent_steps=[
+                    {**step, **{key: redact_evaluation_text(step[key], sensitive_values)
+                               for key in ("arg_summary", "error") if isinstance(step.get(key), str)}}
+                    for step in recent_steps or []
+                ],
             )
 
+        def record_run(run):
+            result.run_id = run.run.get("run_id")
+            result.metrics = run.metrics()
+            result.trace = run.trace()
+            values = sensitive_values | run.sensitive_values
+            result.conversation = _conversation(run, values)
+            result.reply = next((turn.text for turn in reversed(result.conversation) if turn.role == "assistant"), None)
+            for step in (*result.trace.steps, *result.trace.slowest_steps):
+                if step.arg_summary:
+                    step.arg_summary = redact_evaluation_text(step.arg_summary, values)
+                if step.error:
+                    step.error = redact_evaluation_text(step.error, values)
+
         try:
+            if batch.mode == "bare" and side == "baseline":
+                _update_case_live(phase="running", phase_label="裸模型逐轮调用")
+                run = await core.run(case.turns, case.materials, sampling or {})
+                record_run(run)
+                result.materials = run.materials
+                result.effective_request = run.effective_request
+                result.checks = await asyncio.to_thread(run_verifier, case, {}, result.reply, run)
+                if case.info.requires_workspace or case.check_previews or case.synthetic_skills_count or case.dynamic_compact_window:
+                    result.condition_warnings.append("该题的工作区、工具或 Harness 状态无法等价提供")
+                if any(material.material_mode in ("extracted_text", "unavailable") for material in result.materials):
+                    result.condition_warnings.append("部分附件仅提供提取文本或无法提供")
+                if any(check.detail == "该侧无此机制" for check in result.checks):
+                    result.condition_warnings.append("部分 L1 项依赖 Harness 机制")
+                if run.run.get("status") == "completed":
+                    result.outcome = "passed" if all(check.passed for check in result.checks) else "failed"
+                else:
+                    failure = next((event["data"]["error"] for event in reversed(run.events) if event["event"] == "error"),
+                                   "裸模型未完成")
+                    result.note = redact_evaluation_text(failure, sensitive_values | run.sensitive_values)
+                return result
             async with AsyncExitStack() as case_stack:
                 active_core = core
                 if case.isolate_fake_home and root is not None:
@@ -705,6 +898,8 @@ class EvaluationService:
                     (fake_home / "Desktop").mkdir(parents=True, exist_ok=True)
                     verify_context["fake_home"] = fake_home
                     env_overrides = {"HOME": str(fake_home), "RAYAGENT_CONFIG": str(config_path())}
+                    if batch.ablation_mode and side == "baseline":
+                        env_overrides.update(_MASK_PRESET_BODY)
                     active_core = await case_stack.enter_async_context(
                         open_core(core_version, root / f"d3-core-{side}-{repetition}", env_overrides=env_overrides)
                     )
@@ -713,7 +908,8 @@ class EvaluationService:
                 elif case.synthetic_skills_count > 0 and root is not None:
                     _update_case_live(phase="setup_env", phase_label="搭建 Skill 测试环境", current_action=f"启动独立子核心并导入 {case.synthetic_skills_count} 个合成 Skill")
                     active_core = await case_stack.enter_async_context(
-                        open_core(core_version, root / f"e1-core-{side}-{repetition}")
+                        open_core(core_version, root / f"e1-core-{side}-{repetition}",
+                                  **({"env_overrides": _MASK_PRESET_BODY} if batch.ablation_mode and side == "baseline" else {}))
                     )
                     if sampling is not None:
                         await active_core.setup(model, sampling)
@@ -734,7 +930,7 @@ class EvaluationService:
                     )
 
                 window_probed = False
-                if case.dynamic_compact_window and sampling is not None:
+                if case.dynamic_compact_window and sampling is not None and batch.mode != "bare":
                     _update_case_live(phase="setup_env", phase_label="探测压缩安全窗口", current_action="检查可用安全输入下限并调整测试窗口")
                     await active_core.probe_compact_window(model, sampling)
                     window_probed = True
@@ -798,11 +994,7 @@ class EvaluationService:
                         await active_core.restore_sampling(model, sampling)
 
                 _update_case_live(phase="verifying", phase_label="L1 确定性核验中", current_action="解析交付字节并执行客观检查断言")
-                result.run_id = run.run.get("run_id")
-                result.metrics = run.metrics()
-                result.trace = run.trace()
-                result.reply = next((e["data"].get("message") for e in reversed(run.events)
-                                     if e["event"] == "message" and e["data"].get("role") == "assistant" and e["data"].get("message")), None)
+                record_run(run)
                 result.checks = await asyncio.to_thread(run_verifier, case, run.files, result.reply, run, verify_context)
                 for name, content in run.files.items():
                     if files_out is not None:
@@ -824,13 +1016,18 @@ class EvaluationService:
                         result.note = "运行等待提问或审批，未完成固定用例"
                     result.outcome = "failed"
                 elif status == "completed":
-                    passed = all(check.passed for check in result.checks)
-                    result.outcome = "passed" if passed else "failed"
+                    unknown_browser = case.check_previews and any(
+                        check.label == "浏览器实际日期与状态筛选" and check.detail.startswith("unknown:") for check in result.checks
+                    )
+                    if unknown_browser:
+                        result.note = "独立 Chromium 核验环境不可用"
+                    else:
+                        result.outcome = "passed" if all(check.passed for check in result.checks) else "failed"
                 else:
                     failure = next((e["data"].get("error") for e in reversed(run.events) if e["event"] == "error"), None)
-                    result.note = failure or ("运行未完成：" + str(run.run.get("reason") or status or "状态未知"))
+                    result.note = redact_evaluation_text(failure or ("运行未完成：" + str(run.run.get("reason") or status or "状态未知")), sensitive_values | run.sensitive_values)
         except EvaluationExecutionError as error:
-            result.note = str(error)
+            result.note = redact_evaluation_text(str(error), sensitive_values)
         except Exception:
             logger.exception("评测用例 %s 保存或读取失败", case_id)
             result.note = "读取或核验该用例时出错"

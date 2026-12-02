@@ -92,12 +92,16 @@ class WorkspaceMemoryRuntime:
         return BoundWorkspaceMemory(workspace_id, session_id, run_id, self.memory, self.retrieval, self.style,
                                     documents=self._documents)
 
-    async def assemble(self, session: Session, run_id: str, *, persist: bool = True) -> str:
-        """新运行的长期背景段；失败时返回空串，运行照常进行。"""
+    async def assemble(self, session: Session, run_id: str, *, persist: bool = True, explicit_only: bool = False) -> str:
+        """自动背景失败时仍核对并送达手选材料。"""
         try:
-            return (await self.assembly.assemble(session, run_id, persist=persist)).project_prompt
+            return (await self.assembly.assemble(session, run_id, persist=persist, explicit_only=explicit_only)).project_prompt
         except Exception:
-            logger.exception("装配工作区背景失败，本次运行不带长期背景 session=%s", session.id)
+            logger.exception("装配工作区背景失败 session=%s", session.id)
+            if explicit_only:
+                raise
+            if persist:
+                return (await self.assembly.assemble(session, run_id, explicit_only=True)).project_prompt
             return ""
 
     async def refresh(self, run_id: str) -> Optional[str]:

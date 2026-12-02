@@ -9,7 +9,7 @@ global.window = Object.assign(new EventTarget(), {localStorage: {
  setItem: (key,value) => preferenceStorage.set(key,value),
 }});
 const configApi={},sessionApi={},cache={};
-const ui=new Proxy({}, {get:(_,name)=>props=>React.createElement(name==='Button'?'button':name==='Input'?'input':'div',{...props,'data-component':name},props.children)});
+const ui=new Proxy({}, {get:(_,name)=>props=>name==='AlertDialog'&&!props.open?null:React.createElement(name==='Button'?'button':name==='Input'?'input':'div',{...props,'data-component':name},props.children)});
 function load(file){
  if(cache[file])return cache[file];const exports={};cache[file]=exports;
  const code=ts.transpileModule(fs.readFileSync(root+'/src/'+file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -101,10 +101,11 @@ async function main(){
  assert.ok(JSON.stringify(r.toJSON()).includes('模型与思考：b，思考关闭'));
  await act(async()=>r.unmount());
  await act(async()=>{r=create(React.createElement(ModelPicker,{...pickerProps,onSelection:next=>{sentChoice=next}}))});
- assert.deepEqual(sentChoice,{model:'a',reasoning:'high'},'已有会话优先自身选择');
+ assert.equal(sentChoice,null,'已有会话未手动改选时省略发送，由服务端沿用会话设置');
+ assert.ok(JSON.stringify(r.toJSON()).includes('模型与思考：a，思考高'),'已有会话菜单仍正确展示已保存模型与思考档');
  assert.deepEqual(preference.readModelPreference(),{model:'b',reasoning:'none'},'浏览已有会话不改最近偏好');
  await act(async()=>{preference.rememberModelPreference({model:'b',reasoning:'ultra'})});
- assert.deepEqual(sentChoice,{model:'a',reasoning:'high'},'偏好变化不影响已加载的会话');
+ assert.equal(sentChoice,null,'偏好变化不影响已加载的会话');
  await act(async()=>r.update(React.createElement(ModelPicker,{sessionId:'legacy',onSelection:next=>{sentChoice=next}})));
  assert.equal(sentChoice,null,'切换到缺少模型字段的已有会话，不发送偏好或前一会话设置');
  assert.ok(JSON.stringify(r.toJSON()).includes('沿用对话设置'));
@@ -113,9 +114,13 @@ async function main(){
  await act(async()=>r.update(React.createElement(ModelPicker,{sessionId:'partial',savedModel:'a',onSelection:next=>{sentChoice=next}})));
  assert.equal(sentChoice,null,'仅有模型的旧会话由后端解析原有思考设置');
  await act(async()=>r.update(React.createElement(ModelPicker,{sessionId:'partial',savedModel:'a',savedReasoning:'max',onSelection:next=>{sentChoice=next}})));
- assert.deepEqual(sentChoice,{model:'a',reasoning:'max'},'详情迟到后恢复会话自己的模型与思考强度');
+ assert.equal(sentChoice,null,'详情迟到后展示已保存值，发送继续省略由服务端沿用');
+ assert.ok(JSON.stringify(r.toJSON()).includes('模型与思考：a，思考最高'));
  await act(async()=>r.update(React.createElement(ModelPicker,{onSelection:next=>{sentChoice=next}})));
- assert.deepEqual(sentChoice,{model:'b',reasoning:'none'},'回到新对话才采用全局偏好');
+ assert.deepEqual(sentChoice,{model:'b',reasoning:'none'},'回到新对话且偏好有效时才采用显式偏好');
+ assert.equal(preference.explicitModelPreference(null,catalog),null,'无偏好时不发送显式选参');
+ assert.equal(preference.explicitModelPreference({model:'retired',reasoning:'max'},catalog),null,'目录变化回退时不作为显式发送值');
+ assert.equal(preference.explicitModelPreference({model:'b',reasoning:'removed'},catalog),null,'档位失效回退时不作为显式发送值');
  const deepseek={...a,id:'deepseek-flash',vendor:'deepseek',vendor_label:'DeepSeek'};
  assert.ok(JSON.stringify(r.toJSON()).includes('当前配置未提供 DeepSeek'));
  configApi.getModels=async()=>({...catalog,models:[deepseek,...catalog.models]});

@@ -9,6 +9,7 @@ import logging
 import shutil
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import AsyncGenerator, List, Callable, Optional, Protocol, Set, Tuple, Union
 
@@ -29,8 +30,8 @@ from app.domain.models.event import ErrorEvent, MessageEvent, BaseEvent, ToolEve
     ApprovalStatus, CompactEvent, ContextEvent
 from app.domain.models.file import File
 from app.domain.models.identity import RootKind
-from app.domain.models.message import Message
-from app.domain.models.run import RunReason, RunStatus, tools_for_turn
+from app.domain.models.message import InlineAttachment, Message
+from app.domain.models.run import RunReason, RunStatus, system_prompt_for_turn, tools_for_turn
 from app.domain.models.run_input import RunInput
 from app.domain.models.search import SearchResults
 from app.domain.models.session import SessionStatus
@@ -43,6 +44,7 @@ from app.domain.services.prompts.system import RuntimeEnvironment, build_system_
 from app.domain.services.run_ledger import RunLedger
 from app.domain.services.session_locks import session_lock
 from app.domain.services.task_error import format_public_error
+from app.infrastructure.external.file_storage.image_input import is_image_attachment
 from app.infrastructure.logging import set_log_session_id
 from app.domain.services.tools.a2a import A2ATool
 from app.domain.services.tools.mcp import MCPTool
@@ -114,6 +116,10 @@ class AgentTaskRunner(TaskRunner):
             preset_instruction: Optional[str] = None,
             has_mcp: Optional[bool] = None,
             has_a2a: Optional[bool] = None,
+            initial_capabilities=(),
+            capability_ready=None,
+            capability_limits=None,
+            required_capabilities=(),
     ) -> None:
         self._uow_factory = uow_factory
         self._uow = uow_factory()
@@ -176,13 +182,19 @@ class AgentTaskRunner(TaskRunner):
             ),
             write_output=self._write_output if workdir else None,
             output_dir=str(workdir.outputs) if workdir else None,
-            system_prompt=build_system_prompt(
-                environment,
-                profile=execution_profile,
-                preset_instruction=preset_instruction,
-                has_mcp=bool(has_mcp),
-                has_a2a=bool(has_a2a),
+            prompt_builder=partial(
+                build_system_prompt, environment, profile=execution_profile, preset_instruction=preset_instruction,
+                relevant_capability_limits=tuple(
+                    (action, environment.reason(capability)) for capability, action in (
+                        (Capability.FILE_ACCESS, "访问授权文件"),
+                        (Capability.LOCAL_COMMAND, "运行本机命令"),
+                        (Capability.BROWSER, "打开浏览器"),
+                    ) if capability in required_capabilities and not environment.available(capability)
+                ),
             ),
+            initial_capabilities=initial_capabilities,
+            capability_ready=capability_ready,
+            capability_limits=capability_limits,
             project_prompt=project_prompt,
             tool_policy=tool_policy,
             execution_profile=execution_profile,
@@ -221,16 +233,22 @@ class AgentTaskRunner(TaskRunner):
         flow = self._flow
         memory = flow.memory.model_copy(deep=True) if flow.memory_dirty and flow.memory is not None else None
         input_ids = list(event._input_ids) if isinstance(event, ContextEvent) else []
+        flow_state = self._run_flow_state()
+        changed = flow_state != getattr(self, "_persisted_flow_state", {})
 
         async def combined(uow: IUnitOfWork) -> None:
             if apply is not None:
                 await apply(uow)
             if memory is not None:
                 await uow.session.save_memory(self._session_id, AGENT_MEMORY_NAME, memory)
+            if changed:
+                run = await uow.run.lock(self._run_id)
+                await uow.run.save_snapshot(self._run_id, {**(run.config_snapshot or {}), **flow_state})
             if input_ids:
                 await uow.run_input.consume(input_ids, event.seq)
 
         def committed() -> None:
+            self._persisted_flow_state = flow_state
             if memory is not None:
                 flow.memory_dirty = False
             if input_ids:
@@ -278,8 +296,42 @@ class AgentTaskRunner(TaskRunner):
                 logger.warning(f"会话[{self._session_id}] 输入[{item.id}]没有可用的消息正文，跳过")
                 continue
             await self._place_attachments(event)
-            return self._to_message(event, item.id)
+            message = self._to_message(event, item.id)
+            if (getattr(self, "_workdir", None) is not None and len(event.attachments) == 1
+                    and message.has_non_image_attachments):
+                message.inline_attachment = await self._inline_attachment(event.attachments[0].filepath)
+            return message
         return None
+
+    async def _inline_attachment(self, path: Optional[str]) -> Optional[InlineAttachment]:
+        scope = self._files
+        if scope is None or not path or Path(path).suffix.lower() not in {".txt", ".md", ".markdown"}:
+            return None
+        from app.domain.services.flows.tool_pipeline import ToolInvocation
+        from app.domain.services.tools.file import FileTool
+        file_tool = FileTool(scope)
+        invocation = ToolInvocation("inline-attachment", "read_file", "", arguments={"filepath": path}, tool=file_tool)
+        if self._flow._policy_guard.match(invocation).policy.value != "allow":
+            return None
+        try:
+            rooted = scope.resolve(path)
+            entry = await file_tool._file_entry(rooted)
+            max_bytes = min(16004, scope.limits.read_bytes)
+            if entry.version.size > max_bytes:
+                return None
+            reader = await scope.files.open_reader(rooted, entry.version)
+            try:
+                raw = await asyncio.to_thread(reader.read, max_bytes)
+            finally:
+                reader.close()
+            if len(raw) != entry.version.size or (await file_tool._file_entry(rooted)).version != entry.version:
+                return None
+            text = raw.decode("utf-8-sig")
+        except (WorkspaceFileError, OSError, ValueError):
+            return None
+        if len(text) > 4000 or any(ord(char) < 32 and char not in "\t\r\n" for char in text):
+            return None
+        return InlineAttachment(path=path, text=text)
 
     async def _place_attachments(self, event: MessageEvent) -> None:
         """把附件的内容对象复制到可访问的位置，成功后替换本次输入的附件路径；失败终止运行，不静默移出模型输入。
@@ -650,6 +702,7 @@ class AgentTaskRunner(TaskRunner):
         return Message(
             message=event.message or "",
             attachments=[attachment.filepath for attachment in event.attachments if attachment.filepath],
+            has_non_image_attachments=any(not is_image_attachment(file) for file in event.attachments),
             images=event.image_inputs,
             image_mode=event.image_mode,
             skill=event.skill,
@@ -729,9 +782,10 @@ class AgentTaskRunner(TaskRunner):
                 self._register_shell(loop_event)
                 await self._handle_tool_event(loop_event)
                 if loop_event.status == ToolEventStatus.CALLED and loop_event.function_name in ('discover_mcp_tools', 'get_remote_agent_cards', 'call_remote_agent'):
-                    await self._record_tool_snapshot(self._next_turn)
+                    await self._record_tool_snapshot(None)
             elif isinstance(loop_event, TurnEvent) and loop_event.phase == TurnPhase.STARTED:
-                await self._record_tool_snapshot(loop_event.index)
+                await self._record_tool_snapshot(
+                    loop_event.index, request=(self._flow.turn_tools, self._flow.turn_system_prompt))
                 self._next_turn = loop_event.index + 1
             await self._persist(loop_event)
         self._failure_reason = RunReason.RUNNER_ERROR
@@ -766,6 +820,7 @@ class AgentTaskRunner(TaskRunner):
             run = await self._uow.run.get(self._run_id)
         if run is None:
             raise RuntimeError(f"运行[{self._run_id}]不存在")
+        self._flow.bind_run_state(self._run_id)
         self._flow.mode = run.mode
         self._next_turn = run.turns + 1
         stored = run.config_snapshot or {}
@@ -783,88 +838,89 @@ class AgentTaskRunner(TaskRunner):
             await self._mcp_tool.discover_mcp_tools(server)
         for agent_id in external.get('a2a', []):
             await self._a2a_tool.gateway.discover(agent_id)
-        revised = False
-        refresh = getattr(self, "_context_refresh", None)
-        if stored.get("system_prompt") and refresh is not None and "project_prompt" in stored:
-            # 续接沿用冻结的背景；已撤回、被替代或随会话删除的内容优先于冻结引用，先从背景里移除
-            refreshed = await refresh(self._run_id)
-            frozen = stored["project_prompt"]
-            if refreshed is not None and refreshed != frozen and frozen in stored["system_prompt"]:
-                stored = self._context_revision(stored, refreshed, self._next_turn)
-                revised = True
-        if stored.get("system_prompt"):
-            self._flow.request_system_prompt = stored["system_prompt"]
+        if self._flow._execution_profile != "dialogue":
+            self._flow.enabled_capabilities.clear()
+            await self._flow._enable_capabilities(stored.get("enabled_capabilities") or [])
+        self._flow.preloaded_skills = list(stored.get("preloaded_skills") or [])
+        self._flow.pending_skill_selections = list(stored.get("pending_skill_selections") or [])
+        self._flow._delivery_failures = set(stored.get("delivery_failures") or [])
+        self._flow._has_non_image_attachments = bool(stored.get("has_non_image_attachments"))
+        await self._flow.activate_initial_capabilities()
         if "project_prompt" in stored:
             self._flow.project_prompt = stored["project_prompt"]
-        snapshot = await self._flow.config_snapshot()
-        if getattr(self, "_skill_runtime", None):
-            snapshot["skills_frozen"] = True
+        if getattr(self, "_approval", None) is not None:
+            self._flow._freeze_menu(tools_for_turn(stored, run.turns))
+        self._persisted_flow_state = {key: stored.get(key) for key in self._run_flow_state()}
         if not stored.get("system_prompt"):
             from build_identity import read_manifest
-            updated = {**stored, **snapshot, "api_build": read_manifest()}
-        elif tools_for_turn(stored, self._next_turn) == snapshot["tools"]:
-            if not revised:
-                return
-            updated = stored
-        else:
-            revisions = [*(stored.get("tool_revisions") or []),
-                         {"from_turn": self._next_turn, "tools": snapshot["tools"]}]
-            updated = {**stored, "tool_revisions": revisions}
-        async with self._uow:
-            await self._uow.run.save_snapshot(self._run_id, updated)
+            snapshot = await self._flow.config_snapshot()
+            self._persisted_flow_state = self._run_flow_state()
+            async with self._uow:
+                current = await self._uow.run.lock(self._run_id)
+                await self._uow.run.save_snapshot(self._run_id, {
+                    **(current.config_snapshot or {}), **snapshot, **self._persisted_flow_state,
+                    "skills_frozen": bool(getattr(self, "_skill_runtime", None)), "api_build": read_manifest(),
+                })
+        elif getattr(self, "_context_refresh", None) is not None:
+            await self._refresh_context(self._next_turn)
+            if self._flow.project_prompt != stored.get("project_prompt"):
+                await self._record_tool_snapshot(self._next_turn)
 
-    @staticmethod
-    def _context_revision(stored, refreshed, index):
-        frozen = stored["project_prompt"]
-        system = stored["system_prompt"].replace(frozen, refreshed, 1) if frozen else stored["system_prompt"] + refreshed
-        reason = ("workspace_sources_changed" if "<user_selected_sources>" in refreshed
-                  and "<user_selected_sources>" not in frozen else "unavailable_after_freeze")
-        return {**stored, "project_prompt": refreshed, "system_prompt": system,
-                "initial_system_prompt": stored.get("initial_system_prompt", stored["system_prompt"]),
-                "context_revisions": [*(stored.get("context_revisions") or []),
-                                      {"from_turn": index, "reason": reason, "system_prompt": system}]}
+    def _run_flow_state(self) -> dict:
+        flow = self._flow
+        return {
+            "enabled_capabilities": sorted(flow.enabled_capabilities),
+            "preloaded_skills": list(flow.preloaded_skills),
+            "pending_skill_selections": list(flow.pending_skill_selections),
+            "delivery_failures": sorted(flow._delivery_failures),
+            "has_non_image_attachments": flow._has_non_image_attachments,
+        }
 
     async def _refresh_context(self, index: int) -> None:
         refresh = getattr(self, "_context_refresh", None)
-        if refresh is None:
-            return
-        # 清单核对失败时异常向上传播，不能静默发送未经核对的旧背景。
-        refreshed = await refresh(self._run_id)
-        if refreshed is None:
-            return
-        async with self._uow_factory() as uow:
-            run = await uow.run.get(self._run_id)
-            if run is None or not run.status.active:
-                raise _RunClosed()
-            stored = run.config_snapshot or {}
-            frozen = stored.get("project_prompt")
-            if frozen is not None and refreshed != frozen:
-                if frozen not in stored.get("system_prompt", ""):
-                    raise RuntimeError("冻结背景与系统提示不一致，无法安全更新")
-                stored = self._context_revision(stored, refreshed, index)
-                await uow.run.save_snapshot(self._run_id, stored)
-            self._flow.project_prompt = stored.get("project_prompt", "")
-            self._flow.request_system_prompt = stored.get("system_prompt")
+        if refresh is not None:
+            refreshed = await refresh(self._run_id)
+            if refreshed is not None:
+                self._flow.project_prompt = refreshed
 
-    async def _record_tool_snapshot(self, index):
-        tools = self._flow._tool_schemas()
+    async def _record_tool_snapshot(self, index: int | None, *, request=None):
+        flow = self._flow
         mcp = getattr(self._mcp_tool, 'gateway', None)
         a2a = getattr(self._a2a_tool, 'gateway', None)
         external = {'mcp': list(getattr(mcp, 'tools', {}) or {}),
                     'a2a': list(getattr(a2a, 'agent_cards', {}) or {})}
         async with self._uow:
-            run = await self._uow.run.get(self._run_id)
-            if run is None:
-                return
+            run = await self._uow.run.lock(self._run_id)
+            if run is None or run.status.terminal:
+                raise _RunClosed()
             stored = run.config_snapshot or {}
-            if tools_for_turn(stored, index) == tools and stored.get('external_services') == external:
-                return
-            revisions = list(stored.get('tool_revisions', []))
-            if tools_for_turn(stored, index) != tools:
-                revisions = [r for r in revisions if r['from_turn'] < index]
-                revisions.append({'from_turn': index, 'tools': tools})
-            await self._uow.run.save_snapshot(self._run_id, {**stored, 'tool_revisions': revisions,
-                                                            'external_services': external})
+            updated = {**stored, "external_services": external}
+            if index is not None:
+                if request is None:
+                    tools = flow._tool_schemas()
+                    prompt = flow.request_system_prompt or flow._effective_system_prompt(tools)
+                else:
+                    tools, prompt = request
+                if tools_for_turn(stored, index) != tools:
+                    revisions = [r for r in stored.get("tool_revisions", []) if r["from_turn"] < index]
+                    updated["tool_revisions"] = [*revisions, {"from_turn": index, "tools": tools}]
+                if system_prompt_for_turn(stored, index) != prompt:
+                    revisions = [r for r in stored.get("context_revisions", []) if r["from_turn"] < index]
+                    previous = next((r for r in stored.get("context_revisions", []) if r["from_turn"] == index), None)
+                    reason = previous["reason"] if previous else "tool_menu_changed"
+                    frozen = stored.get("project_prompt") or ""
+                    if flow.project_prompt != frozen:
+                        reason = ("workspace_sources_changed" if "<user_selected_sources>" in flow.project_prompt
+                                  and "<user_selected_sources>" not in frozen else "unavailable_after_freeze")
+                    updated.update(initial_system_prompt=stored.get("initial_system_prompt", stored["system_prompt"]),
+                                   system_prompt=prompt,
+                                   context_revisions=[*revisions, {"from_turn": index, "reason": reason,
+                                                                    "system_prompt": prompt}])
+                updated.update(project_prompt=flow.project_prompt, **self._run_flow_state())
+            if updated != stored:
+                await self._uow.run.save_snapshot(self._run_id, updated)
+        if index is not None:
+            self._persisted_flow_state = self._run_flow_state()
 
     async def stop_processes(self, run_id: str, settle_seconds: float = STOP_SETTLE_SECONDS) -> List[CleanupTarget]:
         """停止后的收尾：逐个终止登记的 Shell 会话，等待协程退出后收集 A2A 远端取消结果，写入一条 cleanup 事件。

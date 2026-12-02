@@ -10,6 +10,7 @@ from app.domain.external.process_executor import ProcessOwner
 from app.domain.models.capability import UnavailableReason
 from app.domain.services.file_scope import FileScope
 from app.infrastructure.external.browser.local_session import DeferredBrowserSession, LocalBrowserSession
+from app.infrastructure.external.browser.network_policy import BrowserNetworkPolicy
 from app.infrastructure.external.components.local_components import BROWSER_ID, LocalRuntimeComponents
 from app.infrastructure.external.execution.process_executor import SupervisedProcessExecutor
 from app.infrastructure.external.execution.shell_bridge import LocalShellBridge
@@ -98,12 +99,17 @@ async def open_browser_session(
         session_id: str | None,
         run_id: str,
         download_dir: Path | None = None,
+    static_preview_service=None,
 ) -> DeferredBrowserSession:
     if run_id in _browsers:
         return _browsers[run_id]
     profile = BrowserProfile(workspace_id=workspace_id, session_id=session_id if workspace_id is None else None)
+    if static_preview_service is None:
+        from app.interfaces.service_dependencies import get_static_preview_service
+        static_preview_service = get_static_preview_service()
+    policy = BrowserNetworkPolicy(run_id, static_preview_service.allows_run_asset)
     session = LocalBrowserSession(
-        get_components(), data_root().browser_profiles, download_dir=download_dir,
+        get_components(), data_root().browser_profiles, download_dir=download_dir, network_policy=policy,
         executor_factory=get_process_executor, owner=ProcessOwner(session_id=session_id, run_id=run_id))
     deferred = DeferredBrowserSession(session, profile, on_close=lambda: _browsers.pop(run_id, None))
     _browsers[run_id] = deferred
@@ -136,11 +142,13 @@ def has_active_browser_sessions() -> bool:
 
 
 async def stop_run_resources(run_id: str) -> bool:
-    confirmed = True
+    from app.interfaces.service_dependencies import get_static_preview_service
+
+    get_static_preview_service().release_run_mounts(run_id)
     shell = _shells.get(run_id)
-    if shell is not None:
-        confirmed = await shell.destroy()
-    browser = _browsers.get(run_id)
-    if browser is not None:
-        await browser.stop()
-    return confirmed
+    try:
+        return await shell.destroy() if shell is not None else True
+    finally:
+        browser = _browsers.get(run_id)
+        if browser is not None:
+            await browser.stop()

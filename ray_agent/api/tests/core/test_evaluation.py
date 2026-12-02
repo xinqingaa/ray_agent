@@ -19,7 +19,7 @@ def test_verification_uses_delivered_bytes_and_fixed_page_width():
     assert not next(check for check in verify_brief({"提纲.md": overlong.encode()}) if check.label == "符合一页限制").passed
     assert not verify_brief({})[0].passed
     assert not verify_excel({"损坏.xlsx": b"bad bytes"})[0].passed
-    assert [check.passed for check in verify_ppt({})] == [False, False]
+    assert [check.passed for check in verify_ppt({})] == [False, False, False, False]
 
 
 def test_both_builds_and_saved_reference_compare_with_independent_artifacts(tmp_path, monkeypatch):
@@ -134,19 +134,22 @@ def test_verify_ppt_extracts_tables_and_groups_and_verify_excel_handles_uncached
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     table = slide.shapes.add_table(2, 2, Inches(1), Inches(1), Inches(4), Inches(1.5)).table
-    table.cell(0, 0).text = "支付对账"
+    table.cell(0, 0).text = "已完成"
     table.cell(0, 1).text = "17"
-    table.cell(1, 0).text = "9"
-    table.cell(1, 1).text = "林岚"
+    table.cell(1, 0).text = "本周计划"
+    table.cell(1, 1).text = "9"
     group = slide.shapes.add_group_shape()
     tb = group.shapes.add_textbox(Inches(1), Inches(3), Inches(3), Inches(1))
-    tb.text_frame.text = "目标 12月4日"
+    tb.text_frame.text = "支付对账 负责人林岚 目标 12月4日"
+    for _ in range(2):
+        prs.slides.add_slide(prs.slide_layouts[6])
     ppt_buf = BytesIO()
     prs.save(ppt_buf)
 
     # 无文字页 PDF 仅测 PPTX 提取路径 + 空 PDF 报错路径
     writer = PdfWriter()
-    writer.add_blank_page(width=200, height=200)
+    for _ in range(3):
+        writer.add_blank_page(width=200, height=200)
     pdf_buf = BytesIO()
     writer.write(pdf_buf)
 
@@ -177,7 +180,7 @@ def test_verify_ppt_extracts_tables_and_groups_and_verify_excel_handles_uncached
 def test_caserun_metrics_and_trace_aggregation():
     events = [
         {"event": "turn", "data": {
-            "phase": "started", "index": 1,
+            "run_id": "r1", "phase": "started", "index": 1,
             "context_estimate": {"system_prompt": 1000, "tools": 500, "history": 200, "tool_results": 100},
         }},
         {"event": "tool", "data": {
@@ -195,7 +198,7 @@ def test_caserun_metrics_and_trace_aggregation():
             "content": {"outcome": {"success": True}},
         }},
         {"event": "turn", "data": {
-            "phase": "completed", "index": 1, "ttft_ms": 300, "model_ms": 900, "tools_ms": 215, "decode_ms": 500,
+            "run_id": "r1", "phase": "completed", "index": 1, "ttft_ms": 300, "model_ms": 900, "tools_ms": 215, "decode_ms": 500,
             "usage": {"prompt_tokens": 2000, "completion_tokens": 250, "cached_tokens": 1200, "cost_nano_usd": 1000},
         }},
         {"event": "compact", "data": {"trigger": "watermark", "usage": {"prompt_tokens": 500, "completion_tokens": 50}}},
@@ -384,7 +387,7 @@ def test_suite_v2_all_14_verifiers_positive_and_negative(tmp_path):
 
     # A3: HTML + previews
     html_ok = "<html><body><script></script><table><tr><td>李涛</td><td>待确认</td></tr></table></body></html>".encode()
-    assert all(c.passed for c in run_verifier(CASES["A3-web-shift"], {"shift.html": html_ok}, run=SimpleNamespace(previews=[{"ok": True}])))
+    assert not all(c.passed for c in run_verifier(CASES["A3-web-shift"], {"shift.html": html_ok}, run=SimpleNamespace(previews=[{"ok": True}])))
     assert not all(c.passed for c in run_verifier(CASES["A3-web-shift"], {"shift.html": html_ok}, run=SimpleNamespace(previews=[])))
 
     # B2 / B3
@@ -394,7 +397,7 @@ def test_suite_v2_all_14_verifiers_positive_and_negative(tmp_path):
 
     # C1 / C2 / C3
     c1_run = CaseRun([{"status": "completed", "tool_calls": 0}], [], {}, 100, session_participate_in_memory=False, workspace_memories_after=[])
-    assert all(c.passed for c in run_verifier(CASES["C1-emotion-empathy"], {}, "我理解最近连续加班的疲惫，先深呼吸歇一歇。", run=c1_run))
+    assert not all(c.passed for c in run_verifier(CASES["C1-emotion-empathy"], {}, "我理解最近连续加班的疲惫，先深呼吸歇一歇。", run=c1_run))
     c1_bad = CaseRun([{"status": "completed", "tool_calls": 1}], [], {}, 100, session_participate_in_memory=True, workspace_memories_after=[])
     assert not all(c.passed for c in run_verifier(CASES["C1-emotion-empathy"], {}, "审计 工具调用", run=c1_bad))
 
@@ -614,8 +617,7 @@ def test_evaluation_judge_single_pairwise_swap_and_failure_isolation():
             "```json\n"
             + json.dumps({
                 "dimensions": [
-                    {"name": "口径清晰", "score": 5, "reason": "计算准确"},
-                    {"name": "图表完整", "score": 4, "reason": "包含汇总表"},
+                    {"name": label, "score": 4, "reason": "准确"} for label in labels
                 ],
                 "overall": 4.5,
                 "summary": "结构清晰，数据一致。",
@@ -625,6 +627,7 @@ def test_evaluation_judge_single_pairwise_swap_and_failure_isolation():
 
     judge = EvaluationJudge(invoke_fn=mock_single)
     case = CASES["A1-excel-dirty"]
+    labels = case.info.rubric_labels
     cand = EvaluationResult(
         case_id="A1-excel-dirty",
         side="candidate",
@@ -636,7 +639,7 @@ def test_evaluation_judge_single_pairwise_swap_and_failure_isolation():
     single_res = asyncio.run(judge.score_single(case, cand, {"report.md": b"# Summary\nOK"}, "judge-x"))
     assert single_res.judge_model == "judge-x"
     assert single_res.overall == 4.5
-    assert len(single_res.dimensions) == 2
+    assert len(single_res.dimensions) == len(labels)
     assert single_res.error is None
 
     # 2. 位置对调一致 -> candidate 获胜
@@ -719,17 +722,20 @@ def test_workspace_eval_parent_bypasses_system_temp_and_static_preview_mount_pay
         if path == "/previews":
             return httpx.Response(200, json={"data": {"previews": [{
                 "id": "p-static",
+                "run_id": "r-web",
                 "kind": "static",
                 "root_id": "r-session",
                 "relative_path": "看板.html",
-                "entry_path": "看板.html",
+                "entry_path": "",
                 "preview_url": None,
             }]}})
         if path == "/previews/static/mounts":
             payload = json.loads(request.content)
             StaticPreviewMountRequest.model_validate(payload)
             mounts_seen.append(payload)
-            return httpx.Response(200, json={"data": {"preview_url": "http://127.0.0.1:9/s/tok/看板.html"}})
+            return httpx.Response(200, json={"data": {"preview_url": "http://127.0.0.1:9/s/tok/看板.html", "mount_token": "tok"}})
+        if path == "/previews/static/mounts/tok" and request.method == "DELETE":
+            return httpx.Response(200, json={"data": {"deleted": True}})
         raise AssertionError(f"未预期请求: {request.method} {path}")
 
     async def fake_probe():

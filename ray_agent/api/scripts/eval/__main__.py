@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.application.services.evaluation_cases import CASES, GROUPS, SUITE_VERSION
-from app.domain.models.evaluation import EvaluationBatch, EvaluationPatch, EvaluationStart
+from app.domain.models.evaluation import EvaluationBatch, EvaluationDelta, EvaluationPatch, EvaluationStart
 from app.domain.models.model_catalog import active_models, configured_sampling, connection_issue
 from app.infrastructure.external.llm.model_connections import load_model_connections
 from core.paths import DataRootMissing, data_root
@@ -43,15 +43,23 @@ def resolve_cli_cases(suite: str | None, cases_arg: str | None) -> list[str]:
     return list(CASES)
 
 
+def render_delta(delta: EvaluationDelta) -> tuple[str, str, str]:
+    return (
+        f"{delta.first_prompt_ratio:.2f}×" if delta.first_prompt_ratio is not None else "—",
+        f"{delta.elapsed_delta_ms:+d}" if delta.elapsed_delta_ms is not None else "—",
+        f"{delta.score_delta:+.2f}" if delta.score_delta is not None else "—",
+    )
+
+
 def render_batch_markdown(batch: EvaluationBatch) -> str:
     cand_label = batch.candidate_info.label if batch.candidate_info else batch.candidate
-    base_label = batch.baseline_info.label if batch.baseline_info else batch.baseline
+    base_label = batch.baseline
     lines = [
         f"# RayAgent 评测报告 · {batch.name or cand_label}",
         "",
         f"- 批次 ID：`{batch.id}`",
         f"- 套件版本：`{batch.suite_version}`",
-        f"- 模式：`{batch.mode}`",
+        f"- 模式：`{batch.mode}`" + (f" · `{batch.ablation_mode}`" if batch.ablation_mode else ""),
         f"- 候选版本：`{cand_label}`" + (f" vs 基准 `{base_label}`" if base_label else ""),
         f"- 模型：`{batch.model}`" + (f" vs `{batch.baseline_model}`" if batch.baseline_model else ""),
         f"- 状态：`{batch.state}` · 每题重复 {batch.repeats} 次",
@@ -64,6 +72,16 @@ def render_batch_markdown(batch: EvaluationBatch) -> str:
         in_tok = r.metrics.input_tokens if r.metrics and r.metrics.input_tokens is not None else "—"
         hit = f"{r.metrics.cache_hit_rate * 100:.1f}%" if r.metrics and r.metrics.cache_hit_rate is not None else "—"
         lines.append(f"| {r.case_id} | {r.side} | {r.repetition} | {r.outcome} | {elapsed_ms} | {in_tok} | {hit} |")
+    if batch.total_delta:
+        lines.extend(["", "## 当前侧相对裸基线",
+                      "| 用例 | 重复 | 首轮输入倍数 | 耗时差(ms) | L1 分差 |",
+                      "|---|---|---:|---:|---:|"])
+        for delta in batch.pair_deltas:
+            lines.append(f"| {delta.case_id} | {delta.repetition} | " + " | ".join(render_delta(delta)) + " |")
+        lines.append("| 合计 | — | " + " | ".join(render_delta(batch.total_delta)) + " |")
+        for result in batch.results:
+            lines.extend(f"- {result.case_id} · {result.side} · 第 {result.repetition} 次 · {warning}"
+                         for warning in result.condition_warnings)
     if batch.condition_warnings:
         lines.extend(["", "## 条件差异提示", *[f"- {w}" for w in batch.condition_warnings]])
     return "\n".join(lines) + "\n"
@@ -89,7 +107,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--suite", choices=["smoke", "full"], default="smoke", help="预设用例集：smoke (4题) 或 full (14题)")
     parser.add_argument("--cases", default=None, help="逗号分隔的用例 ID（覆盖 --suite）")
     parser.add_argument("--model", default=None, help="候选模型 ID")
-    parser.add_argument("--mode", choices=["single", "saved_version", "git_tag", "models", "preset_ablation"], default="single")
+    parser.add_argument("--mode", choices=["single", "saved_version", "git_tag", "models", "preset_ablation", "bare"], default="single")
+    parser.add_argument("--ablation-mode", choices=["preset_body_only"], help="仅用于 preset_ablation，基准侧屏蔽预设正文")
     parser.add_argument("--baseline-version", default=None, help="saved_version 模式的基线批次 UUID")
     parser.add_argument("--baseline-tag", default=None, help="git_tag 模式的历史版本 Tag（如 v0.0.1）")
     parser.add_argument("--compare-model", default=None, help="models 模式的基准模型 ID")
@@ -101,7 +120,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data-root", type=Path, default=None, help="评测存储根目录（默认为 <data_root>/evaluation，不打开主库 SQLite）")
     parser.add_argument("--api-url", default=None, help="可选：直连已运行的核心 /api 地址")
     parser.add_argument("--token", default=None, help="配合 --api-url 使用的实例令牌")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.ablation_mode and args.mode != "preset_ablation":
+        parser.error("--ablation-mode 需要 --mode preset_ablation")
+    if args.mode == "bare" and any((args.compare_model, args.baseline_version, args.baseline_tag)):
+        parser.error("--mode bare 使用同模型裸基线")
+    return args
 
 
 async def _local_sampling(model: str) -> dict:
@@ -155,6 +179,7 @@ async def main(argv: list[str] | None = None) -> int:
     ref_uuid = UUID(args.baseline_version) if args.baseline_version else None
     req = EvaluationStart(
         mode=args.mode,
+        ablation_mode=args.ablation_mode,
         model=args.model,
         baseline_model=args.compare_model,
         cases=cases,
@@ -180,6 +205,11 @@ async def main(argv: list[str] | None = None) -> int:
             batch = svc.patch(batch.id, EvaluationPatch(pinned_baseline=True))
 
     print(f"评测完成：{batch.id} · 状态={batch.state} · 结果数={len(batch.results)}")
+    if batch.total_delta:
+        print("当前侧相对裸基线 · 首轮输入倍数 / 耗时差(ms) / L1 分差")
+        for delta in batch.pair_deltas:
+            print(f"{delta.case_id} #{delta.repetition} · " + " / ".join(render_delta(delta)))
+        print("合计 · " + " / ".join(render_delta(batch.total_delta)))
     if args.export_md:
         args.export_md.parent.mkdir(parents=True, exist_ok=True)
         args.export_md.write_text(render_batch_markdown(batch), encoding="utf-8")

@@ -19,7 +19,7 @@ import {downloadSessionFile} from '@/components/workbench/workbench'
 import type {EvaluationArtifact, EvaluationBatch, EvaluationCaseId, EvaluationOverview, EvaluationResult} from '@/lib/api/evaluation'
 import {downloadEvalArtifact, type PreviewSource} from '@/lib/api/preview'
 import {copyText} from '@/lib/clipboard'
-import {batchRuns, caseScore, elapsed, evaluationError, evaluationOutcomes, resolveCaseMaxScore, resolveDisplayOrder, scoreCaseResult, timingChange} from '@/lib/evaluation-summary'
+import {batchRuns, caseScore, elapsed, evaluationError, evaluationOutcomes, pairComparison, resolveCaseMaxScore, resolveDisplayOrder, scoreCaseResult, timingChange} from '@/lib/evaluation-summary'
 import type {FileView} from '@/lib/session-view'
 import {cn} from '@/lib/utils'
 
@@ -311,7 +311,7 @@ const metrics: {label: string; format: (value: Metrics) => string}[] = [
   {label: '估算费用', format: costs},
 ]
 
-function TraceAndTiming({sides}: {sides: Side[]}) {
+function TraceAndTiming({sides, maxScore}: {sides: Side[]; maxScore: number}) {
   const tracedSides = sides.filter(s => s.result?.trace)
   const [traceSideLabel, setTraceSideLabel] = useState<string>(tracedSides.at(-1)?.label ?? sides.at(-1)?.label ?? '')
   const activeSide = tracedSides.find(s => s.label === traceSideLabel) ?? tracedSides.at(-1) ?? sides.at(-1)
@@ -319,15 +319,16 @@ function TraceAndTiming({sides}: {sides: Side[]}) {
   const trace = activeResult?.trace
 
   const [first, second] = sides
-  const baseline = first.result?.metrics
-  const candidate = second?.result?.metrics
-  const delta = baseline && candidate && first.result?.outcome !== 'error' && second?.result?.outcome !== 'error'
-    ? candidate.elapsed_ms - baseline.elapsed_ms : null
+  const cmp = second ? pairComparison(second.result, first.result, maxScore) : null
+  const delta = cmp?.elapsedDeltaMs ?? null
 
   return <div className="space-y-4">
-    {delta != null && (
-      <div className="rounded-lg border border-border/70 bg-muted/35 px-3.5 py-2 tabular-nums text-sm font-medium">
-        当前版对比基准：{timingChange(delta)}
+    {second && (delta != null || cmp?.firstPromptRatio != null || cmp?.scoreDelta != null) && (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/70 bg-muted/35 px-3.5 py-2 tabular-nums text-sm font-medium">
+        {delta != null && <span>耗时对比基准：{timingChange(delta)}</span>}
+        {cmp?.firstPromptRatio != null && <span>首轮输入载荷：{cmp.firstPromptRatio}×</span>}
+        {cmp?.totalInputRatio != null && <span>总输入载荷：{cmp.totalInputRatio}×</span>}
+        {cmp?.scoreDelta != null && <span>分差：{cmp.scoreDelta > 0 ? `+${cmp.scoreDelta}` : cmp.scoreDelta} 分</span>}
       </div>
     )}
 
@@ -371,7 +372,9 @@ function TraceAndTiming({sides}: {sides: Side[]}) {
               }}/>
             )}
             <div className="flex flex-wrap gap-1.5 text-[11px]">
-              {trace.execution_profile && <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">轮廓: {trace.execution_profile}</span>}
+              <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">轮廓: {trace.execution_profile ?? '未记录'}</span>
+              <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">首轮候选工具: {trace.tool_count ?? '未记录'}</span>
+              {trace.first_turn_prompt_tokens != null && <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">首轮输入: {number.format(trace.first_turn_prompt_tokens)}</span>}
               {trace.active_preset_id && <span className="rounded bg-signal-soft px-1.5 py-0.5 text-signal">预设: {trace.active_preset_id}</span>}
               {trace.used_read_document && <span className="rounded bg-muted px-1.5 py-0.5">read_document</span>}
               {trace.used_verify_office && <span className="rounded bg-muted px-1.5 py-0.5">verify_office</span>}
@@ -380,6 +383,9 @@ function TraceAndTiming({sides}: {sides: Side[]}) {
               {(trace.memory_injected_count ?? 0) > 0 && <span className="rounded bg-muted px-1.5 py-0.5">注入记忆 {trace.memory_injected_count}</span>}
               {(trace.tool_error_count ?? 0) > 0 && <span className="rounded bg-state-failed-soft px-1.5 py-0.5 text-state-failed">工具异常 {trace.tool_error_count}</span>}
             </div>
+            <p className="text-xs text-muted-foreground">
+              预加载 Skill：{trace.preloaded_skills == null ? '未记录' : (trace.preloaded_skills.length ? trace.preloaded_skills.join('、') : '无')}
+            </p>
             {(trace.loaded_skills?.length ?? 0) > 0 && (
               <p className="text-xs text-muted-foreground">主动加载 Skill：{trace.loaded_skills?.join('、')}</p>
             )}
@@ -723,7 +729,7 @@ export function EvaluationDetail({
       {view === 'evidence' && (
         <Verification batchId={batch.id} sides={pairs} onOpen={setModalTarget}/>
       )}
-      {view === 'timing' && <TraceAndTiming key={`${caseId}:${repetition}`} sides={pairs}/>}
+      {view === 'timing' && <TraceAndTiming key={`${caseId}:${repetition}`} sides={pairs} maxScore={maxScore}/>}
       {view === 'judge' && <JudgeView sides={pairs}/>}
       {view === 'review' && (
         <BlindReview

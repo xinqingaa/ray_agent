@@ -1,9 +1,11 @@
 """内置 Skill 与场景预设的唯一声明式注册表，供 SkillService 初始化与接口下发共用。"""
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from app.domain.models.capability import Capability
 from app.domain.models.skill_preset import BuiltinSkillSpec, PresetDefinition, PresetStarter
 
 _SKIP_DIRS = {"__pycache__"}
@@ -40,7 +42,7 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
         preset=PresetDefinition(
             id="preset-ppt",
             title="制作 PPT",
-            subtitle="对齐结构，生成可预览可导出演示稿",
+            subtitle="逐页组织内容，开启本机执行可生成可编辑 PPTX",
             icon="presentation",
             placeholder="说明主题、受众和大致页数，也可直接拖入参考文档",
             starters=[
@@ -60,6 +62,9 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
             depends_on=["presentation-design", "verification-critique"],
             default_participate_in_memory=True,
             execution_profile="workspace_task",
+            preferred_reasoning_effort="medium",
+            required_capabilities=[Capability.FILE_ACCESS, Capability.LOCAL_COMMAND],
+            initial_capabilities=["files", "delivery", "shell"],
             order=1,
         ),
     ),
@@ -70,7 +75,7 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
         preset=PresetDefinition(
             id="preset-excel",
             title="清洗 Excel",
-            subtitle="多表整合、口径清洗与公式核算",
+            subtitle="清洗明细并核对汇总，开启本机执行可生成可编辑 XLSX",
             icon="table",
             placeholder="拖入表格并说明合并、清洗或汇总要求",
             starters=[
@@ -90,6 +95,9 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
             depends_on=["verification-critique"],
             default_participate_in_memory=True,
             execution_profile="workspace_task",
+            preferred_reasoning_effort="medium",
+            required_capabilities=[Capability.FILE_ACCESS, Capability.LOCAL_COMMAND],
+            initial_capabilities=["files", "delivery", "shell"],
             order=2,
         ),
     ),
@@ -117,9 +125,12 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
                     prompt="帮我做一个结构清晰、适配桌面与手机屏幕的互动展示页，做好页面自检并登记预览。",
                 ),
             ],
-            depends_on=["presentation-design", "verification-critique"],
+            depends_on=["verification-critique"],
             default_participate_in_memory=True,
             execution_profile="workspace_task",
+            preferred_reasoning_effort="medium",
+            required_capabilities=[Capability.FILE_ACCESS],
+            initial_capabilities=["files", "preview", "delivery", "browser"],
             order=3,
         ),
     ),
@@ -150,6 +161,9 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
             depends_on=[],
             default_participate_in_memory=True,
             execution_profile="interactive",
+            preferred_reasoning_effort="low",
+            required_capabilities=[],
+            initial_capabilities=["read"],
             order=4,
         ),
     ),
@@ -178,9 +192,12 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
                     prompt="请进入【行情与备考规划】模式：帮我联网调研这个岗位的最新考察趋势、常见门槛与针对性备考计划。",
                 ),
             ],
-            depends_on=["research-grounding"],
+            depends_on=[],
             default_participate_in_memory=True,
             execution_profile="interactive",
+            preferred_reasoning_effort="low",
+            required_capabilities=[],
+            initial_capabilities=["read", "web"],
             order=5,
         ),
     ),
@@ -208,6 +225,9 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
             depends_on=[],
             default_participate_in_memory=False,
             execution_profile="dialogue",
+            preferred_reasoning_effort="low",
+            required_capabilities=[],
+            initial_capabilities=[],
             order=6,
         ),
     ),
@@ -216,16 +236,29 @@ BUILTIN_SKILLS: Dict[str, BuiltinSkillSpec] = {
 
 def validate_registry() -> None:
     """校验内置依赖引用合法且无环。"""
-    for spec in BUILTIN_SKILLS.values():
-        if not spec.preset:
+    graph = {}
+    for key, spec in BUILTIN_SKILLS.items():
+        preset = spec.preset
+        if key != spec.id or (preset is not None) != (spec.category == "preset"):
+            raise ValueError(f"内置 Skill 元数据不一致：{key}")
+        if preset is None:
+            graph[key] = []
             continue
-        seen = {spec.id}
-        for dep in spec.preset.depends_on:
-            if dep not in BUILTIN_SKILLS:
-                raise ValueError(f"内置预设 {spec.id} 依赖了未知内置 Skill: {dep}")
-            if dep in seen:
-                raise ValueError(f"内置预设 {spec.id} 存在重复或自依赖: {dep}")
-            seen.add(dep)
+        if preset.id != key:
+            raise ValueError(f"内置预设 ID 不一致：{key}")
+        for values in (preset.depends_on, preset.initial_capabilities, preset.required_capabilities):
+            if len(values) != len(set(values)):
+                raise ValueError(f"内置预设存在重复配置：{key}")
+        graph[key] = preset.depends_on
+    try:
+        tuple(TopologicalSorter(graph).static_order())
+    except CycleError as error:
+        raise ValueError(f"内置 Skill 依赖存在环：{error.args[1]}") from error
+    for key, dependencies in graph.items():
+        for dependency in dependencies:
+            target = BUILTIN_SKILLS.get(dependency)
+            if target is None or target.category != "foundation" or target.preset is not None:
+                raise ValueError(f"内置预设 {key} 的依赖必须指向基础 Skill：{dependency}")
 
 
 validate_registry()

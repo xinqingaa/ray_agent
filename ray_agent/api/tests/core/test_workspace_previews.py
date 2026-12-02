@@ -25,6 +25,7 @@ from app.application.services.data_service import RESET_CONFIRMATION, DataServic
 from app.application.services.preview_runtime_service import PreviewRuntimeService
 from app.application.services.root_access import RootBindings
 from app.application.services.session_service import SessionService
+from app.application.services.static_preview_service import StaticPreviewService
 from app.application.services.workspace_service import WorkspaceService, workspace_delete_handler
 from app.domain.external.workspace_files import FileLimits
 from app.domain.models.app_config import AgentConfig, ToolPolicy, ToolPolicyConfig
@@ -39,10 +40,12 @@ from app.domain.services.prompts.system import Capability, CapabilityStatus, Run
 from app.domain.services.tool_policy import builtin_tool_catalog, resolve_policy
 from app.domain.services.tools.preview import PreviewTool
 from app.infrastructure.external.execution.process_executor import SupervisedProcessExecutor
+from app.infrastructure.external.execution.runtime import stop_run_resources
 from app.infrastructure.external.execution.supervisor_client import SupervisorClient
 from app.infrastructure.external.execution.supervisor_lifecycle import ensure_supervisor, stop_supervisor
 from app.infrastructure.external.file_storage.local_file_storage import LocalFileStorage
 from app.infrastructure.external.workspace_files.posix import PosixWorkspaceFiles
+from app.interfaces import service_dependencies
 from app.interfaces.endpoints.managed_preview_routes import router as managed_preview_router
 from app.interfaces.errors.exception_handlers import register_exception_handlers
 from app.interfaces.service_dependencies import get_preview_runtime_service
@@ -141,6 +144,10 @@ async def _build_preview_stack(
     async def load_config():
         return SimpleNamespace(agent_config=AgentConfig(standalone_execution_enabled=bool(holder["standalone"])))
 
+    preview_port = {"value": 18991}
+    static_previews = StaticPreviewService(
+        None, root_files, bindings, lambda: preview_port["value"], lambda: holder["settings"],
+    )
     previews = PreviewRuntimeService(
         uow_factory=uow_factory,
         read_uow_factory=read_factory,
@@ -150,6 +157,7 @@ async def _build_preview_stack(
         command_available_probe=command_probe,
         app_config_loader=load_config,
         settings_provider=lambda: holder["settings"],
+        static_preview_service=static_previews,
     )
     workspaces = WorkspaceService(
         uow_factory=uow_factory,
@@ -176,6 +184,8 @@ async def _build_preview_stack(
     return SimpleNamespace(
         env=env,
         previews=previews,
+        static_previews=static_previews,
+        preview_port=preview_port,
         workspaces=workspaces,
         sessions=sessions,
         bindings=bindings,
@@ -219,7 +229,11 @@ def test_register_idempotency_static_and_managed_service_lifecycle_with_supervis
                 relative_path="portal.html",
             )
             assert err is None and tail == ""
-            assert static_view.kind == "static" and static_view.state == "ready" and static_view.preview_url is None
+            assert static_view.kind == "static" and static_view.state == "ready" and static_view.port is None
+            assert static_view.preview_url.startswith("http://127.0.0.1:18991/s/")
+            old_token = static_view.preview_url.split("/")[4]
+            assert stack.static_previews.get_mount(old_token).kind == "root_file"
+            assert (await stack.previews.get_preview(static_view.id)).preview_url is None
 
             static_v2, _, err2 = await stack.previews.register(
                 workspace_id=ws.workspace.id,
@@ -231,8 +245,31 @@ def test_register_idempotency_static_and_managed_service_lifecycle_with_supervis
                 relative_path="portal.html",
             )
             assert err2 is None and static_v2.id == static_view.id and static_v2.name == "静态门户 v2"
+            assert static_v2.preview_url != static_view.preview_url
+            assert stack.static_previews.get_mount(old_token) is None
             with pytest.raises(BadRequestError):
                 await stack.previews.start(static_view.id)
+            (folder / "site").mkdir()
+            (folder / "site" / "index.html").write_text("<h1>Site</h1>")
+            directory, _, error = await stack.previews.register(
+                workspace_id=ws.workspace.id, session_id=session.id, run_id=None,
+                name="静态目录", kind="static", root_id=root_id, relative_path="site",
+            )
+            assert error is None and directory.entry_path == "index.html"
+            token = directory.preview_url.split("/")[4]
+            assert stack.static_previews.get_mount(token).kind == "root_dir"
+            await stack.previews.delete(directory.id)
+            assert stack.static_previews.get_mount(token) is None
+
+            stack.preview_port["value"] = None
+            saved, _, error = await stack.previews.register(
+                workspace_id=ws.workspace.id, session_id=session.id, run_id=None,
+                name="静态门户 v3", kind="static", root_id=root_id, relative_path="portal.html",
+            )
+            assert saved.id == static_view.id and saved.preview_url is None and "无法签发静态地址" in error
+            assert stack.static_previews.get_mount(static_v2.preview_url.split("/")[4]) is None
+            assert (await stack.previews.get_preview(saved.id)).name == "静态门户 v3"
+            stack.preview_port["value"] = 18991
 
             # 2. 轻量服务登记 -> 自动启动 -> 回环健康检查 -> 真实 HTTP 访问与增量日志
             app_dir = folder / "shift_tool"
@@ -557,7 +594,7 @@ def test_managed_preview_security_guards_quotas_and_flags(tmp_path):
     with_database(tmp_path, run, timeout=60)
 
 
-def test_register_preview_tool_policy_and_preview_event(tmp_path):
+def test_register_preview_tool_policy_and_preview_event(tmp_path, monkeypatch):
     # 1. 纯策略规则与内置目录校验
     catalog = {item["toolset"]: item["functions"] for item in builtin_tool_catalog()}
     assert "register_preview" in catalog.get("preview", [])
@@ -568,9 +605,20 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
     deny_match = resolve_policy(cfg, "preview", "register_preview", {"kind": "service"})
     assert deny_match.policy == ToolPolicy.DENY and deny_match.rule == "preview_service:*"
 
+    callback = AsyncMock()
+    static_tool = PreviewTool(callback, allow_service=False)
+    schema = static_tool.get_tools()[0]["function"]["parameters"]["properties"]
+    assert schema["kind"]["enum"] == ["static"]
+    assert {"start_command", "health_path"}.isdisjoint(schema)
+    assert PreviewTool().get_tools()[0]["function"]["parameters"]["properties"]["kind"]["enum"] == ["static", "service"]
+    denied = asyncio.run(static_tool.invoke("register_preview", name="服务", kind="service", path="mini_svc"))
+    assert not denied.success
+    callback.assert_not_awaited()
+
     # 2. AgentLoop + ToolPolicyGuard + AgentTaskRunner._register_preview + PreviewEvent 端到端
     async def run(uow_factory, read_factory, _db):
         stack = await _build_preview_stack(tmp_path, uow_factory, read_factory, standalone_execution=False)
+        monkeypatch.setattr(service_dependencies, "get_static_preview_service", lambda: stack.static_previews)
         try:
             ws = await stack.workspaces.create("工具策略")
             ws = await stack.workspaces.set_local_execution(ws.workspace.id, True, ws.workspace.version)
@@ -615,12 +663,14 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
                 extra_tools=[PreviewTool(reg_cb)],
                 tool_policy={"preview_service:*": "ask"},
             )
+            h1.loop._initial_capabilities = ("preview",)
             h1.loop.workspace_id = ws.workspace.id
             started = await start_run(h1, input_task(), "生成静态看板与轻量工具")
             r1 = make_runner(h1, run=started)
             r1._workspace_id = ws.workspace.id
             r1._preview_runtime = stack.previews
             r1._environment_caps = _caps(Capability.FILE_ACCESS, Capability.LOCAL_COMMAND)
+            r1._execution_cleanup = lambda: stop_run_resources(started.id)
             holder["runner"] = r1
             await r1.invoke(input_task())
 
@@ -631,6 +681,10 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
             # static 无需审批立即成功并写入 PreviewEvent；service 进入审批等待
             assert len(preview_events) == 1 and preview_events[0].kind == "static" and preview_events[0].note == "离线可用"
             assert len(approval_events) == 1 and approval_events[0].rule == "preview_service:*"
+            registered = next(e for e in events if isinstance(e, ToolEvent)
+                              and e.tool_call_id == "p-static" and e.status.value == "called")
+            url = registered.function_result.data["preview_url"]
+            assert stack.static_previews.allows_run_asset(started.id, url)
 
             # 用户批准 service -> 续接运行并启动轻量服务、补发 PreviewEvent
             h2 = make_loop(
@@ -641,6 +695,7 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
                 extra_tools=[PreviewTool(reg_cb)],
                 tool_policy={"preview_service:*": "ask"},
             )
+            h2.loop._initial_capabilities = ("preview",)
             h2.loop.workspace_id = ws.workspace.id
             svc = AgentService.__new__(AgentService)
             svc._uow_factory = uow_factory
@@ -665,11 +720,13 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
             r2._workspace_id = ws.workspace.id
             r2._preview_runtime = stack.previews
             r2._environment_caps = _caps(Capability.FILE_ACCESS, Capability.LOCAL_COMMAND)
+            r2._execution_cleanup = lambda: stop_run_resources(rid)
             holder["runner"] = r2
             await r2.invoke(input_task())
 
             _, runs2, events2 = await read_session_records(read_factory, session.id)
             assert runs2[0].status is RunStatus.COMPLETED
+            assert not stack.static_previews.allows_run_asset(rid, url)
             preview_events2 = [e for e in events2 if isinstance(e, PreviewEvent)]
             assert [e.kind for e in preview_events2] == ["static", "service"]
             running_list = await stack.previews.list_previews(session_id=session.id)
@@ -700,6 +757,7 @@ def test_register_preview_tool_policy_and_preview_event(tmp_path):
                 extra_tools=[PreviewTool(reg_cb)],
                 tool_policy={"preview_service:*": "allow"},
             )
+            h3.loop._initial_capabilities = ("preview",)
             r3 = make_runner(h3, run=await start_run(h3, input_task(), "无本地执行下预览"))
             r3._workspace_id = None
             r3._preview_runtime = stack.previews
@@ -747,6 +805,7 @@ def test_lifecycle_cleanup_zip_export_and_routes(tmp_path):
             # 含敏感文件用于验证 ZIP 过滤与 RAYAGENT_START.txt
             proj = folder / "zip_svc"
             _write_http_project(proj)
+            (proj / "index.html").write_text("<p>Static</p>")
             (proj / ".env").write_text("SECRET=123", encoding="utf-8")
             (proj / ".git").mkdir()
             (proj / ".git" / "config").write_text("[core]", encoding="utf-8")
@@ -804,8 +863,20 @@ def test_lifecycle_cleanup_zip_export_and_routes(tmp_path):
                 assert start_resp.status_code == 200 and start_resp.json()["data"]["state"] == "running"
                 pid1_b = int((proj / "server.pid").read_text(encoding="utf-8"))
 
-            # 1. 删除会话回收对应运行中预览进程树
+            async def register_static(session_id):
+                view, _, error = await stack.previews.register(
+                    workspace_id=ws.workspace.id, session_id=session_id, run_id=None,
+                    name="静态目录", kind="static", root_id=root_id, relative_path="zip_svc",
+                )
+                assert error is None
+                token = view.preview_url.split("/")[4]
+                assert stack.static_previews.get_mount(token) is not None
+                return token
+
+            # 1. 删除会话回收服务进程和静态挂载。
+            session_token = await register_static(s1.id)
             await stack.sessions.delete_session(s1.id)
+            assert stack.static_previews.get_mount(session_token) is None
             assert await _wait_dead(pid1_b)
 
             # 2. 关闭本机执行 / 归档工作区均回收预览进程树
@@ -836,8 +907,10 @@ def test_lifecycle_cleanup_zip_export_and_routes(tmp_path):
             ws = await stack.workspaces.unarchive(ws.workspace.id, ws.workspace.version)
             await stack.previews.start(p2.id)
             pid4 = int((proj / "server.pid").read_text(encoding="utf-8"))
+            workspace_token = await register_static(s2.id)
             jobs.start()
             del_job = await stack.workspaces.delete(ws.workspace.id)
+            assert stack.static_previews.get_mount(workspace_token) is None
             for _ in range(150):
                 del_job = await jobs.get(del_job.operation_id)
                 if del_job.status.terminal:

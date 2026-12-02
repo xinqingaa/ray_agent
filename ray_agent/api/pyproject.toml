@@ -1,6 +1,6 @@
 [project]
 name = "api"
-version = "1.0.0"
+version = "1.0.1"
 description = "RayAgent local core service"
 license = "MIT"
 readme = "README.md"

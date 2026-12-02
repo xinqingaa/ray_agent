@@ -114,6 +114,8 @@ class RunItem(BaseModel):
     cached_tokens: Optional[int] = None
     model_id: Optional[str] = None
     reasoning: Optional[str] = None
+    execution_profile: Optional[str] = None
+    preloaded_skills: Optional[list[str]] = None
 
     @classmethod
     def from_run(cls, run: Run) -> "RunItem":
@@ -133,6 +135,8 @@ class RunItem(BaseModel):
             cached_tokens=run.cached_tokens,
             model_id=snapshot.get("model_name"),
             reasoning=snapshot.get("reasoning"),
+            execution_profile=snapshot.get("execution_profile"),
+            preloaded_skills=snapshot.get("preloaded_skills"),
         )
 
 

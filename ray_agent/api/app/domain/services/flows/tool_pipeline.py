@@ -160,17 +160,24 @@ class ToolPipeline:
     def tools(self) -> List[BaseTool]:
         return list(self._tools)
 
-    def schemas(self) -> List[Dict[str, Any]]:
-        schemas: List[Dict[str, Any]] = []
+    def schemas(self, *, include_verification: bool = True, allow_preview_service: bool = True) -> List[Dict[str, Any]]:
+        return [schema for _, schema in self.schema_entries(include_verification=include_verification,
+                                                            allow_preview_service=allow_preview_service)]
+
+    def schema_entries(self, *, include_verification: bool, allow_preview_service: bool):
+        from app.domain.services.task_outcomes import VERIFICATION_SCHEMA, VERIFICATION_TOOLS
         for toolkit in self._tools:
-            entries = copy.deepcopy(toolkit.get_tools())
-            from app.domain.services.task_outcomes import VERIFICATION_SCHEMA, VERIFICATION_TOOLS
-            for entry in entries:
-                fn = entry['function']
-                if toolkit.name in ('file', 'shell', 'browser') and fn['name'] in VERIFICATION_TOOLS:
-                    fn['parameters']['properties']['verification'] = VERIFICATION_SCHEMA
-            schemas.extend(entries)
-        return schemas
+            for entry in copy.deepcopy(toolkit.get_tools()):
+                fn = entry["function"]
+                if include_verification and toolkit.name in ("file", "shell", "browser") and fn["name"] in VERIFICATION_TOOLS:
+                    fn["parameters"]["properties"]["verification"] = copy.deepcopy(VERIFICATION_SCHEMA)
+                if not allow_preview_service and toolkit.name == "preview" and fn["name"] == "register_preview":
+                    fn["description"] = "登记已写入的 HTML 文件或静态目录。"
+                    properties = fn["parameters"]["properties"]
+                    properties["kind"].update(enum=["static"], description="静态 HTML 文件或目录")
+                    properties.pop("start_command", None)
+                    properties.pop("health_path", None)
+                yield toolkit, entry
 
     def find_toolkit(self, function_name: str) -> Optional[BaseTool]:
         return next((toolkit for toolkit in self._tools if function_name and toolkit.has_tool(function_name)), None)
@@ -279,7 +286,8 @@ class ToolPipeline:
     async def _resolve_tool(self, invocation: ToolInvocation) -> Optional[ToolResult]:
         invocation.tool = self.find_toolkit(invocation.function_name)
         if invocation.tool is None:
-            return ToolResult(success=False, message=f"未知工具：{invocation.function_name or '(空)'}，请只调用已提供的工具")
+            return ToolResult(success=False, message=f"未知工具：{invocation.function_name or '(空)'}，请只调用已提供的工具",
+                              data={"executed": False})
         return None
 
     @staticmethod

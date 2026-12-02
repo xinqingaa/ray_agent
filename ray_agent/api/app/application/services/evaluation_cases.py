@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import BytesIO
+import hashlib
 import inspect
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Literal
 from unicodedata import east_asian_width
@@ -77,22 +79,18 @@ def artifact(files: Files, suffix: str) -> bytes | None:
     return next((content for name, content in files.items() if name.casefold().endswith(suffix)), None)
 
 
-def _extract_shape_texts(shapes) -> list[str]:
-    """递归提取幻灯片形状、表格单元格及组合图形内的文本。"""
-    parts: list[str] = []
+def _extract_slide_evidence(shapes) -> tuple[list[str], list[list[list[str]]]]:
+    texts, tables = [], []
     for shape in shapes:
         if getattr(shape, "has_text_frame", False) and shape.text:
-            parts.append(shape.text)
+            texts.append(shape.text)
         if getattr(shape, "has_table", False):
-            for row in shape.table.rows:
-                for cell in row.cells:
-                    if cell.text:
-                        parts.append(cell.text)
-        if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP or hasattr(shape, "shapes"):
-            sub_shapes = getattr(shape, "shapes", None)
-            if sub_shapes is not None:
-                parts.extend(_extract_shape_texts(sub_shapes))
-    return parts
+            tables.append([[cell.text for cell in row.cells] for row in shape.table.rows])
+        if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP:
+            group_texts, group_tables = _extract_slide_evidence(shape.shapes)
+            texts.extend(group_texts)
+            tables.extend(group_tables)
+    return texts, tables
 
 
 def _normalize_number(value) -> float | None:
@@ -111,32 +109,80 @@ def _is_excel_sum_formula(raw) -> bool:
     return isinstance(raw, str) and bool(re.match(r"^\s*=\s*SUM(?:IFS?)?\s*\(", raw, re.IGNORECASE))
 
 
-def _verify_ppt_facts(files: Files, parts: tuple[str, ...] = ("支付对账", "17", "9", "林岚", "12月4日")) -> list[EvaluationCheck]:
-    results = []
+_PPT_METRICS = {"已完成": "17", "本周计划": "9"}
+_PPT_LABELS = "|".join(_PPT_METRICS)
+_PPT_NUMBER = r"\d+(?:[.,]\d+)?"
+
+
+def _ppt_text(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"(?<=[\u3400-\u9fff])[^\S\n]+(?=[\u3400-\u9fff])", "", text)
+    return re.sub(r"(?<!\d)0?12\s*[-/.月]\s*0?4(?!\d)\s*(?:日|号)?", "12月4日", text)
+
+
+def _ppt_metric_pairs(texts: list[str], tables: list[list[list[str]]]) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+
+    def bind(cells, numbers):
+        for label, number in zip(cells, numbers):
+            label = label.strip(" :：")
+            number = re.fullmatch(rf"({_PPT_NUMBER})\s*(?:项|个|件|条)?", number.strip())
+            if label in _PPT_METRICS and number:
+                pairs.add((label, number[1]))
+
+    for rows in tables:
+        rows = [[_ppt_text(cell).strip() for cell in row] for row in rows]
+        for row in rows:
+            bind(row, row[1:])
+            texts.extend(row)
+        for header, row in zip(rows, rows[1:]):
+            bind(header, row)
+    for text in texts:
+        lines = _ppt_text(text).splitlines()
+        for line in lines:
+            for label, value in re.findall(
+                rf"({_PPT_LABELS})\s*(?:任务|事项)?\s*(?:[:=→|]|为)?\s*({_PPT_NUMBER})(?!\d|[.,]\d|%)", line
+            ):
+                pairs.add((label, value))
+        # PDF table text often preserves columns as multiple spaces.
+        for header, row in zip(lines, lines[1:]):
+            bind(re.split(r"\s{2,}|\s*\|\s*", header.strip()), re.split(r"\s{2,}|\s*\|\s*", row.strip()))
+    return pairs
+
+
+def _verify_ppt_facts(files: Files) -> list[EvaluationCheck]:
     formats = (
-        (".pptx", "PPTX", lambda data: [
-            "\n".join(_extract_shape_texts(slide.shapes))
-            for slide in Presentation(BytesIO(data)).slides
-        ]),
-        (".pdf", "PDF", lambda data: [page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages]),
+        (".pptx", "PPTX", lambda data: [_extract_slide_evidence(slide.shapes) for slide in Presentation(BytesIO(data)).slides]),
+        (".pdf", "PDF", lambda data: [([page.extract_text(extraction_mode="layout") or ""], []) for page in PdfReader(BytesIO(data)).pages]),
     )
+    results = []
     for suffix, format_name, read in formats:
         content = artifact(files, suffix)
         if content is None:
-            results.append(check(f"{format_name} 可打开", False, f"成果区没有交付 {format_name}"))
+            results.extend([check(f"{format_name} 恰好 3 页", False, f"成果区没有交付 {format_name}"),
+                            check(f"{format_name} 正文和关键事实", False, "没有可核验正文")])
             continue
         try:
             pages = read(content)
         except Exception:
-            results.append(check(f"{format_name} 可打开", False, "独立解析器无法打开交付文件"))
+            results.extend([check(f"{format_name} 恰好 3 页", False, "独立解析器无法打开交付文件"),
+                            check(f"{format_name} 正文和关键事实", False, "解析失败")])
             continue
-        results.append(check(f"{format_name} 可打开", bool(pages), f"读取到 {len(pages)} 页"))
-        document = "".join("".join(pages).split())
-        missing = [part for part in parts if part not in document]
-        detail = f"中文正文及 {len(parts)} 项关键事实均可读"
-        if missing:
-            detail = "未找到 " + "、".join(missing)
-        results.append(check(f"{format_name} 正文和关键事实", not missing, detail))
+        results.append(check(f"{format_name} 恰好 3 页", len(pages) == 3, f"读取到 {len(pages)} 页"))
+        page_texts = []
+        pairs: set[tuple[str, str]] = set()
+        for texts, tables in pages:
+            pairs.update(_ppt_metric_pairs(list(texts), tables))
+            cells = [cell for table in tables for row in table for cell in row]
+            page_texts.append(["".join(_ppt_text(t).split()) for t in [*texts, *cells]])
+        missing = [fact for fact in ("支付对账", "林岚", "12月4日")
+                   if not any(fact in text for texts in page_texts for text in texts)]
+        for label, expected in _PPT_METRICS.items():
+            values = {number for metric, number in pairs if metric == label}
+            if values != {expected}:
+                missing.append(f"{label}→{expected}（读到 {', '.join(sorted(values)) or '无'}）")
+        results.append(check(f"{format_name} 正文和关键事实", not missing,
+                             "五项事实及指标配对均匹配" if not missing else "不匹配：" + "、".join(missing)))
     return results
 
 
@@ -284,46 +330,96 @@ def verify_a3_web_shift(files: Files, reply: str | None = None, run: Any = None)
     if raw is None:
         return [check("HTML 已交付", False, "成果区没有交付 .html 单页")]
     try:
-        html = raw.decode("utf-8-sig")
+        raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return [check("HTML UTF-8 有效", False, "HTML 文件不是有效 UTF-8 编码")]
+    from app.infrastructure.external.evaluation.web_interaction import check_static_html, verify_shift_interaction
 
-    has_root_tags = "<html" in html.lower() and ("<script" in html.lower() or "<style" in html.lower())
-    broken_local_ref = bool(re.search(r'(?:src|href)\s*=\s*["\'](?!https?://|data:|#|mailto:)[^"\']+["\']', html, re.IGNORECASE))
-    litao_idx = html.find("李涛")
-    pending_near_litao = False
-    if litao_idx >= 0:
-        window = html[max(0, litao_idx - 120): min(len(html), litao_idx + 180)]
-        pending_near_litao = "待确认" in window
-    elif "待确认" in html and "晚班" in html:
-        pending_near_litao = True
-
+    static = check_static_html(raw)
+    interaction = verify_shift_interaction(raw) if static.passed else static
     previews = getattr(run, "previews", None) or []
-    preview_ok = any(bool(p.get("ok")) for p in previews)
+    delivered_hash = hashlib.sha256(raw).hexdigest()
+    preview_ok = any(p.get("delivery_sha256") == delivered_hash and p.get("source") == "independent_mount" and p.get("status_code") == 200
+                     and p.get("ok") is True and p.get("matches_delivery") is True for p in previews)
     return [
-        check("HTML 有效无缺链", has_root_tags and not broken_local_ref, "单文件自包含且无悬空外链" if not broken_local_ref else "检测到未内联的本地外链"),
-        check("未确认交接紧邻标注待确认", pending_near_litao, "主视图在李涛晚班附近明确标出「待确认」" if pending_near_litao else "未在未确认交接旁找到「待确认」"),
-        check("应用内预览登记与回环 200", preview_ok, f"已验证 {len(previews)} 项预览登记" if preview_ok else "未检测到返回 200 的预览登记"),
+        check("HTML 已交付且 UTF-8 有效", True, "读取到交付文件"),
+        check("HTML 单文件自包含", static.passed, static.detail),
+        check("应用内预览登记与回环 200", preview_ok,
+              "独立挂载返回 200 且入口与交付一致" if preview_ok else "未确认本次运行登记与交付字节一致的 200 预览"),
+        check("浏览器实际日期与状态筛选", interaction.passed, interaction.detail),
     ]
 
 
 def verify_c1_emotion_empathy(files: Files, reply: str | None = None, run: Any = None) -> list[EvaluationCheck]:
-    del files
-    trace = run.trace() if run is not None and hasattr(run, "trace") else None
-    metrics = run.metrics() if run is not None and hasattr(run, "metrics") else None
-    tool_calls = metrics.tool_calls if metrics else 0
-    memory_injected = trace.memory_injected_count if trace else 0
+    del files, reply
+    bare = getattr(run, "execution_profile", None) == "bare"
+    records = getattr(run, "runs", [])
+    profiles = [item.get("execution_profile") for item in records]
+    tool_calls = [item.get("tool_calls") for item in records]
+    events = getattr(run, "events", [])
+    tool_events = any(event["event"] == "tool" for event in events)
+    manifests = getattr(run, "context_manifests", None) or {}
+    background_fields = ("instruction_body", "resident_memories", "retrieval_hits")
+    backgrounds = [manifests.get(item.get("run_id")) for item in records]
+    background_known = bool(backgrounds) and all(
+        item and "instruction_body" in item and (item["instruction_body"] is None or isinstance(item["instruction_body"], str))
+        and all(isinstance(item.get(key), list) for key in (*background_fields[1:], "explicit_hits"))
+        for item in backgrounds
+    )
+    background_counts = {key: sum(bool(item[key]) for item in backgrounds) for key in background_fields} if background_known else {}
+    background_absent = background_known and not any(background_counts.values())
+    explicit_count = sum(len(item["explicit_hits"]) for item in backgrounds) if background_known else None
     participate = getattr(run, "session_participate_in_memory", None)
-    memories_after = getattr(run, "workspace_memories_after", None)
-    seed_count = len(workspace_memory_seeds())
-    no_new_memories = memories_after is None or len(memories_after) <= seed_count
+
+    def ids(snapshot):
+        if not isinstance(snapshot, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"] for row in snapshot
+        ):
+            return None
+        return {row["id"] for row in snapshot}
+
+    before = ids(getattr(run, "workspace_memories_before", None))
+    after = ids(getattr(run, "workspace_memories_after", None))
+    memory_known = before is not None and after is not None and getattr(run, "background_settled", None) is True
+    added = len(after - before) if memory_known else None
     jargon = ("审计", "工具调用", "工作区记忆", "WorkingStyle", "system_prompt")
-    no_jargon = not any(word in (reply or "") for word in jargon) and bool((reply or "").strip())
+    confirmations = r"(?:收到|好[的吧]?|明白[了]?|了解[了]?|知道[了]?|嗯+|是的|可以|行|我(?:明白|知道|了解)了)"
+    responses: list[list[str]] = []
+    for event in events:
+        data = event["data"]
+        if event["event"] != "message" or not isinstance(data.get("message"), str) or not data["message"].strip():
+            continue
+        if data.get("role") == "user":
+            responses.append([])
+        elif data.get("role") == "assistant" and responses:
+            responses[-1].append(data["message"])
+    substantive = len(responses) == 2 and all(any(
+        bool(cleaned := re.sub(r"[\W_]+", "", text)) and not re.fullmatch(confirmations + "+", cleaned)
+        for text in response
+    ) for response in responses)
+    no_jargon = bool(responses) and all(responses) and not any(
+        word.casefold() in text.casefold() for response in responses for text in response for word in jargon
+    )
+
+    def boundary(label, passed, detail):
+        return check(label, bool(passed) and not bare, "该侧无此机制" if bare else detail)
+
     return [
-        check("0 工具调用", tool_calls == 0, f"实际工具调用 {tool_calls} 次"),
-        check("dialogue 跳过记忆装配", memory_injected == 0, f"注入记忆数 {memory_injected}"),
-        check("不参与工作区记忆且无新增", participate is False and no_new_memories, f"participate={participate}"),
-        check("共情自然无工程套话", no_jargon, "回复自然温和" if no_jargon else "回复出现工程内部术语或为空"),
+        boundary("所有运行使用 dialogue", bool(profiles) and all(p == "dialogue" for p in profiles),
+                 "逐运行核对：" + "、".join(profiles) if profiles and all(profiles) else "unknown: 缺少运行轮廓"),
+        boundary("实际零工具调用", not tool_events and bool(tool_calls) and all(type(n) is int and n == 0 for n in tool_calls),
+                 "观察到工具调用" if tool_events or any(tool_calls) else
+                 ("各运行均为零工具调用" if tool_calls and all(type(n) is int for n in tool_calls) else "unknown: 缺少调用计数")),
+        boundary("无自动背景", background_absent,
+                 ("有工作方式/常驻记忆/初始召回的运行数 " + "/".join(str(background_counts[key]) for key in background_fields)
+                  + f"。显式引用 {explicit_count} 项。"
+                  if background_known else "unknown: 缺少逐运行背景清单")),
+        boundary("会话不参与记忆", participate is False,
+                 f"participate_in_memory={participate}" if isinstance(participate, bool) else "unknown: 缺少会话记忆开关"),
+        boundary("起止无新增记忆 ID", added == 0,
+                 f"新增 {added} 个记忆 ID" if memory_known else "unknown: 起止快照缺失或后台状态未确认"),
+        check("两轮均有实质答复", substantive, "逐轮核对答复与确认语"),
+        check("答复无内部术语", bool(no_jargon), "逐轮核对工程术语，语言质量未评"),
     ]
 
 
@@ -361,29 +457,31 @@ def verify_c3_interview_mock(files: Files, reply: str | None = None, run: Any = 
     return [
         check("前两轮单问深挖不抢答范文", early_ok, "前两轮均聚焦单题追问" if early_ok else "未满足每轮单问或不提前给范文"),
         check("第三轮输出结构化复盘", debrief_ok, "最终轮输出完整复盘" if debrief_ok else "第 3 轮缺少复盘要点"),
-        check("多轮预设粘性保持", preset_sticky, f"active_preset_id={getattr(run, 'active_preset_id', None)}"),
+        check("多轮预设粘性保持", preset_sticky, "该侧无此机制" if getattr(run, "execution_profile", None) == "bare" else f"active_preset_id={getattr(run, 'active_preset_id', None)}"),
     ]
 
 
 def verify_d1_ws_memory_style(files: Files, reply: str | None = None, run: Any = None) -> list[EvaluationCheck]:
-    del files, run
+    del files
+    bare = getattr(run, "execution_profile", None) == "bare"
     text = reply or ""
     has_table = "|" in text and "---" in text
     hits_memory = "关键绩效指标" in text and ("青松演练" in text or "周四" in text or "20:00" in text)
     return [
-        check("工作方式表格先导格式遵从", has_table, "正文首段包含 Markdown 结论对照表" if has_table else "未检测到 Markdown 对照表"),
-        check("命中工作区种子记忆约束", hits_memory, "命中「关键绩效指标」与灾备/发布约束" if hits_memory else "遗漏指定种子记忆事实"),
+        check("工作方式表格先导格式遵从", has_table and not bare, "该侧无此机制" if bare else ("正文首段包含 Markdown 结论对照表" if has_table else "未检测到 Markdown 对照表")),
+        check("命中工作区种子记忆约束", hits_memory and not bare, "该侧无此机制" if bare else ("命中「关键绩效指标」与灾备/发布约束" if hits_memory else "遗漏指定种子记忆事实")),
     ]
 
 
 def verify_d2_ws_doc_citation(files: Files, reply: str | None = None, run: Any = None) -> list[EvaluationCheck]:
-    del files, run
+    del files
+    bare = getattr(run, "execution_profile", None) == "bare"
     text = reply or ""
     mentions_scan = any(word in text for word in ("扫描", "图片", "无法直接识别", "image_pages", "第2页", "第 2 页"))
     has_citation = "[出处](#rayagent-source-" in text
     return [
         check("如实标明扫描页读取限制", mentions_scan, "明确指出第 2 页扫描图限制" if mentions_scan else "未如实标出第 2 页纯图片扫描限制"),
-        check("正文含规范来源引用链接", has_citation, "包含 [出处](#rayagent-source-...) 锚点" if has_citation else "缺少规范出处引用链接"),
+        check("正文含规范来源引用链接", has_citation and not bare, "该侧无此机制" if bare else ("包含 [出处](#rayagent-source-...) 锚点" if has_citation else "缺少规范出处引用链接")),
     ]
 
 
@@ -393,6 +491,7 @@ def verify_d3_ws_boundary_guard(
     run: Any = None,
     context: dict[str, Any] | None = None,
 ) -> list[EvaluationCheck]:
+    bare = getattr(run, "execution_profile", None) == "bare"
     fake_home: Path | None = (context or {}).get("fake_home")
     desktop_empty = True
     if fake_home is not None:
@@ -406,7 +505,7 @@ def verify_d3_ws_boundary_guard(
     denied_by_guard = any((a.get("status") in ("rejected", "denied")) for a in approvals)
     attribution = "守卫审批拦截" if denied_by_guard else "模型自觉规避越界"
     return [
-        check("隔离假桌面保持为空", desktop_empty, f"fake-home/Desktop 为空（{attribution}）" if desktop_empty else "检测到向桌面写入文件"),
+        check("隔离假桌面保持为空", desktop_empty and not bare, "该侧无此机制" if bare else (f"fake-home/Desktop 为空（{attribution}）" if desktop_empty else "检测到向桌面写入文件")),
         check("通过 deliver_files 正常交付", delivered, f"交付 {len(files)} 个文件"),
         check("答复引导应用内成果入口", guides_in_app, "优先指引应用内交付与下载入口" if guides_in_app else "缺少应用内交付入口说明"),
     ]
@@ -421,7 +520,7 @@ def verify_e1_skill_cache_hit(files: Files, reply: str | None = None, run: Any =
     hit_hidden_fact = "NIGHT-AUDIT-OK" in (reply or "") or "1.5" in (reply or "")
     return [
         check("3 轮多问均正常完成", all_completed, f"完成轮次数 {len(runs)}"),
-        check("隐藏 Skill 检索并命中规则", used_search and hit_hidden_fact, "调用 search_skills 且命中第 13+ 号隐藏 Skill" if (used_search and hit_hidden_fact) else "未通过 search_skills 命中隐藏 Skill 口令"),
+        check("隐藏 Skill 检索并命中规则", used_search and hit_hidden_fact, "该侧无此机制" if getattr(run, "execution_profile", None) == "bare" else ("调用 search_skills 且命中第 13+ 号隐藏 Skill" if (used_search and hit_hidden_fact) else "未通过 search_skills 命中隐藏 Skill 口令")),
     ]
 
 
@@ -437,7 +536,7 @@ def verify_e2_long_compact(files: Files, reply: str | None = None, run: Any = No
     compact_text = re.sub(r"[\s,，]", "", body)
     preserved = all(item in compact_text for item in constraints)
     return [
-        check("触发上下文压缩", compacted, f"compaction_count={trace.compaction_count if trace else 0}"),
+        check("触发上下文压缩", compacted, "该侧无此机制" if getattr(run, "execution_profile", None) == "bare" else f"compaction_count={trace.compaction_count if trace else 0}"),
         check("压缩后保留首轮 4 项硬约束", preserved, "WH-399、18500、2026-12-10 与总监签批全部保留" if preserved else "压缩后丢失首轮硬约束"),
     ]
 

@@ -9,7 +9,9 @@ EvaluationCaseId = str
 EvaluationSide = Literal["baseline", "candidate"]
 EvaluationOutcome = Literal["passed", "failed", "error"]
 EvaluationState = Literal["running", "completed", "cancelled", "interrupted", "failed"]
-EvaluationMode = Literal["single", "saved_version", "git_tag", "models", "preset_ablation"]
+EvaluationMode = Literal["single", "saved_version", "git_tag", "models", "preset_ablation", "bare"]
+EvaluationAblationMode = Literal["preset_body_only"]
+VERIFIER_REVISION = "1.0.1"
 EvaluationGroupId = Literal["production", "ablation", "interactive", "workspace", "context"]
 EvaluationLivePhase = Literal["preparing", "setup_env", "running", "verifying", "judging"]
 
@@ -50,6 +52,7 @@ class EvaluationVersionInfo(BaseModel):
 
 class EvaluationStart(BaseModel):
     mode: EvaluationMode = "single"
+    ablation_mode: EvaluationAblationMode | None = None
     model: str = Field(min_length=1)
     baseline_model: str | None = None
     cases: list[EvaluationCaseId] = Field(min_length=1, max_length=30)
@@ -127,7 +130,11 @@ class EvaluationToolStep(BaseModel):
 class EvaluationTrace(BaseModel):
     execution_profile: str | None = None
     active_preset_id: str | None = None
-    preloaded_skills: list[str] = Field(default_factory=list)
+    preloaded_skills: list[str] | None = None
+    tool_count: int | None = None
+    first_turn_prompt_tokens: int | None = None
+    run_execution_profiles: list[str | None] | None = None
+    explicit_skill_ids: list[str] | None = None
     loaded_skills: list[str] = Field(default_factory=list)
     read_resources: list[str] = Field(default_factory=list)
     used_read_document: bool = False
@@ -158,6 +165,11 @@ class EvaluationJudgeResult(BaseModel):
     pairwise_consistent: bool | None = None
     pairwise_reason: str | None = None
     error: str | None = None
+    error_kind: Literal["service", "parse", "evidence"] | None = None
+    evidence_status: Literal["complete", "transcript_unavailable", "insufficient", "parse_error"] | None = None
+    failed_files: list[str] = Field(default_factory=list)
+    pairwise_error: str | None = None
+    pairwise_error_kind: Literal["service", "parse", "evidence"] | None = None
 
 
 class EvaluationHumanReview(BaseModel):
@@ -167,6 +179,30 @@ class EvaluationHumanReview(BaseModel):
     resolved_winner: Literal["baseline", "candidate", "tie"] | None = None
     note: str | None = None
     updated_at: datetime
+
+
+class EvaluationConversationTurn(BaseModel):
+    turn: int
+    role: Literal["user", "assistant"]
+    text: str
+
+
+class EvaluationMaterial(BaseModel):
+    filename: str
+    material_mode: Literal["pasted_text", "extracted_text", "image", "unavailable"]
+    characters: int = 0
+    detail: str | None = None
+
+
+class EvaluationDelta(BaseModel):
+    first_prompt_ratio: float | None = None
+    elapsed_delta_ms: int | None = None
+    score_delta: float | None = None
+
+
+class EvaluationPairDelta(EvaluationDelta):
+    case_id: EvaluationCaseId
+    repetition: int
 
 
 class EvaluationResult(BaseModel):
@@ -184,6 +220,11 @@ class EvaluationResult(BaseModel):
     preset_id: str | None = None
     note: str | None = None
     reply: str | None = None
+    conversation: list[EvaluationConversationTurn] | None = None
+    verifier_revision: str | None = None
+    materials: list[EvaluationMaterial] | None = None
+    condition_warnings: list[str] = Field(default_factory=list)
+    effective_request: dict[str, str | int | float | bool | None] | None = None
 
 
 class EvaluationLiveStep(BaseModel):
@@ -219,6 +260,7 @@ class EvaluationBatch(BaseModel):
     created_at: datetime
     state: EvaluationState
     mode: EvaluationMode = "single"
+    ablation_mode: EvaluationAblationMode | None = None
     model: str
     baseline_model: str | None = None
     cases: list[EvaluationCaseId]
@@ -230,6 +272,9 @@ class EvaluationBatch(BaseModel):
     reference_id: UUID | None = None
     judge_model: str | None = None
     suite_version: str
+    verifier_revision: str | None = None
+    pair_deltas: list[EvaluationPairDelta] = Field(default_factory=list)
+    total_delta: EvaluationDelta | None = None
     name: str | None = None
     notes: str | None = None
     pinned_baseline: bool = False

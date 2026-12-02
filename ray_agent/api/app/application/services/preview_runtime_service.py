@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, BinaryIO, Callable, Optional
+from weakref import WeakValueDictionary
 
 import httpx
 
@@ -17,6 +18,7 @@ from app.application.errors.exceptions import AppException, BadRequestError, Con
 from app.application.errors.workspace_files import app_error
 from app.application.services.static_preview_service import (
     HTML_EXTENSIONS,
+    StaticPreviewService,
     _INDEX_CANDIDATES,
     _build_directory_zip,
     _check_safe_parts,
@@ -46,6 +48,7 @@ from app.domain.services.workspace_shell_guard import (
 )
 from app.infrastructure.external.execution.env import detect_posix_shell
 from app.interfaces.schemas.managed_preview import ManagedPreviewLogsResponse, ManagedPreviewView
+from app.interfaces.schemas.static_preview import StaticPreviewMountRequest
 from core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -174,6 +177,8 @@ class PreviewRuntimeService:
         command_available_probe: Callable[[], Awaitable[tuple[bool, str]]],
         app_config_loader: Callable[[], Awaitable[object]],
         settings_provider: Callable[[], Settings] = get_settings,
+        *,
+        static_preview_service: Optional[StaticPreviewService] = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._read_uow_factory = read_uow_factory
@@ -183,8 +188,9 @@ class PreviewRuntimeService:
         self._command_available_probe = command_available_probe
         self._app_config_loader = app_config_loader
         self._settings_provider = settings_provider
+        self._static_previews = static_preview_service
         self._runtime: dict[str, RunningPreview] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._state_lock = asyncio.Lock()
 
     def _roots(self) -> WorkspaceFiles:
@@ -473,7 +479,7 @@ class PreviewRuntimeService:
             saved = await uow.preview.save(preview)
 
         if kind == "static":
-            return self._to_view(saved, None), "", None
+            return await self._mount_static(saved)
 
         # 服务已登记过且正在运行：停止旧进程后按新声明启动
         await self.stop(saved.id)
@@ -487,6 +493,30 @@ class PreviewRuntimeService:
             tail = _clean_logs(logs.text, self._settings_provider().managed_preview_log_tail_chars)
             failed_view = await self.get_preview(saved.id)
             return failed_view, tail, str(exc) or "启动预览服务失败"
+
+    async def _mount_static(self, preview: WorkspacePreview) -> tuple[ManagedPreviewView, str, Optional[str]]:
+        view = self._to_view(preview, None)
+        if self._static_previews is None:
+            return view, "", "静态预览服务尚未就绪"
+        async with self._lock_for(preview.id):
+            try:
+                async with self._read_uow_factory() as uow:
+                    current = await uow.preview.get(preview.id)
+                if current is None or current != preview:
+                    return view, "", "预览登记已删除或更新，请重新登记"
+                self._static_previews.release_preview_mounts(preview.id)
+                request = StaticPreviewMountRequest(
+                    kind="root_dir" if preview.entry_path else "root_file",
+                    root_id=preview.root_id,
+                    relative_path=preview.relative_path,
+                    **({"entry_path": preview.entry_path} if preview.entry_path else {}),
+                )
+                mount = await self._static_previews.create_mount(
+                    request, owner_run_id=preview.run_id, owner_preview_id=preview.id,
+                )
+            except Exception as exc:
+                return view, "", f"已保存预览登记，无法签发静态地址：{exc}"
+            return view.model_copy(update={"preview_url": mount.preview_url}), "", None
 
     async def start(self, preview_id: str) -> ManagedPreviewView:
         async with self._lock_for(preview_id):
@@ -774,37 +804,37 @@ class PreviewRuntimeService:
             await self._stop_unlocked(preview_id, forget=True)
             async with self._uow_factory() as uow:
                 removed = await uow.preview.delete(preview_id)
-            self._locks.pop(preview_id, None)
+            if self._static_previews is not None:
+                self._static_previews.release_preview_mounts(preview_id)
             if not removed:
                 raise NotFoundError("项目预览不存在")
             return True
 
-    async def stop_by_session(self, session_id: str) -> None:
-        ids = [pid for pid, item in list(self._runtime.items()) if item.session_id == session_id]
-        for pid in ids:
+    async def _stop_previews(self, ids: set[str]) -> None:
+        for preview_id in ids:
             try:
-                async with self._lock_for(pid):
-                    await self._stop_unlocked(pid, forget=True)
-                self._locks.pop(pid, None)
+                async with self._lock_for(preview_id):
+                    if self._static_previews is not None:
+                        self._static_previews.release_preview_mounts(preview_id)
+                    await self._stop_unlocked(preview_id, forget=True)
             except Exception:
-                logger.exception("回收会话 %s 的预览 %s 失败", session_id, pid)
+                logger.exception("回收预览 %s 失败", preview_id)
+
+    async def stop_by_session(self, session_id: str) -> None:
+        ids = {pid for pid, item in self._runtime.items() if item.session_id == session_id}
+        if self._static_previews is not None:
+            async with self._read_uow_factory() as uow:
+                ids.update(row.id for row in await uow.preview.list_by_session(session_id))
+        await self._stop_previews(ids)
 
     async def stop_by_workspace(self, workspace_id: str) -> None:
-        ids = [pid for pid, item in list(self._runtime.items()) if item.workspace_id == workspace_id]
-        for pid in ids:
-            try:
-                async with self._lock_for(pid):
-                    await self._stop_unlocked(pid, forget=True)
-                self._locks.pop(pid, None)
-            except Exception:
-                logger.exception("回收工作区 %s 的预览 %s 失败", workspace_id, pid)
+        ids = {pid for pid, item in self._runtime.items() if item.workspace_id == workspace_id}
+        if self._static_previews is not None:
+            async with self._read_uow_factory() as uow:
+                ids.update(row.id for row in await uow.preview.list_by_workspace(workspace_id))
+        await self._stop_previews(ids)
 
     async def stop_all(self) -> None:
-        ids = list(self._runtime.keys())
-        for pid in ids:
-            try:
-                async with self._lock_for(pid):
-                    await self._stop_unlocked(pid, forget=True)
-                self._locks.pop(pid, None)
-            except Exception:
-                logger.exception("回收全部预览时停止 %s 失败", pid)
+        await self._stop_previews(set(self._runtime))
+        if self._static_previews is not None:
+            self._static_previews.release_managed_mounts()

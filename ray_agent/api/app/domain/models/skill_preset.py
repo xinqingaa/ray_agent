@@ -6,6 +6,13 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
+from app.domain.models.capability import Capability
+
+
+CapabilityGroup = Literal["read", "files", "web", "browser", "shell", "workspace", "skills",
+                          "planning", "preview", "delivery", "external"]
+
+
 class PresetStarter(BaseModel):
     """首页预设点选后输入框下方的轻起手按钮。"""
     label: str
@@ -26,6 +33,9 @@ class PresetDefinition(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     default_participate_in_memory: bool = True
     execution_profile: ExecutionProfile = "workspace_task"
+    preferred_reasoning_effort: Optional[Literal["none", "low", "medium", "high"]] = None
+    required_capabilities: list[Capability] = Field(default_factory=list)
+    initial_capabilities: list[CapabilityGroup] = Field(default_factory=list)
     order: int = 0
 
 

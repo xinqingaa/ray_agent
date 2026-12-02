@@ -362,6 +362,7 @@ def get_preview_runtime_service():
             executor_provider=get_process_executor,
             command_available_probe=command_available,
             app_config_loader=load_config,
+            static_preview_service=get_static_preview_service(),
         )
     return _preview_runtime_service
 

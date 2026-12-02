@@ -382,7 +382,7 @@ RAY_TEST_BROWSER=1 uv run --locked python -m pytest tests/core/test_browser_effi
 
 ### Responses 模型通信
 
-端点的 `api_protocol` 支持 `responses` 与 `chat_completions`，缺省为 `responses`。协议编码、完整终态与错误分类见[模型目录与双币种账本](../../docs/deep-dive/extensibility-and-protocols.md#四工程落地保障核心唯一模型目录与双币种账本)，重试及连接池参数见[运行参数](../../docs/limits.md#请求预算压缩与结果)。诊断连接失败时检查日志中的 `cause=` 异常链；只读请求重建返回适配前消息与工具，不能据此判断图像字节已发送。
+端点的 `api_protocol` 支持 `responses` 与 `chat_completions`，缺省为 `responses`。协议编码、完整终态与错误分类见[模型目录与双币种账本](../../docs/architecture.md#模型目录与双币种账本)，重试及连接池参数见[运行参数](../../docs/limits.md#请求预算压缩与结果)。诊断连接失败时检查日志中的 `cause=` 异常链；只读请求重建返回适配前消息与工具，不能据此判断图像字节已发送。
 
 ```bash
 uv run --locked python -m pytest tests/core/test_responses_api.py tests/core/test_openai_stream.py tests/core/test_streaming_loop.py tests/core/test_turn_events_rebuild.py

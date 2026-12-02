@@ -63,6 +63,8 @@ export type PresetItem = {
   depends_on: string[]
   default_participate_in_memory: boolean
   execution_profile?: ExecutionProfile
+  preferred_reasoning_effort?: 'none' | 'low' | 'medium' | 'high' | null
+  required_capabilities?: string[]
 }
 export type SessionPresetState = {
   id: string

@@ -19,6 +19,7 @@ from app.domain.repositories.run_repository import ActiveRunExistsError
 from app.domain.services.agent_task_runner import AgentTaskRunner
 from app.domain.services.run_ledger import RunLedger
 from app.domain.services.flows.agent_loop import AGENT_MEMORY_NAME, AgentLoop
+from app.domain.services.tools.capabilities import GROUPS
 from app.domain.services.tools.base import BaseTool, tool
 from app.domain.services.tools.file import FileTool
 from app.domain.services.tools.message import MessageTool
@@ -406,7 +407,8 @@ def make_loop(script: List[ScriptItem], *, session: Optional[Session] = None, de
               extra_tools: Sequence[BaseTool] = (), uow_factory=None, write_output=None,
               context_window: int = 32000, max_tokens: int = 4096,
               agent_config: Optional[Dict[str, Any]] = None,
-              tool_policy: Optional[Dict[str, str]] = None, output_dir: Optional[str] = None) -> SimpleNamespace:
+              tool_policy: Optional[Dict[str, str]] = None, output_dir: Optional[str] = None,
+              initial_capabilities=GROUPS, scripted_tools=True) -> SimpleNamespace:
     """uow_factory 为空时使用内存仓库；传入真实数据库的 UoW 工厂时 store/events/runs 为空。
 
     write_output 为结果整形的落盘函数（为空时超长结果只截断）；agent_config 覆盖 AgentConfig 的其他字段；
@@ -428,7 +430,16 @@ def make_loop(script: List[ScriptItem], *, session: Optional[Session] = None, de
         retry_interval=0,
         tool_policy=ToolPolicyConfig(rules=tool_policy) if tool_policy is not None else None,
         output_dir=output_dir,
+        initial_capabilities=initial_capabilities,
     )
+    if scripted_tools:
+        production_schemas = loop._tool_schemas
+        def scripted_schemas():
+            schemas = production_schemas()
+            if loop._execution_profile != "dialogue" and loop.mode.value != "plan" and loop._budget_phase.value != "finalize":
+                schemas.extend(recording.get_tools())
+            return schemas
+        loop._tool_schemas = scripted_schemas
     store = getattr(uow_factory, "store", None)
     notifier = MemoryNotifier()
     return SimpleNamespace(loop=loop, llm=llm, session=session, sandbox=sandbox, files=files, recording=recording,

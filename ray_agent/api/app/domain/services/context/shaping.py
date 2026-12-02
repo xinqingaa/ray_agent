@@ -54,6 +54,104 @@ def render_full_text(result: ToolResult) -> str:
     return "\n".join(lines)
 
 
+DOCUMENT_PAGE_FIELDS = frozenset({
+    "filepath", "format", "file_version", "total_blocks", "filtered_blocks", "start_block", "char_offset",
+    "end_block", "next_start_block", "next_char_offset", "has_more", "truncated", "sheets", "pages",
+    "image_pages", "blocks", "content", "status", "component_needed", "ocr_state",
+    "full_output_path", "full_output_error", "sheets_total", "sheets_omitted",
+    "pages_total", "pages_omitted", "image_pages_total", "image_pages_omitted",
+})
+
+
+def shape_document_page(data: dict, serialized_limit: int, *, success: bool = True, message: str = "") -> ToolResult:
+    """Shrink a document page without advancing beyond the last returned character."""
+    metadata = {key: value for key, value in data.items() if key in DOCUMENT_PAGE_FIELDS}
+    content = metadata.pop("content", "")
+    blocks = metadata.pop("blocks", [])
+    is_page = "blocks" in data and "start_block" in metadata and "truncated" in metadata
+
+    def candidate(size: int) -> ToolResult:
+        if not is_page:
+            return ToolResult(success=success, message=message, data=metadata.copy())
+        selected = []
+        for block in blocks:
+            consumed = min(size, block["content_end"]) - block["content_start"]
+            if consumed <= 0:
+                break
+            selected.append({**block, "end": block["start"] + consumed,
+                             "content_end": block["content_start"] + consumed})
+        next_block, next_offset = metadata["next_start_block"], metadata["next_char_offset"]
+        if size < len(content):
+            for block in blocks:
+                if block["content_end"] > size:
+                    next_block = block["index"]
+                    next_offset = block["start"] + max(0, size - block["content_start"])
+                    break
+        end = selected[-1]["content_end"] if selected else 0
+        return ToolResult(success=success, message=message, data={
+            **metadata, "content": content[:end], "blocks": selected,
+            "end_block": selected[-1]["index"] if selected else metadata["start_block"] - 1,
+            "next_start_block": next_block, "next_char_offset": next_offset,
+            "has_more": next_block is not None, "truncated": metadata["truncated"] or size < len(content),
+        })
+
+    def fits(result: ToolResult) -> bool:
+        return len(result.model_dump_json()) <= serialized_limit
+
+    full = candidate(len(content))
+    if fits(full):
+        return full
+    message = message[:80]
+    if metadata.get("full_output_error"):
+        metadata["full_output_error"] = metadata["full_output_error"][:80]
+    minimum = min(1, len(content))
+    for limit in (32, 8, 0):
+        if fits(candidate(minimum)):
+            break
+        for key in ("sheets", "pages", "image_pages"):
+            values = metadata.get(key)
+            if isinstance(values, list) and len(values) > limit:
+                total = metadata.get(f"{key}_total", len(values))
+                metadata.update({key: values[:limit], f"{key}_total": total, f"{key}_omitted": total - limit})
+    best = candidate(minimum)
+    if not fits(best):
+        retry = dict(best.data)
+        if is_page:
+            retry.update(content="", blocks=[], end_block=metadata["start_block"] - 1,
+                         next_start_block=metadata["start_block"], next_char_offset=metadata["char_offset"],
+                         has_more=True, truncated=True)
+        failed = ToolResult(success=False, message="文档页超出预算，请缩小读取范围后重试", data=retry)
+        if fits(failed):
+            return failed
+        # Extremely small budgets still get the original retry cursor, separately from the page.
+        retry = {key: value for key, value in retry.items() if key in {
+            "filepath", "format", "start_block", "char_offset", "next_start_block", "next_char_offset",
+            "file_version", "status", "component_needed", "ocr_state", "full_output_path",
+            "image_pages", "image_pages_total", "image_pages_omitted",
+        }}
+        failed = failed.model_copy(update={"data": retry})
+        for key in ("filepath", "image_pages", "format", "full_output_path", "file_version", "component_needed"):
+            if fits(failed):
+                break
+            retry.pop(key, None)
+        if not fits(failed):
+            failed.message = "请缩小范围后重试"
+        return failed
+
+    full = candidate(len(content))
+    if fits(full):
+        return full
+    low, high = minimum + 1, len(content)
+    while low <= high:
+        middle = (low + high) // 2
+        result = candidate(middle)
+        if fits(result):
+            best, low = result, middle + 1
+        else:
+            high = middle - 1
+    return best
+
+
 class ResultShaper:
     """执行后处理函数：``await shaper(invocation, result)`` 返回进入记忆的结果，并在 invocation 上留下整形元数据。"""
 
@@ -82,9 +180,14 @@ class ResultShaper:
                 error = str(e) or type(e).__name__
                 logger.warning(f"工具[{invocation.function_name}]完整结果写入 {candidate} 失败: {error}")
 
-        preview = self._preview(result, full_text, path, error)
+        if invocation.toolkit_name == "file" and invocation.function_name == "read_document" and isinstance(result.data, dict):
+            preview = shape_document_page({**result.data, "full_output_path": path, "full_output_error": error},
+                                          self.max_chars, success=result.success, message=result.message or "")
+        else:
+            preview = self._preview(result, full_text, path, error)
         # 适配器已生成有界结构化观察时保留它，让 refs、动作状态与选择的预览长度可用。
-        if result.full_content is not None and isinstance(result.data, dict):
+        if (result.full_content is not None and isinstance(result.data, dict)
+                and (invocation.toolkit_name, invocation.function_name) != ("file", "read_document")):
             bounded = ToolResult(success=result.success, message=result.message, data={
                 **result.data, 'full_output_path':path, 'full_output_error':error,
                 'note': '完整提取已保存，可用 read_file 分段读回。' if path else

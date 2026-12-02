@@ -162,14 +162,14 @@ class ContextAssembly:
         return ""
 
     async def assemble(self, session: Session, run_id: str, question: Optional[str] = None, *,
-                       frozen_instruction_version: Optional[int] = None, persist: bool = True,
+                       frozen_instruction_version: Optional[int] = None, persist: bool = True, explicit_only: bool = False,
                        ) -> AssembledContext:
         """新运行的装配。独立对话没有工作区，返回空背景且不写清单。"""
         if not session.workspace_id:
             empty = RunContextManifest(run_id=run_id, session_id=session.id)
             return AssembledContext(empty, "")
         workspace_id = session.workspace_id
-        if question is None:
+        if question is None and not explicit_only:
             question = await self.question_for_run(session.id, run_id)
         manifest = RunContextManifest(run_id=run_id, session_id=session.id, workspace_id=workspace_id)
 
@@ -178,7 +178,14 @@ class ContextAssembly:
             if workspace is None or workspace.status is WorkspaceStatus.DELETING:
                 return AssembledContext(manifest, "")
             version = frozen_instruction_version or workspace.instruction_version
-            record = await uow.instruction.get_version(workspace_id, version) if version else None
+            record = await uow.instruction.get_version(workspace_id, version) if version and not explicit_only else None
+            if explicit_only and persist:
+                await self._include_selected(uow, manifest)
+        if explicit_only:
+            if persist:
+                async with self._uow_factory() as uow:
+                    await uow.run_context.save(manifest)
+            return AssembledContext(manifest, render_project_prompt(manifest))
         if record is not None and record.body.strip():
             manifest.instruction_version = record.version
             manifest.instruction_body = record.body

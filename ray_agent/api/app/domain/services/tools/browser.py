@@ -30,7 +30,7 @@ class BrowserTool(BaseTool):
     async def browser_view(self, **options):
         return await self.browser.view_page(**options)
 
-    @tool('browser_navigate', '打开 HTTP(S) 或 about:blank；不支持 file://，本地 HTML 请通过本机 HTTP 静态服务访问。默认返回正文，交互可选 both。',
+    @tool('browser_navigate', '打开公开 HTTP(S)、about:blank 或本轮 register_preview 返回的静态 preview_url。默认返回正文，交互可选 both。',
           {'url':{'type':'string'}, **TAB, **OBSERVE}, ['url'])
     async def browser_navigate(self, url, **options):
         return await self.browser.navigate(url, **options)
@@ -43,7 +43,7 @@ class BrowserTool(BaseTool):
     async def browser_set_viewport(self, tab_id, **options):
         return await self.browser.set_viewport(tab_id, **options)
 
-    @tool('browser_restart', '断开并重连浏览器，打开网址；仅连接故障时使用。', {'url':{'type':'string'}}, ['url'])
+    @tool('browser_restart', '断开并重连浏览器，按 browser_navigate 的访问规则打开网址；仅连接故障时使用。', {'url':{'type':'string'}}, ['url'])
     async def browser_restart(self, url):
         return await self.browser.restart(url)
 

@@ -21,7 +21,7 @@ from app.domain.services.file_scope import FileScope
 from .base import BaseTool, tool
 
 DEFAULT_READ_CHARS = 10000
-DEFAULT_DOCUMENT_CHARS = 16000
+DEFAULT_DOCUMENT_CHARS = 4000
 DEFAULT_DOCUMENT_BLOCKS = 20
 DOCUMENT_TOOL_TIMEOUT_SECONDS = 30.0
 PROBE_BYTES = 8192
@@ -107,18 +107,6 @@ async def _default_document_parse(source_path: Path, fmt: str) -> dict[str, Any]
     return await run_document_parse(
         source_path, fmt, timeout=DOCUMENT_TOOL_TIMEOUT_SECONDS, ocr_component_dir=ocr_dir
     )
-
-
-def _format_block_label(locator: dict[str, Any]) -> str:
-    if "sheet" in locator and locator["sheet"]:
-        return f"[工作表: {locator['sheet']}]"
-    if "page" in locator and locator["page"] is not None:
-        return f"[第 {locator['page']} 页]"
-    if "slide" in locator and locator["slide"] is not None:
-        return f"[第 {locator['slide']} 页幻灯片]"
-    if "heading" in locator and locator["heading"]:
-        return f"[{locator['heading']}]"
-    return ""
 
 
 class FileTool(BaseTool):
@@ -230,11 +218,13 @@ class FileTool(BaseTool):
         parameters={
             "filepath": {"type": "string", "description": "要读取文档的路径（绝对路径或相对工作目录）"},
             "start_block": {"type": "integer", "description": "(可选) 起始内容块序号，从 1 开始，默认 1"},
+            "char_offset": {"type": "integer", "description": "起始块字符偏移，从 0 开始"},
+            "file_version": {"type": "object", "description": "上一页的文件版本"},
             "max_blocks": {"type": "integer", "description": "(可选) 最多返回块数，默认 20"},
             "sheet": {"type": "string", "description": "(可选) Excel 工作表名称（精确匹配，不区分大小写）"},
             "page_start": {"type": "integer", "description": "(可选) PDF/PPTX 起始页码，从 1 开始"},
             "page_end": {"type": "integer", "description": "(可选) PDF/PPTX 结束页码"},
-            "max_chars": {"type": "integer", "description": "(可选) 返回文本字符上限，默认 16000"},
+            "max_chars": {"type": "integer", "description": "(可选) 返回文本字符上限，默认 4000"},
         },
         required=["filepath"],
     )
@@ -247,18 +237,23 @@ class FileTool(BaseTool):
             page_start: Optional[int] = None,
             page_end: Optional[int] = None,
             max_chars: int = DEFAULT_DOCUMENT_CHARS,
+            char_offset: int = 0,
+            file_version: Optional[dict] = None,
     ) -> ToolResult:
-        if start_block < 1 or max_blocks < 1 or max_chars < 1:
-            return ToolResult(success=False, message="start_block、max_blocks 与 max_chars 必须大于等于 1")
-        if page_start is not None and page_start < 1:
-            return ToolResult(success=False, message="page_start 必须大于等于 1")
-        if page_end is not None and page_start is not None and page_end < page_start:
-            return ToolResult(success=False, message="page_end 不能小于 page_start")
+        if start_block < 1 or max_blocks < 1 or max_chars < 1 or char_offset < 0:
+            return ToolResult(success=False, message="无效的文档分页参数")
+        if (page_start is not None and page_start < 1) or (page_end is not None and page_end < (page_start or 1)):
+            return ToolResult(success=False, message="无效的页码范围")
         try:
             path = await self._target(filepath)
-            await self._file_entry(path)
+            entry = await self._file_entry(path)
         except WorkspaceFileError as error:
             return failure(error)
+        version = entry.version.model_dump(mode="json")
+        if "modified_ns" in version:
+            version["modified_ns"] = str(version["modified_ns"])
+        if file_version is not None and file_version != version:
+            return ToolResult(success=False, message="文件版本已变化，请从头读取", data={"file_version": version})
 
         fmt = detect_format(path.relative_path)
         if fmt is DocumentFormat.UNSUPPORTED:
@@ -268,9 +263,14 @@ class FileTool(BaseTool):
 
         host_path = Path(self.scope.display(path))
         parsed = await self._document_parser(host_path, fmt.value)
+        try:
+            if (await self._file_entry(path)).version != entry.version:
+                return ToolResult(success=False, message="文件在解析期间发生变化，请从头读取")
+        except WorkspaceFileError as error:
+            return failure(error)
         status = parsed.get("status")
         if status != "ok":
-            data = {"filepath": str(host_path), "format": fmt.value, "status": status}
+            data = {"filepath": str(host_path), "format": fmt.value, "status": status, "file_version": version}
             if parsed.get("component_needed"):
                 data["component_needed"] = parsed["component_needed"]
             if parsed.get("ocr_state"):
@@ -306,30 +306,40 @@ class FileTool(BaseTool):
                 and any(isinstance(v, int) and low <= v <= high for v in (loc.get("page"), loc.get("slide")))
             ]
 
-        window = filtered[start_block - 1: start_block - 1 + max_blocks]
-        parts: list[str] = []
+        if start_block > len(filtered) + 1 or (start_block > len(filtered) and char_offset):
+            return ToolResult(success=False, message="无效的文档游标")
+        if start_block <= len(filtered) and char_offset > len(filtered[start_block - 1].get("text") or ""):
+            return ToolResult(success=False, message="字符偏移超出起始块")
         selected: list[dict[str, Any]] = []
-        used_chars = 0
+        parts: list[str] = []
+        used = 0
+        index, offset = start_block, char_offset
         truncated = False
-        for item in window:
-            loc = item.get("locator") if isinstance(item.get("locator"), dict) else {}
-            label = _format_block_label(loc)
-            text = str(item.get("text") or "")
-            chunk = f"{label}\n{text}".strip() if label else text
-            sep = 2 if parts else 0
-            if used_chars + sep + len(chunk) > max_chars:
-                if not parts:
-                    room = max(1, max_chars)
-                    parts.append(chunk[:room])
-                    selected.append({**item, "text": text[:room]})
+        while index <= len(filtered) and len(selected) < max_blocks:
+            item = filtered[index - 1]
+            body = item.get("text") or ""
+            if offset == len(body):
+                index, offset = index + 1, 0
+                continue
+            separator = "\n\n" if selected else ""
+            room = max_chars - used - len(separator)
+            if room < 1:
                 truncated = True
                 break
-            parts.append(chunk)
-            selected.append(item)
-            used_chars += sep + len(chunk)
-
-        end_block = start_block + len(selected) - 1 if selected else start_block - 1
-        has_more = truncated or (start_block - 1 + len(selected) < len(filtered))
+            end = min(len(body), offset + room)
+            content_start = used + len(separator)
+            parts.append(body[offset:end])
+            used = content_start + end - offset
+            selected.append(dict(index=index, locator=item.get("locator") or {}, start=offset,
+                                 end=end, length=len(body), content_start=content_start, content_end=used))
+            if end < len(body):
+                offset = end
+                truncated = True
+                break
+            index, offset = index + 1, 0
+        while not offset and index <= len(filtered) and not filtered[index - 1].get("text"):
+            index += 1
+        has_more = index <= len(filtered)
         raw_image_pages = parsed.get("image_pages") or []
         if page_start is not None or page_end is not None:
             low = page_start or 1
@@ -344,16 +354,19 @@ class FileTool(BaseTool):
             "total_blocks": len(all_blocks),
             "filtered_blocks": len(filtered),
             "start_block": start_block,
-            "end_block": end_block,
+            "char_offset": char_offset,
+            "end_block": selected[-1]["index"] if selected else start_block - 1,
+            "next_start_block": index if has_more else None,
+            "next_char_offset": offset if has_more else None,
+            "file_version": version,
             "has_more": has_more,
             "truncated": truncated,
             "sheets": sheets,
             "pages": pages,
             "blocks": selected,
             "content": "\n\n".join(parts),
+            "image_pages": image_pages,
         }
-        if fmt is DocumentFormat.PDF or image_pages:
-            data["image_pages"] = image_pages
         if image_pages:
             page_labels = "、".join(str(p) for p in image_pages)
             msg += f"；注意第 {page_labels} 页为图片/扫描页（无文本层或仅极少文字），切勿跳过或臆断其中内容"

@@ -253,3 +253,91 @@ def workspace_memory_seeds() -> list[dict]:
         {"content": "云资源预算警告阈值设定为月度 85%。", "memory_type": "fact", "pinned": False},
         {"content": "华南节点灾备演练代号为「青松演练」，基准 RTO 不超过 15 分钟。", "memory_type": "fact", "pinned": True},
     ]
+
+
+def make_ppt_verification_outputs(*, swap_metrics: bool = False, page_count: int = 3, pdf_image_only: bool = False) -> dict[str, bytes]:
+    """生成带中英文字层的双格式验收样本，可在内存中构造对调与页数反例。"""
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
+
+    done, planned = ("9", "17") if swap_metrics else ("17", "9")
+    lines = [["支付对账", f"已完成：{done}项", f"本周计划：{planned}项"], ["负责人 林岚"], ["截止 12月4日"]]
+    prs = Presentation()
+    for index, content in enumerate(lines[:page_count]):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        if index == 0:
+            table = slide.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(4), Inches(1)).table
+            table.cell(0, 0).text, table.cell(0, 1).text = "已完成", "本周计划"
+            table.cell(1, 0).text, table.cell(1, 1).text = done, planned
+            content = content[:1]
+        group = slide.shapes.add_group_shape()
+        group.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1)).text = "\n".join(content)
+    ppt_buf = BytesIO()
+    prs.save(ppt_buf)
+    if pdf_image_only:
+        images = [["Image only", f"Page {index + 1}"] for index in range(page_count)]
+        return {"验收.pptx": ppt_buf.getvalue(), "验收.pdf": _render_text_pdf_pages(images)}
+
+    writer = PdfWriter()
+    cmap = DecodedStreamObject()
+    cmap.set_data(b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+                  b"/CMapName /Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\n"
+                  b"endcodespacerange\n1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\n"
+                  b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend")
+    descendant = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/CIDFontType2"),
+        NameObject("/BaseFont"): NameObject("/FixtureFont"),
+    })
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type0"),
+        NameObject("/BaseFont"): NameObject("/FixtureFont"),
+        NameObject("/Encoding"): NameObject("/Identity-H"),
+        NameObject("/ToUnicode"): writer._add_object(cmap),
+        NameObject("/DescendantFonts"): ArrayObject([writer._add_object(descendant)]),
+    })
+    font_ref = writer._add_object(font)
+    for content in lines[:page_count]:
+        page = writer.add_blank_page(width=595, height=842)
+        stream = DecodedStreamObject()
+        commands = [f"1 0 0 1 50 {780 - index * 24} Tm <{line.encode('utf-16-be').hex()}> Tj"
+                    for index, line in enumerate(content)]
+        stream.set_data(("BT /F1 12 Tf\n" + "\n".join(commands) + "\nET").encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})})
+    pdf_buf = BytesIO()
+    writer.write(pdf_buf)
+    return {"验收.pptx": ppt_buf.getvalue(), "验收.pdf": pdf_buf.getvalue()}
+
+
+def make_shift_verification_html(*, date_works: bool = True, status_works: bool = True) -> bytes:
+    return f"""<!doctype html>
+<html lang="zh"><meta charset="utf-8"><body>
+<label>日期<select id="date"><option value="">全部</option><option>12-01</option><option>12-02</option></select></label>
+<label>状态<select id="status"><option value="">全部</option><option>已确认</option><option>待确认</option></select></label>
+<button id="reset">清除筛选</button>
+<h1>排班</h1>
+<table><tbody>
+<tr data-date="12-01" data-status="已确认"><td>张敏</td><td>12-01 早班</td><td>已确认</td></tr>
+<tr data-date="12-01" data-status="待确认"><td>李涛</td><td>12-01 晚班</td><td>待确认</td></tr>
+<tr data-date="12-02" data-status="已确认"><td>王琪</td><td>12-02 早班</td><td>已确认</td></tr>
+<tr data-date="12-02" data-status="已确认"><td>陈远</td><td>12-02 晚班</td><td>已确认</td></tr>
+</tbody></table>
+<script>
+const dateInput = document.querySelector('#date');
+const statusInput = document.querySelector('#status');
+function filter() {{
+  document.querySelector('h1').textContent = dateInput.value || statusInput.value || '排班';
+  for (const row of document.querySelectorAll('tbody tr')) {{
+    const matchDate = !{str(date_works).lower()} || !dateInput.value || row.dataset.date === dateInput.value;
+    const matchStatus = !{str(status_works).lower()} || !statusInput.value || row.dataset.status === statusInput.value;
+    row.hidden = !matchDate || !matchStatus;
+  }}
+}}
+dateInput.addEventListener('change', filter);
+statusInput.addEventListener('change', filter);
+document.querySelector('#reset').addEventListener('click', () => {{
+  dateInput.value = statusInput.value = '';
+  filter();
+}});
+</script></body></html>""".encode()

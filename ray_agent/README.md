@@ -12,7 +12,7 @@ RayAgent 是单机桌面应用：Tauri 宿主随包带上冻结的 Python 核心
 
 在「设置 → 模型提供商」添加连接，填入接口地址、协议和 API Key，选择目录模型或声明自定义模型。可以先读取上游模型列表或测试连接，确认后保存。已有密钥以掩码显示。文件被其他程序改过时，重新读取后再编辑。
 
-核心从用户配置文件读取地址与密钥，默认位置为 `~/.config/rayagent/config.toml`，环境变量 `RAYAGENT_CONFIG` 可另指路径。「打开配置文件」可用系统编辑器手动改动。默认权限见[配置示例](api/config.example.toml)。逐模型采样参数与 Agent、工具策略、MCP、A2A 设置保存在业务库。连接的生效与续接规则见[模型目录与双币种账本](../docs/deep-dive/extensibility-and-protocols.md#四工程落地保障核心唯一模型目录与双币种账本)。
+核心从用户配置文件读取地址与密钥，默认位置为 `~/.config/rayagent/config.toml`，环境变量 `RAYAGENT_CONFIG` 可另指路径。「打开配置文件」可用系统编辑器手动改动。默认权限见[配置示例](api/config.example.toml)。逐模型采样参数与 Agent、工具策略、MCP、A2A 设置保存在业务库。连接的生效与续接规则见[模型目录与双币种账本](../docs/architecture.md#模型目录与双币种账本)。
 
 ## 数据位置
 

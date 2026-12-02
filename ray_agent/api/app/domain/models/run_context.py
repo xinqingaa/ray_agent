@@ -1,5 +1,6 @@
 """运行背景清单：新运行受理时实际装配的工作方式、常驻记忆与初始召回来源。"""
 from datetime import datetime
+from html import escape
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -66,6 +67,11 @@ class RunContextManifest(BaseModel):
                     f"{hit.snippet}"
                 )
             parts.append(f"<{name}>\n" + "\n".join(lines) + f"\n</{name}>")
+        unavailable = [f"- {escape(item.source_id or '')}：{escape(item.reason)}"
+                       for item in self.omissions if item.kind == "explicit_reference"]
+        if unavailable:
+            parts.append("<unavailable_user_selected_sources>\n" + "\n".join(unavailable)
+                         + "\n</unavailable_user_selected_sources>")
         return "\n\n".join(parts)
 
     def to_payload(self) -> dict[str, Any]:

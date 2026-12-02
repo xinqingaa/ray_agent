@@ -4513,7 +4513,9 @@ export interface components {
              * @default single
              * @enum {string}
              */
-            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation";
+            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation" | "bare";
+            /** Ablation Mode */
+            ablation_mode?: "preset_body_only" | null;
             /** Model */
             model: string;
             /** Baseline Model */
@@ -4534,6 +4536,11 @@ export interface components {
             judge_model?: string | null;
             /** Suite Version */
             suite_version: string;
+            /** Verifier Revision */
+            verifier_revision?: string | null;
+            /** Pair Deltas */
+            pair_deltas?: components["schemas"]["EvaluationPairDelta"][];
+            total_delta?: components["schemas"]["EvaluationDelta"] | null;
             /** Name */
             name?: string | null;
             /** Notes */
@@ -4642,6 +4649,27 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** EvaluationConversationTurn */
+        EvaluationConversationTurn: {
+            /** Turn */
+            turn: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Text */
+            text: string;
+        };
+        /** EvaluationDelta */
+        EvaluationDelta: {
+            /** First Prompt Ratio */
+            first_prompt_ratio?: number | null;
+            /** Elapsed Delta Ms */
+            elapsed_delta_ms?: number | null;
+            /** Score Delta */
+            score_delta?: number | null;
+        };
         /** EvaluationGroupMeta */
         EvaluationGroupMeta: {
             /**
@@ -4712,6 +4740,16 @@ export interface components {
             pairwise_reason?: string | null;
             /** Error */
             error?: string | null;
+            /** Error Kind */
+            error_kind?: ("service" | "parse" | "evidence") | null;
+            /** Evidence Status */
+            evidence_status?: ("complete" | "transcript_unavailable" | "insufficient" | "parse_error") | null;
+            /** Failed Files */
+            failed_files?: string[];
+            /** Pairwise Error */
+            pairwise_error?: string | null;
+            /** Pairwise Error Kind */
+            pairwise_error_kind?: ("service" | "parse" | "evidence") | null;
         };
         /** EvaluationLiveProgress */
         EvaluationLiveProgress: {
@@ -4792,6 +4830,23 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /** EvaluationMaterial */
+        EvaluationMaterial: {
+            /** Filename */
+            filename: string;
+            /**
+             * Material Mode
+             * @enum {string}
+             */
+            material_mode: "pasted_text" | "extracted_text" | "image" | "unavailable";
+            /**
+             * Characters
+             * @default 0
+             */
+            characters: number;
+            /** Detail */
+            detail?: string | null;
+        };
         /** EvaluationMetrics */
         EvaluationMetrics: {
             /** Elapsed Ms */
@@ -4838,6 +4893,19 @@ export interface components {
             catalog: components["schemas"]["EvaluationCatalog"];
             /** Batches */
             batches: components["schemas"]["EvaluationBatch"][];
+        };
+        /** EvaluationPairDelta */
+        EvaluationPairDelta: {
+            /** First Prompt Ratio */
+            first_prompt_ratio?: number | null;
+            /** Elapsed Delta Ms */
+            elapsed_delta_ms?: number | null;
+            /** Score Delta */
+            score_delta?: number | null;
+            /** Case Id */
+            case_id: string;
+            /** Repetition */
+            repetition: number;
         };
         /** EvaluationPatch */
         EvaluationPatch: {
@@ -4891,6 +4959,18 @@ export interface components {
             note?: string | null;
             /** Reply */
             reply?: string | null;
+            /** Conversation */
+            conversation?: components["schemas"]["EvaluationConversationTurn"][] | null;
+            /** Verifier Revision */
+            verifier_revision?: string | null;
+            /** Materials */
+            materials?: components["schemas"]["EvaluationMaterial"][] | null;
+            /** Condition Warnings */
+            condition_warnings?: string[];
+            /** Effective Request */
+            effective_request?: {
+                [key: string]: string | number | boolean | null;
+            } | null;
         };
         /** EvaluationReviewSubmit */
         EvaluationReviewSubmit: {
@@ -4916,7 +4996,9 @@ export interface components {
              * @default single
              * @enum {string}
              */
-            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation";
+            mode: "single" | "saved_version" | "git_tag" | "models" | "preset_ablation" | "bare";
+            /** Ablation Mode */
+            ablation_mode?: "preset_body_only" | null;
             /** Model */
             model: string;
             /** Baseline Model */
@@ -4979,7 +5061,15 @@ export interface components {
             /** Active Preset Id */
             active_preset_id?: string | null;
             /** Preloaded Skills */
-            preloaded_skills?: string[];
+            preloaded_skills?: string[] | null;
+            /** Tool Count */
+            tool_count?: number | null;
+            /** First Turn Prompt Tokens */
+            first_turn_prompt_tokens?: number | null;
+            /** Run Execution Profiles */
+            run_execution_profiles?: (string | null)[] | null;
+            /** Explicit Skill Ids */
+            explicit_skill_ids?: string[] | null;
             /** Loaded Skills */
             loaded_skills?: string[];
             /** Read Resources */
@@ -6599,6 +6689,10 @@ export interface components {
              * @enum {string}
              */
             execution_profile: "dialogue" | "interactive" | "workspace_task";
+            /** Preferred Reasoning Effort */
+            preferred_reasoning_effort?: ("none" | "low" | "medium" | "high") | null;
+            /** Required Capabilities */
+            required_capabilities?: components["schemas"]["Capability"][];
         };
         /** PresetListResponse */
         PresetListResponse: {
@@ -7503,6 +7597,10 @@ export interface components {
             model_id?: string | null;
             /** Reasoning */
             reasoning?: string | null;
+            /** Execution Profile */
+            execution_profile?: string | null;
+            /** Preloaded Skills */
+            preloaded_skills?: string[] | null;
         };
         /**
          * RunMode

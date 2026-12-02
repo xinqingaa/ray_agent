@@ -406,22 +406,24 @@ class SkillService:
             'inactive_reason': inactive_reason,
         }
 
-    async def preset_system_instruction(self, preset_id: str | None) -> tuple[str | None, str]:
+    async def preset_system_instruction(self, preset_id: str | None, *, run_id: str | None = None,
+                                        workspace_id: str | None = None) -> tuple[str | None, str]:
         """读取有效内置预设的系统级正文（去掉 frontmatter）与执行档位；无效或停用返回 (None, 'default')。"""
         if not preset_id:
             return None, 'default'
         spec = BUILTIN_SKILLS.get(preset_id)
         if spec is None or spec.category != 'preset' or spec.preset is None:
             return None, 'default'
-        config = await self._config()
+        config = await self._config() if run_id is None else None
         async with self.repository.transaction() as tx:
-            entry = await tx.get('skills', preset_id)
-            if entry is not None:
-                if not entry.get('builtin') or not self._selectable(entry, config):
-                    return None, 'default'
-                version = await tx.get('versions', entry['version'])
+            if run_id is not None:
+                entry = next((entry for entry in await self._scoped_bindings(tx, run_id, workspace_id)
+                              if entry["id"] == preset_id and entry.get("builtin")), None)
             else:
-                return None, 'default'
+                entry = await tx.get("skills", preset_id)
+                if entry is not None and (not entry.get("builtin") or not self._selectable(entry, config)):
+                    entry = None
+            version = await tx.get("versions", entry["version"]) if entry else None
         if not version:
             return None, 'default'
         raw = await asyncio.to_thread(self.storage.read, version['version'], version['files'], 'SKILL.md')
@@ -872,7 +874,7 @@ class SkillService:
                 'skills_frozen': True,
                 'skill_workspace_id': workspace_id,
                 'active_preset_id': preset_id,
-                'preset_preload_ids': [e['id'] for e in required_entries],
+                'preset_preload_ids': ([preset_id, *BUILTIN_SKILLS[preset_id].preset.depends_on] if required_entries else []),
             })
         if selection and not any(e['id'] == selection.id and e['version'] == selection.version for e in bound):
             raise SkillError('本运行目录已经固定，请在新运行选择此 Skill 版本', 409)

@@ -182,6 +182,12 @@ def _fold_tool_payload(raw: str, target_chars: int) -> str:
     if not isinstance(parsed, dict):
         return f"{_clip(raw, target_chars)}\n[{note}]"
     data = parsed.get("data")
+    if isinstance(data, dict) and (
+        "next_start_block" in data or ("format" in data and "filepath" in data and "status" in data)
+    ):
+        from app.domain.services.context.shaping import shape_document_page
+        return shape_document_page(data, target_chars, success=parsed.get("success", True),
+                                   message=str(parsed.get("message") or "")).model_dump_json()
     if isinstance(data, dict):
         kept_meta = {k: v for k, v in data.items() if isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 120)}
         body_items = {k: v for k, v in data.items() if k not in kept_meta}

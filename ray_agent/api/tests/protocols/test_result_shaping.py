@@ -3,6 +3,7 @@
 真实 MCP 客户端与夹具服务、真实 Agent 循环与结果整形；模型用 ScriptedLLM，沙箱文件用内存替身。
 """
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,10 @@ def _read_tail(request):
 
 
 @pytest.mark.anyio
-async def test_mcp_long_text_is_previewed_and_tail_is_readable(servers):
-    manager = MCPClientManager(MCPConfig(mcpServers={'test': MCPServerConfig(url=servers['mcp'] + '/mcp')}))
+async def test_mcp_long_text_is_previewed_and_tail_is_readable():
+    fixture = Path(__file__).with_name("fixture_server.py")
+    server = MCPServerConfig(transport="stdio", command=sys.executable, args=[str(fixture), "mcp", "--transport", "stdio"])
+    manager = MCPClientManager(MCPConfig(mcpServers={"test": server}))
     mcp_tool = MCPTool(manager)
     await mcp_tool.initialize()
     try:
@@ -61,3 +64,70 @@ async def test_mcp_long_text_is_previewed_and_tail_is_readable(servers):
         assert called[1].shaping is None
     finally:
         await mcp_tool.cleanup()
+
+
+@pytest.mark.anyio
+async def test_document_shaping_and_compaction_resume_at_actual_cut():
+    from app.domain.services.context.compaction import _fold_tool_payload
+    from app.domain.services.context.shaping import ResultShaper
+    from app.domain.services.flows.tool_pipeline import ToolInvocation
+    from app.domain.services.tools.file import FileTool
+
+    files = FileFixture({"notes.txt": "fixture"})
+    body = (' 甲"\\\n𠀀' * 700) + " 末尾 "
+    async def parse(_path, _format):
+        return {"status": "ok", "image_pages": [2, 3], "blocks": [
+            {"locator": {"page": 1, "sheet": "汇总"}, "text": " 首块 "},
+            {"locator": {"page": 2}, "text": body},
+        ]}
+    toolkit = FileTool(files.scope, document_parser=parse)
+    page = await toolkit.read_document("notes.txt")
+    invocation = ToolInvocation("c-doc", "read_document", "{}", tool=toolkit)
+    saved = {}
+
+    async def spill(path, text):
+        saved[path] = text
+
+    limit = 850
+    for result in (
+        await ResultShaper(limit, spill)(invocation, page),
+        json.loads(_fold_tool_payload(page.model_dump_json(), limit)),
+    ):
+        result = result.model_dump() if hasattr(result, "model_dump") else result
+        data = result["data"]
+        assert result["success"] and len(data["blocks"]) == 2
+        assert data["image_pages"] == [2, 3] and data["sheets"] == ["汇总"]
+        assert data["file_version"] == page.data["file_version"]
+        block = data["blocks"][-1]
+        visible = data["content"][block["content_start"]:block["content_end"]]
+        assert visible == body[:block["end"]]
+        assert (data["next_start_block"], data["next_char_offset"]) == (2, len(visible))
+        tail = await toolkit.read_document("notes.txt", start_block=data["next_start_block"],
+                                          char_offset=data["next_char_offset"], file_version=data["file_version"],
+                                          max_chars=len(body))
+        assert visible + tail.data["content"] == body
+    assert len(page.model_dump_json()) > limit
+    assert invocation.shaping.preview_chars <= limit and invocation.shaping.full_output_path in saved
+
+
+@pytest.mark.anyio
+async def test_document_shape_limits_large_scan_metadata_and_fails_without_progress():
+    from app.domain.services.context.shaping import shape_document_page
+
+    page = {
+        "filepath": "/fixture.pdf", "format": "pdf", "file_version": {"modified_ns": "1", "size": 10},
+        "total_blocks": 1, "filtered_blocks": 1, "start_block": 1, "char_offset": 3, "end_block": 1,
+        "next_start_block": 1, "next_char_offset": 103, "has_more": True, "truncated": True,
+        "sheets": [], "pages": [1], "image_pages": list(range(2, 302)), "content": "x" * 100,
+        "full_output_path": "/full.txt",
+        "blocks": [{"index": 1, "locator": {"page": 1}, "start": 3, "end": 103, "length": 900,
+                    "content_start": 0, "content_end": 100}],
+    }
+    clipped = shape_document_page(page, 660)
+    assert clipped.success and len(clipped.model_dump_json()) <= 660
+    assert clipped.data["image_pages_total"] == 300
+    assert len(clipped.data["image_pages"]) + clipped.data["image_pages_omitted"] == 300
+    assert clipped.data["file_version"] == page["file_version"] and clipped.data["full_output_path"] == "/full.txt"
+    retry = shape_document_page(page, 315)
+    assert not retry.success and len(retry.model_dump_json()) <= 315
+    assert (retry.data["next_start_block"], retry.data["next_char_offset"]) == (1, 3)

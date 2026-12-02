@@ -16,6 +16,7 @@ from playwright.async_api import async_playwright
 
 from app.domain.external.browser import Browser as BrowserProtocol
 from app.domain.models.tool_result import ToolResult
+from .network_policy import BrowserNetworkPolicy
 from .playwright_browser_fun import OBSERVE_PAGE
 
 
@@ -27,8 +28,9 @@ class PlaywrightBrowser(BrowserProtocol):
     # Only CDP target identity is retained; node references live in their document.
     _selected_tabs = OrderedDict()
     _viewport_owners = {}
-    def __init__(self, cdp_url: str, llm=None):
+    def __init__(self, cdp_url: str, llm=None, *, network_policy: Optional[BrowserNetworkPolicy] = None):
         self.cdp_url = cdp_url
+        self._network_policy = network_policy
         self.playwright = self.browser = self.page = None
         self._tabs = {}
         self._refs = {}
@@ -303,17 +305,35 @@ class PlaywrightBrowser(BrowserProtocol):
                 result.data = {**(result.data or {}), 'observation_status': 'failed', 'observation_error': str(exc)}
         return result
 
-    async def navigate(self, url, observe='text', tab_id=None):
+    async def _check_navigation(self, url):
+        if self._network_policy is not None:
+            await self._network_policy.check_navigation(url)
+        elif url != "about:blank" and not url.startswith(("https://", "http://")):
+            raise ValueError("只支持 HTTP(S) 或 about:blank")
+
+    async def navigate(self, url, observe="text", tab_id=None):
+        try:
+            await self._check_navigation(url)
+        except (ValueError, OSError, TimeoutError) as exc:
+            return self._failure(exc)
+        return await self._navigate(url, observe=observe, tab_id=tab_id)
+
+    async def _navigate(self, url, *, observe="text", tab_id=None):
         async def op(tab):
-            if not url.startswith(('https://', 'http://', 'about:blank')):
-                raise ValueError('只支持 HTTP(S) 或 about:blank')
             self._refs[tab].clear()
-            await self.page.goto(url, wait_until='domcontentloaded', timeout=15000)
+            response = await self.page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            if response is not None and response.headers.get("x-rayagent-network-blocked") == "1":
+                raise ValueError("浏览器拒绝访问该网络目标")
+
         return await self._action(op, observe=observe, tab_id=tab_id)
 
     async def restart(self, url):
+        try:
+            await self._check_navigation(url)
+        except (ValueError, OSError, TimeoutError) as exc:
+            return self._failure(exc)
         await self.cleanup()
-        return await self.navigate(url)
+        return await self._navigate(url)
 
     @staticmethod
     def _validate_target(index, ref, x, y):

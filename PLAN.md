@@ -1,6 +1,6 @@
 # RayAgent 维护与优化计划
 
-RayAgent **1.0.0（Apple Silicon macOS 内部／开源版）** 核心闭环已收敛就绪：Tauri 2 桌面宿主、冻结 Python Harness、原位文件夹工作区保护、FTS5 + LanceDB + RapidOCR 混合知识索引、双版本长期记忆、KV-Cache 稳定前缀与三层容量治理、6 来源 Skill 与 10 个内置预设、CNY/USD 双币种计费、本机 Whisper 语音与一核两端纯文件隔离评测平台均已落地并归入正式文档。
+RayAgent **1.0.0（Apple Silicon macOS 内部／开源版）** 核心闭环已收敛就绪：Tauri 2 桌面宿主、冻结 Python Harness、原位文件夹工作区保护、FTS5 + LanceDB + RapidOCR 混合知识索引、双版本长期记忆、KV-Cache 稳定前缀与三层容量治理、 10 个内置 Skill，其中 6 个是预设、CNY/USD 双币种计费、本机 Whisper 语音与一核两端纯文件隔离评测平台均已落地并归入正式文档。
 
 现行体系入口见[文档地图](docs/README.md)与[全景概览](docs/overview.md)。
 

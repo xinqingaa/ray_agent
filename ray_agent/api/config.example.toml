@@ -8,7 +8,7 @@
 #   api_key   密钥；留空时模型仍可选择，发送前会提示未配置 API Key
 #   protocol  responses（默认）或 chat_completions
 #   models    从内置模型目录选择的 id，目录外模型在 custom_models 中声明，同一 id 对应一个提供商
-# 内置模型：deepseek-flash、deepseek-v4-pro、gpt-6.1-sol、gpt-6-luna、gpt-6-astra
+# 内置模型：deepseek-flash、deepseek-v4-pro、gpt-6.1-sol、gpt-6-luna、gpt-6-astra、gpt-6.2-sol、gpt-6.2-astra
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com"
@@ -19,7 +19,7 @@ models = ["deepseek-flash", "deepseek-v4-pro"]
 # [providers.gpt]
 # base_url = "https://example.com/v1"
 # api_key = ""
-# models = ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra"]
+# models = ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra"]
 
 # [providers.gateway]
 # kind = "compatible"

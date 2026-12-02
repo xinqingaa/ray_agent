@@ -333,6 +333,32 @@ def missing_reasoning(messages: list) -> bool:
     )
 
 
+def run_reasoning(config: LLMConfig, model_id: Optional[str], explicit: Optional[str],
+                  preferred: Optional[str], messages: list) -> tuple[Optional[str], str]:
+    if explicit is not None:
+        return explicit, "explicit"
+    if model_id is None and default_model(config) is None:
+        return None, "default"
+    spec, default = resolve_active(config, model_id, None)
+    choice = spec.choice(preferred) if preferred else None
+    levels = ("low", "medium", "high", "xhigh", "max", "ultra")
+    if choice is None and preferred in levels:
+        ranked = [item for item in spec.choices if item.id in levels]
+        if ranked:
+            target = levels.index(preferred)
+            choice = min(ranked, key=lambda item: (abs(levels.index(item.id) - target), levels.index(item.id)))
+        else:
+            choice = spec.choice("enabled")
+    if choice is None and preferred in ("none", "disabled"):
+        choice = spec.choice("none") or spec.choice("disabled")
+    selected, source = (choice, "preset") if choice is not None else (default, "default")
+    if selected.replay == "all_turns" and missing_reasoning(messages):
+        closed = spec.choice("disabled") or spec.choice("none")
+        if closed is not None:
+            return closed.id, source
+    return selected.id, source
+
+
 def model_request(
         config: LLMConfig,
         *,

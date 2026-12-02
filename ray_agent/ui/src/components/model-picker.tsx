@@ -18,7 +18,7 @@ import {contextLabel, modelFacts, modelsForVendor, reasoningLabel, selectModel, 
 import {isOpenAiCatalogModel, isOpenAiLongContextWarningSuppressed, OPENAI_LONG_CONTEXT_THRESHOLD, shouldWarnOpenAiLongContext, suppressOpenAiLongContextWarning} from '@/lib/model-switch-warning'
 import {useDeveloperMode} from '@/hooks/use-developer-mode'
 import {isDesktop, openModelConfig} from '@/lib/platform'
-import {MODEL_PREFERENCE_CHANGED, readModelPreference, rememberModelPreference, validModelPreference} from '@/lib/model-preference'
+import {explicitModelPreference, MODEL_PREFERENCE_CHANGED, readModelPreference, rememberModelPreference, validModelPreference} from '@/lib/model-preference'
 export type {ModelSelection} from '@/lib/model-selection'
 
 function usableCatalog(data: ModelCatalog | null | undefined): ModelCatalog | null {
@@ -45,6 +45,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
   const [recent, setRecent] = useState<ModelSelection | null>(null)
   const [preferenceRead, setPreferenceRead] = useState(false)
   const [draft, setDraft] = useState<ModelSelection | null>(null)
+  const [touched, setTouched] = useState(false)
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,6 +71,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
     setScope(sessionId)
     setPicked(null)
     setDraft(null)
+    setTouched(false)
     setOpen(false)
     setSaving(false)
     setError(null)
@@ -101,8 +103,15 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
     return validModelPreference(recent, catalog)
   }, [picked, catalog, savedModel, savedReasoning, recent, preferenceRead, sessionId])
   const inheritSession = !!sessionId && !picked && !(savedModel && savedReasoning)
-  // 缺失字段交给服务端解析，避免发送目录默认值覆盖旧会话，或沿用上个会话的选择。
-  useEffect(() => {onSelection(inheritSession ? null : selection)}, [onSelection, selection, inheritSession])
+  // 展示值与发送值分离：已有会话未手动改选时省略发送由服务端沿用；新会话仅在用户有明确且有效的显式偏好或手动选择时发送，否则交由后端按预设与默认解析。
+  const sendSelection = useMemo(() => {
+    if (picked) return picked
+    if (!catalog) return null
+    if (sessionId) return null
+    if (!preferenceRead) return null
+    return explicitModelPreference(recent, catalog)
+  }, [picked, catalog, sessionId, preferenceRead, recent])
+  useEffect(() => {onSelection(sendSelection)}, [onSelection, sendSelection])
   const refreshCatalog = () => {if (!providedCatalog && !loadError) setCatalogRevision(version => version + 1)}
   const openConfig = () => void openModelConfig().catch(reason => toast.error(reason instanceof Error ? reason.message : '无法打开模型配置文件'))
   const configButton = isDesktop() && <button type="button" className="shrink-0 rounded text-xs text-signal underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -138,6 +147,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
     if (!model) return
     if (options.some(option => option.id === reasoning)) lastEffort.current[model.id] = reasoning
     else if (options.some(option => option.id === edit.reasoning)) lastEffort.current[model.id] = edit.reasoning
+    setTouched(true)
     setDraft({...edit, reasoning}); setError(null)
   }
   async function persistSelection(nextEdit: ModelSelection): Promise<boolean> {
@@ -147,7 +157,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
       const result = sessionId ? await sessionApi.setModel(sessionId, nextEdit) : nextEdit
       if (id !== request.current) return false
       rememberModelPreference(result)
-      setPicked(result); setDraft(null); setNotice(null); setOpen(false)
+      setPicked(result); setDraft(null); setTouched(false); setNotice(null); setOpen(false)
       onModelCommitted?.()
       return true
     } catch (e) {
@@ -161,7 +171,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
     finally {if (id === request.current) setSaving(false)}
   }
   async function commitClose() {
-    if (!changed) {setDraft(null); setNotice(null); setError(null); setOpen(false); return}
+    if (!changed && !touched) {setDraft(null); setTouched(false); setNotice(null); setError(null); setOpen(false); return}
     if (sessionId && contextTokens != null && shouldWarnOpenAiLongContext({
       fromModelId: selection?.model,
       toModel: model,
@@ -182,6 +192,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
   const triggerVendor = vendorOf(selection.model, catalog.models)
   function applyModel(target: CatalogModel) {
     const next = selectModel(edit, model, target)
+    setTouched(true)
     setDraft(next)
     setError(null)
     setNotice(next.reasoning !== edit.reasoning ? '已改用该模型默认档' : null)
@@ -218,7 +229,7 @@ export function ModelPicker({sessionId, savedModel, savedReasoning, onSelection,
   return <>
   <Popover open={open} onOpenChange={value => {
     if (saving) return
-    if (value) {setOpen(true); setDraft(selection); setError(null); setNotice(null); refreshCatalog(); return}
+    if (value) {setOpen(true); setDraft(selection); setTouched(false); setError(null); setNotice(null); refreshCatalog(); return}
     return commitClose()
   }}>
     <PopoverTrigger asChild><button type="button" aria-label={inheritSession ? '模型与思考：沿用对话设置' : `模型与思考：${selection.model}，思考${reasoningLabel(selection.reasoning)}`}

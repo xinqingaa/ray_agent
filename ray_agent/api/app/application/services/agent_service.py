@@ -6,8 +6,10 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from datetime import datetime
 from typing import AsyncGenerator, Callable, List, Optional, Type, Union
 
@@ -20,11 +22,12 @@ from app.domain.external.search import SearchEngine
 from app.domain.external.task import Task
 from app.domain.models.app_config import AgentConfig, LLMConfig, MCPConfig, A2AConfig, ModelSampling, ToolPolicyConfig
 from app.domain.models.clock import utc_now
+from app.builtin_skills.registry import BUILTIN_SKILLS
 from app.domain.models.error import ErrorCode
 from app.domain.models.llm_endpoints import CustomModel, LlmEndpoint
 from app.domain.models.model_catalog import (
     choose_sampling, client_config, current_sampling, find_model, missing_reasoning, model_request,
-    default_model, resolve_active, active_models, connection_issue, bind_endpoint,
+    default_model, resolve_active, active_models, connection_issue, bind_endpoint, run_reasoning,
 )
 from app.domain.models.event import ApprovalEvent, ApprovalStatus, ErrorEvent, Event, MessageEvent, TitleEvent
 from app.domain.models.plan_acceptance import PlanAcceptance, PlanAlreadyAccepted, PlanAcceptanceConflict
@@ -199,16 +202,21 @@ class AgentService:
             temperature=session.temperature, max_tokens=session.max_tokens, context_window=session.context_window,
         )
 
-    def _llm_for_session(self, session: Session):
-        """已知厂商按会话选择构造客户端。已记下的窗口和温度优先于当前设置。"""
+    def _llm_for_session(self, session: Session, preset=None):
         if getattr(self, "_llm_config", None) is None:
             return self._llm
         sampling = self._session_sampling(session)
-        profile = model_request(self._llm_config, model_id=session.model_id, reasoning=session.reasoning, sampling=sampling)
-        return self._open_plain(sampling) if profile is None else self._open_llm(profile)
+        preferred = preset.preferred_reasoning_effort if preset else None
+        memory = session.memories.get(AGENT_MEMORY_NAME)
+        reasoning, source = run_reasoning(self._llm_config, session.model_id, session.reasoning, preferred,
+                                          list(memory.messages) if memory is not None else [])
+        profile = model_request(self._llm_config, model_id=session.model_id, reasoning=reasoning, sampling=sampling)
+        llm = self._open_plain(sampling) if profile is None else self._open_llm(profile)
+        llm.reasoning_source = source
+        llm.preferred_reasoning_effort = preferred
+        return llm
 
-    async def _llm_for_run(self, session: Session, prior_status: Optional[SessionStatus], run_id: str):
-        """新运行用这条对话记下的数值。等待续接沿用该次运行快照，不改进行中的模型。"""
+    async def _llm_for_run(self, session: Session, prior_status: Optional[SessionStatus], run_id: str, preset=None):
         if getattr(self, "_llm_config", None) is None:
             return self._llm
         if prior_status == SessionStatus.WAITING:
@@ -221,16 +229,13 @@ class AgentService:
                 frozen = self._waiting_connection(run_id, stored)
                 llm = self._open_llm(profile, api_protocol=stored.get("api_protocol"),
                                      endpoint=frozen, connection_snapshot=stored.get("model_connection"))
+                llm.reasoning_source = stored.get("reasoning_source", "default")
+                llm.preferred_reasoning_effort = stored.get("preferred_reasoning_effort")
                 if frozen is not None:
                     run_connections[run_id] = frozen
                 return llm
-        sampling = self._session_sampling(session)
-        profile = model_request(
-            self._llm_config, model_id=session.model_id, reasoning=session.reasoning, sampling=sampling)
-        if profile is None:
-            return self._open_plain(sampling)
-        llm = self._open_llm(profile)
-        if llm.connection_endpoint is not None:
+        llm = self._llm_for_session(session, preset)
+        if getattr(llm, "connection_endpoint", None) is not None:
             run_connections[run_id] = llm.connection_endpoint
         return llm
 
@@ -325,7 +330,7 @@ class AgentService:
                 session.id, chosen.context_window, chosen.max_tokens, chosen.temperature)
 
     async def _remember_model(self, session: Session, model: Optional[str], reasoning: Optional[str], *, creating: bool) -> None:
-        """把选择写到会话上。旧对话没有思考字段时，未指定选择则先用 disabled，避免下一次请求被拒绝。"""
+        """冻结模型，只有明确提交的思考档才写入会话。"""
         if getattr(self, "_llm_config", None) is None:
             return
         if default_model(self._llm_config) is None and model is None and session.model_id is None:
@@ -338,19 +343,15 @@ class AgentService:
         messages = list(memory.messages) if memory is not None else []
         if model is None and session.model_id and session.reasoning:
             return
-        chosen_reasoning = reasoning
-        target_id = model or session.model_id
-        target = find_model(target_id, self._llm_config) if target_id else default_model(self._llm_config)
-        if model is None and missing_reasoning(messages) and target is not None and target.choice("disabled"):
-            chosen_reasoning = "disabled"
         try:
-            spec, choice = resolve_active(self._llm_config, target_id, chosen_reasoning or session.reasoning)
+            spec, choice = resolve_active(self._llm_config, model or session.model_id, reasoning or session.reasoning)
         except ValueError as exc:
             raise BadRequestError(str(exc)) from exc
-        if choice.replay == "all_turns" and missing_reasoning(messages):
+        if reasoning is not None and choice.replay == "all_turns" and missing_reasoning(messages):
             raise BadRequestError("这条对话已经丢掉思考内容，请新开对话再打开思考")
         session.model_id = spec.id
-        session.reasoning = choice.id
+        if reasoning is not None:
+            session.reasoning = reasoning
 
     def _check_model_connection(self, model_id: str | None) -> None:
         config = getattr(self, "_llm_config", None)
@@ -431,7 +432,6 @@ class AgentService:
                     current=current_sampling(self._llm_config, session.model_id))
                 session.context_window, session.max_tokens, session.temperature = (
                     sampling.context_window, sampling.max_tokens, sampling.temperature)
-            llm = self._llm_for_session(session)
             mcp = MCPTool(MCPClientManager(self._mcp_config))
             a2a = A2ATool(A2AClientManager(self._a2a_config))
             try:
@@ -442,37 +442,44 @@ class AgentService:
                 preset_instruction, execution_profile = (None, "default")
                 if self._skills is not None and session.active_preset_id:
                     preset_instruction, execution_profile = await self._skills.preset_system_instruction(session.active_preset_id)
+                spec = BUILTIN_SKILLS.get(session.active_preset_id) if execution_profile != "default" else None
+                preset = spec.preset if spec else None
+                llm = self._llm_for_session(session, preset)
                 has_mcp = any(item.enabled for item in self._mcp_config.mcpServers.values())
                 has_a2a = any(item.enabled for item in self._a2a_config.a2a_servers)
-                system_prompt = build_system_prompt(
+                if os.environ.get("RAYAGENT_EVAL_MASK_PRESET_BODY") == "1":
+                    preset_instruction = None
+                prompt_builder = partial(build_system_prompt,
                     await self._environment(workdir, run_files, session.workspace_id),
-                    profile=execution_profile,
-                    preset_instruction=preset_instruction,
-                    has_mcp=has_mcp,
-                    has_a2a=has_a2a,
-                )
+                    profile=execution_profile, preset_instruction=preset_instruction)
                 runtime = getattr(self, "_workspace_memory", None)
                 workspace_memory, project_prompt = None, ""
                 if runtime is not None and session.workspace_id and execution_profile != "dialogue":
                     workspace_memory = runtime.ports(session.workspace_id, session.id, "preview")
                     project_prompt = await runtime.assemble(session, "preview", persist=False)
-                system_prompt += project_prompt
                 loop = AgentLoop(uow_factory=self._uow_factory, llm=llm,
                     agent_config=self._agent_config, session_id=session.id, mode=mode,
                     tools=build_default_tools(None, None, self._search_engine, mcp, a2a,
                                              web_reader=getattr(self, '_web_reader', None),
                                              files=run_files.scope if run_files is not None else None,
                                              workspace_memory=workspace_memory),
-                    system_prompt=system_prompt, tool_policy=self._tool_policy,
-                    execution_profile=execution_profile, has_mcp=has_mcp, has_a2a=has_a2a)
+                    prompt_builder=prompt_builder, project_prompt=project_prompt,
+                    deliver_file=(lambda _: None) if run_files is not None and run_files.scope is not None else None,
+                    register_preview=(lambda **_: None) if (run_files is not None and run_files.scope is not None
+                                                            and getattr(self, "_preview_runtime", None)) else None,
+                    tool_policy=self._tool_policy,
+                    execution_profile=execution_profile, has_mcp=has_mcp, has_a2a=has_a2a,
+                    initial_capabilities=preset.initial_capabilities if preset else ())
+                await loop.activate_initial_capabilities()
                 messages = copy.deepcopy(memory.get_messages()) if memory else []
+                tools = loop._tool_schemas()
+                system_prompt = loop._effective_system_prompt(tools)
                 if not messages or messages[0].get("role") != "system":
                     messages.insert(0, {"role": "system", "content": system_prompt})
-                messages[0]["content"] = loop._with_mode_suffix(str(messages[0].get("content") or ""))
+                messages[0]["content"] = system_prompt
                 if not getattr(llm, "keep_reasoning", False):
                     for message in messages:
                         message.pop("reasoning_content", None)
-                tools = loop._tool_schemas()
                 estimate = loop.budget.estimate(messages, tools)
                 fixed = fixed_input_estimate(loop.budget, messages, tools)
                 return dict(**estimate.as_dict(), model=session.model_id or llm.model_name,
@@ -492,7 +499,7 @@ class AgentService:
     async def _create_task(self, session: Session, run_id: str, prior_status: Optional[SessionStatus],
                            approval: Optional[ApprovalEvent] = None) -> Task:
         """组装执行 run_id 的任务。依赖执行环境的工具按能力声明关闭，纯对话不准备任何执行资源。"""
-        from app.domain.models.capability import Capability
+        from app.domain.models.capability import Capability, CapabilityStatus, UnavailableReason
         from app.domain.external.process_executor import ProcessOwner
         from app.infrastructure.external.execution.runtime import (
             browser_available, open_browser_session, open_shell, register_external_pid,
@@ -506,27 +513,48 @@ class AgentService:
         preset_preload_ids: list[str] = []
         preset_instruction, execution_profile = (None, "default")
         system_preset_id: Optional[str] = None
+        preset = None
+        async with self._reader() as uow:
+            started_run = await uow.run.get(run_id)
+        snapshot = (started_run.config_snapshot or {}) if started_run is not None else {}
         if self._skills:
-            async with self._reader() as uow:
-                started_run = await uow.run.get(run_id)
-            snapshot = (started_run.config_snapshot or {}) if started_run is not None else {}
             if "preset_preload_ids" in snapshot:
                 preset_preload_ids = list(snapshot.get("preset_preload_ids") or [])
             elif session.active_preset_id:
                 entries = await self._skills.list(workspace_id=session.workspace_id, refresh=False)
                 config = await self._skills._config()
-                preset_preload_ids = [
-                    item["id"] for item in self._skills.preset_preload_entries(entries, config, session.active_preset_id)
-                ]
+                if self._skills.preset_preload_entries(entries, config, session.active_preset_id):
+                    configured = BUILTIN_SKILLS[session.active_preset_id].preset
+                    preset_preload_ids = [configured.id, *configured.depends_on]
             preset_id_for_run = snapshot.get("active_preset_id") if "active_preset_id" in snapshot else session.active_preset_id
             if preset_id_for_run:
-                preset_instruction, execution_profile = await self._skills.preset_system_instruction(preset_id_for_run)
-                if preset_instruction:
+                if snapshot.get("skills_frozen") and "preset_preload_ids" in snapshot:
+                    if preset_id_for_run in preset_preload_ids:
+                        preset_instruction, execution_profile = await self._skills.preset_system_instruction(
+                            preset_id_for_run, run_id=run_id, workspace_id=session.workspace_id)
+                else:
+                    preset_instruction, execution_profile = await self._skills.preset_system_instruction(preset_id_for_run)
+                if execution_profile != "default":
                     system_preset_id = preset_id_for_run
+                    preset = BUILTIN_SKILLS[preset_id_for_run].preset
+        if os.environ.get("RAYAGENT_EVAL_MASK_PRESET_BODY") == "1":
+            preset_instruction = None
+        llm = await self._llm_for_run(session, prior_status, run_id, preset)
+        execution_enabled = execution_profile != "dialogue" and getattr(llm, "supports_tools", True)
+        statuses = dict(environment.capabilities)
+        scope = run_files.scope if run_files is not None and environment.available(Capability.FILE_ACCESS) else None
+
+        def unavailable(capability, detail):
+            if environment.available(capability):
+                statuses[capability] = CapabilityStatus.unavailable(
+                    capability, UnavailableReason.DEPENDENCY_UNAVAILABLE, detail)
+
+        if scope is None:
+            unavailable(Capability.FILE_ACCESS, "本次运行没有可访问的文件范围")
         shell = None
         browser = None
         browser_session = None
-        if execution_profile != "dialogue" and environment.available(Capability.LOCAL_COMMAND) and run_files is not None and run_files.scope is not None:
+        if execution_enabled and environment.available(Capability.LOCAL_COMMAND) and scope is not None:
             try:
                 from app.application.services.execution_leases import ShellWriteLease
                 from app.application.services.shell_changes import ShellChanges
@@ -538,21 +566,65 @@ class AgentService:
             except Exception:
                 logger.exception("装配本机 Shell 失败，本次运行不提供 Shell 工具")
                 shell = None
-        if execution_profile != "dialogue" and environment.available(Capability.BROWSER):
-            ok, _reason, _detail = await browser_available()
-            if ok:
-                try:
-                    download = workdir.tmp if workdir is not None else None
+        if shell is None:
+            unavailable(Capability.LOCAL_COMMAND, "本次运行未能装配本机执行宿主" if execution_enabled
+                        else "当前会话模式或模型未开放本机执行")
+        browser_ready = False
+
+        async def ensure_browser_ready():
+            nonlocal browser_ready
+            if browser_ready:
+                return None
+            try:
+                ensure = getattr(browser_session, "ensure_ready", None) or getattr(browser, "ensure_ready", None)
+                if callable(ensure):
+                    await ensure()
+                browser_ready = True
+                statuses[Capability.BROWSER] = CapabilityStatus.available(Capability.BROWSER)
+                return None
+            except Exception:
+                logger.exception("启动本次运行的浏览器失败")
+                if browser_session is not None:
+                    try:
+                        await browser_session.stop()
+                    except Exception:
+                        logger.exception("回收启动失败的浏览器会话失败")
+                reason = "本次运行的浏览器启动失败"
+                statuses[Capability.BROWSER] = CapabilityStatus.unavailable(
+                    Capability.BROWSER, UnavailableReason.DEPENDENCY_UNAVAILABLE, reason)
+                return reason
+
+        initial_capabilities = preset.initial_capabilities if preset else ()
+        if execution_enabled and environment.available(Capability.BROWSER):
+            try:
+                ok, _, detail = await browser_available()
+                if ok:
                     browser_session = await open_browser_session(
-                        workspace_id=session.workspace_id, run_id=run_id,
-                        session_id=session.id,
-                        download_dir=download,
+                        workspace_id=session.workspace_id, run_id=run_id, session_id=session.id,
+                        download_dir=workdir.tmp if workdir is not None else None,
                     )
                     browser = await browser_session.browser()
-                except Exception:
-                    logger.exception("装配浏览器会话失败，本次运行不提供浏览器工具")
-                    browser_session = None
-                    browser = None
+                    if browser is None:
+                        raise RuntimeError("未取得浏览器会话")
+                    if "browser" in initial_capabilities or "browser" in (snapshot.get("enabled_capabilities") or []):
+                        if await ensure_browser_ready():
+                            browser = None
+                    else:
+                        unavailable(Capability.BROWSER, "浏览器将在展开工具组时启动")
+                else:
+                    unavailable(Capability.BROWSER, detail or "浏览器依赖不可用")
+            except Exception:
+                logger.exception("装配浏览器会话失败")
+                unavailable(Capability.BROWSER, "本次运行未能装配浏览器会话")
+                if browser_session is not None:
+                    try:
+                        await browser_session.stop()
+                    except Exception:
+                        logger.exception("回收浏览器会话失败")
+                browser = None
+        else:
+            unavailable(Capability.BROWSER, "当前会话模式或模型未开放浏览器")
+        environment = replace(environment, capabilities=statuses)
         owner = ProcessOwner(session_id=session.id, run_id=run_id)
 
         async def _register_mcp(pid: int):
@@ -566,21 +638,20 @@ class AgentService:
             execution_profile=execution_profile,
             system_preset_id=system_preset_id,
         ) if self._skills else None
-        runtime = getattr(self, "_workspace_memory", None) if (session.workspace_id and execution_profile != "dialogue") else None
+        runtime = getattr(self, "_workspace_memory", None) if session.workspace_id else None
         has_mcp = any(item.enabled for item in self._mcp_config.mcpServers.values())
         has_a2a = any(item.enabled for item in self._a2a_config.a2a_servers)
         project_prompt, context_refresh, workspace_memory = "", None, None
         if runtime is not None:
-            workspace_memory = runtime.ports(session.workspace_id, session.id, run_id)
+            if execution_profile != "dialogue":
+                workspace_memory = runtime.ports(session.workspace_id, session.id, run_id)
             context_refresh = runtime.refresh
-            async with self._reader() as uow:
-                started = await uow.run.get(run_id)
             # 续接沿用已有背景；每次请求仅核对有效性，不重新召回新增内容。
-            if started is None or "project_prompt" not in (started.config_snapshot or {}):
-                project_prompt = await runtime.assemble(session, run_id)
+            if "project_prompt" not in snapshot:
+                project_prompt = await runtime.assemble(session, run_id, explicit_only=execution_profile == "dialogue")
         task_runner = AgentTaskRunner(
             uow_factory=self._uow_factory,
-            llm=await self._llm_for_run(session, prior_status, run_id),
+            llm=llm,
             agent_config=self._agent_config,
             mcp_tool=MCPTool(MCPClientManager(
                 self._mcp_config, process_owner=owner, register_pid=_register_mcp)),
@@ -601,16 +672,24 @@ class AgentService:
             browser_session=browser_session,
             execution_cleanup=lambda: self._close_local_execution(run_id),
             approval=approval,
-            files=run_files.scope if run_files is not None else None,
+            files=scope,
             write_leases=getattr(self, "_write_leases", None),
             project_prompt=project_prompt,
             workspace_memory=workspace_memory,
             context_refresh=context_refresh,
-            completion=runtime,
+            completion=runtime if execution_profile != "dialogue" else None,
             workspace_id=session.workspace_id,
             preview_runtime=getattr(self, "_preview_runtime", None),
             execution_profile=execution_profile,
             preset_instruction=preset_instruction,
+            initial_capabilities=initial_capabilities,
+            required_capabilities=preset.required_capabilities if preset else (),
+            capability_ready=ensure_browser_ready if browser is not None else None,
+            capability_limits={group: environment.reason(capability) for group, capability in (
+                ("read", Capability.FILE_ACCESS), ("files", Capability.FILE_ACCESS),
+                ("delivery", Capability.FILE_ACCESS), ("shell", Capability.LOCAL_COMMAND),
+                ("browser", Capability.BROWSER),
+            ) if not environment.available(capability)},
             has_mcp=has_mcp,
             has_a2a=has_a2a,
         )
@@ -651,6 +730,10 @@ class AgentService:
             if not published:
                 if task is not None:
                     task.cancel()
+                try:
+                    await self._close_local_execution(run_id)
+                except Exception:
+                    logger.exception("回收未启动运行的本机资源失败")
                 run_connections.pop(run_id, None)
             if pending_starts().get(run_id) is owner:
                 del pending_starts()[run_id]

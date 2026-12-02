@@ -13493,10 +13493,23 @@
               "saved_version",
               "git_tag",
               "models",
-              "preset_ablation"
+              "preset_ablation",
+              "bare"
             ],
             "title": "Mode",
             "default": "single"
+          },
+          "ablation_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "preset_body_only"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ablation Mode"
           },
           "model": {
             "type": "string",
@@ -13585,6 +13598,34 @@
           "suite_version": {
             "type": "string",
             "title": "Suite Version"
+          },
+          "verifier_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Revision"
+          },
+          "pair_deltas": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationPairDelta"
+            },
+            "type": "array",
+            "title": "Pair Deltas"
+          },
+          "total_delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationDelta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "anyOf": [
@@ -13887,6 +13928,72 @@
         ],
         "title": "EvaluationCheck"
       },
+      "EvaluationConversationTurn": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn",
+          "role",
+          "text"
+        ],
+        "title": "EvaluationConversationTurn"
+      },
+      "EvaluationDelta": {
+        "properties": {
+          "first_prompt_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Prompt Ratio"
+          },
+          "elapsed_delta_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Delta Ms"
+          },
+          "score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Delta"
+          }
+        },
+        "type": "object",
+        "title": "EvaluationDelta"
+      },
       "EvaluationGroupMeta": {
         "properties": {
           "id": {
@@ -14096,6 +14203,73 @@
               }
             ],
             "title": "Error"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "service",
+                  "parse",
+                  "evidence"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "evidence_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "transcript_unavailable",
+                  "insufficient",
+                  "parse_error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Status"
+          },
+          "failed_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Files"
+          },
+          "pairwise_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairwise Error"
+          },
+          "pairwise_error_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "service",
+                  "parse",
+                  "evidence"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairwise Error Kind"
           }
         },
         "type": "object",
@@ -14308,6 +14482,46 @@
         ],
         "title": "EvaluationLiveStep"
       },
+      "EvaluationMaterial": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "material_mode": {
+            "type": "string",
+            "enum": [
+              "pasted_text",
+              "extracted_text",
+              "image",
+              "unavailable"
+            ],
+            "title": "Material Mode"
+          },
+          "characters": {
+            "type": "integer",
+            "title": "Characters",
+            "default": 0
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "material_mode"
+        ],
+        "title": "EvaluationMaterial"
+      },
       "EvaluationMetrics": {
         "properties": {
           "elapsed_ms": {
@@ -14493,6 +14707,57 @@
           "batches"
         ],
         "title": "EvaluationOverview"
+      },
+      "EvaluationPairDelta": {
+        "properties": {
+          "first_prompt_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Prompt Ratio"
+          },
+          "elapsed_delta_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Delta Ms"
+          },
+          "score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Delta"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "repetition": {
+            "type": "integer",
+            "title": "Repetition"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "repetition"
+        ],
+        "title": "EvaluationPairDelta"
       },
       "EvaluationPatch": {
         "properties": {
@@ -14685,6 +14950,82 @@
               }
             ],
             "title": "Reply"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EvaluationConversationTurn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation"
+          },
+          "verifier_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Revision"
+          },
+          "materials": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EvaluationMaterial"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materials"
+          },
+          "condition_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Condition Warnings"
+          },
+          "effective_request": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Request"
           }
         },
         "type": "object",
@@ -14747,10 +15088,23 @@
               "saved_version",
               "git_tag",
               "models",
-              "preset_ablation"
+              "preset_ablation",
+              "bare"
             ],
             "title": "Mode",
             "default": "single"
+          },
+          "ablation_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "preset_body_only"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ablation Mode"
           },
           "model": {
             "type": "string",
@@ -14948,11 +15302,75 @@
             "title": "Active Preset Id"
           },
           "preloaded_skills": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Preloaded Skills"
+          },
+          "tool_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Count"
+          },
+          "first_turn_prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Turn Prompt Tokens"
+          },
+          "run_execution_profiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Execution Profiles"
+          },
+          "explicit_skill_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Skill Ids"
           },
           "loaded_skills": {
             "items": {
@@ -18897,6 +19315,30 @@
             ],
             "title": "Execution Profile",
             "default": "workspace_task"
+          },
+          "preferred_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Reasoning Effort"
+          },
+          "required_capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "type": "array",
+            "title": "Required Capabilities"
           }
         },
         "type": "object",
@@ -21963,6 +22405,31 @@
               }
             ],
             "title": "Reasoning"
+          },
+          "execution_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Profile"
+          },
+          "preloaded_skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preloaded Skills"
           }
         },
         "type": "object",

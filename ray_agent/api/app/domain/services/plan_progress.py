@@ -14,7 +14,10 @@ INTERNAL_CHECK_NOTE = ("这是内部核对，不在最终答复复述。上一�
 OPEN_ITEMS_ISSUE = "本次范围仍有未完成项；完成后更新状态，资源不足标 blocked 并说明，不能改为后续以消除缺口"
 NON_BUSINESS = {"update_plan", "message_ask_user", "discover_mcp_tools", "get_remote_agent_cards",
                 "shell_wait_process", "shell_read_output", "browser_view", "browser_tabs",
-                "load_skill", "read_skill_resource", "prepare_skill_resources"}
+                "load_skill", "read_skill_resource", "prepare_skill_resources",
+                "read_document", "read_file", "search_in_file", "find_files", "list_dir",
+                "search_web", "web_fetch", "memory_list", "knowledge_search", "knowledge_read",
+                "search_skills", "browser_console_view", "enable_capabilities"}
 
 
 def staged_feedback(plan):
@@ -27,6 +30,7 @@ class PlanProgress:
         self.corrected = self.noticed = self.not_needed = False
         self.plan_updated = self.feedback_sent = False
         self.planned = False
+        self.accepted = False
         self.unrecorded_calls = 0
         self.verification_noticed = False
         self.step_noticed: set[tuple[str, str]] = set()
@@ -35,6 +39,7 @@ class PlanProgress:
         if isinstance(event, PlanEvent):
             if event.progress_state == 'preparing':
                 self.required = 'adopted'
+                self.accepted = True
             else:
                 self.planned = True
                 self.plan_updated |= not event.review_only
@@ -106,6 +111,8 @@ class PlanProgress:
         return PLAN_PROGRESS_PREFIX + instruction + ' 可以与业务动作同批更新；直接回答无需额外核对。'
 
     def blocks(self, calls, plan):
+        if plan is None:
+            return False
         reason = self.reason(plan)
         if reason not in ('adopted', 'scope', 'staged', 'closed', 'continuation'): return False
         return any(c['function']['name'] not in NON_BUSINESS for c in calls)

@@ -28,7 +28,6 @@ import {findSlashTrigger, matchesCommandQuery, removeSlashFragment, type SlashFr
 import {VoiceInput} from '@/components/voice-input'
 import {useUsagePreferences} from '@/hooks/use-usage-preferences'
 import {ModelPicker, type ModelSelection} from '@/components/model-picker'
-import {rememberModelPreference} from '@/lib/model-preference'
 import {useImeComposition} from '@/lib/ime'
 import {flashHighlight} from '@/lib/motion'
 import {useDeveloperMode} from '@/hooks/use-developer-mode'
@@ -544,7 +543,6 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
             } : {}),
             ...(modelChoice ? {model: modelChoice.model, reasoning: modelChoice.reasoning} : {}),
           })
-          if (modelChoice) rememberModelPreference(modelChoice)
           clearDraft(scope)
           // 发送成功后清空输入框和文件列表
           setInputValue('')

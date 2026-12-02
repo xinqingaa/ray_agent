@@ -1,4 +1,4 @@
-"""本机自动化浏览器会话：每工作区／独立对话独立资料目录，默认无界面。"""
+"""本机自动化浏览器会话：每次运行独立的临时上下文与网络出口。"""
 from __future__ import annotations
 
 import asyncio
@@ -9,35 +9,36 @@ from playwright.async_api import async_playwright
 
 from app.domain.external.browser import Browser
 from app.domain.external.browser_session import BrowserProfile, BrowserSessionInfo, BrowserSessionState
+from app.infrastructure.external.browser.network_policy import BrowserNetworkPolicy, BrowserNetworkProxy
 from app.infrastructure.external.browser.playwright_browser import PlaywrightBrowser
 from app.infrastructure.external.components.local_components import BROWSER_ID, LocalRuntimeComponents, load_component_files
 
 logger = logging.getLogger(__name__)
-_profiles_in_use: set[Path] = set()
 
 
 class LocalBrowserSession:
-    """实现 BrowserSession：按需启动 Playwright Chromium，资料目录按 profile 隔离。"""
+    """按需启动受管 Chromium。浏览数据在运行期间保留。"""
 
     def __init__(self, components: LocalRuntimeComponents, profiles_root: Path, *,
-                 download_dir: Path | None = None, executor_factory=None, owner=None) -> None:
+                 network_policy: BrowserNetworkPolicy, download_dir: Path | None = None,
+                 executor_factory=None, owner=None) -> None:
         self._components = components
         self._profiles_root = Path(profiles_root)
-        self._profiles_root.mkdir(parents=True, exist_ok=True)
         self._download_dir = download_dir
         self._info: BrowserSessionInfo | None = None
         self._browser_tool: PlaywrightBrowser | None = None
         self._playwright = None
         self._context = None
+        self._chromium = None
+        self._network_proxy = BrowserNetworkProxy(network_policy)
         self._executor_factory, self._owner = executor_factory, owner
-        self._executor = self._driver_process = self._leased_profile = None
+        self._executor = self._driver_process = None
 
     def _profile_dir(self, profile: BrowserProfile) -> Path:
         if profile.workspace_id:
             path = self._profiles_root / "workspace" / profile.workspace_id
         else:
             path = self._profiles_root / "session" / (profile.session_id or "unknown")
-        path.mkdir(parents=True, exist_ok=True)
         return path
 
     async def start(self, profile: BrowserProfile) -> BrowserSessionInfo:
@@ -50,10 +51,6 @@ class LocalBrowserSession:
         profile_dir = self._profile_dir(profile)
         download = self._download_dir or (profile_dir / "downloads")
         download.mkdir(parents=True, exist_ok=True)
-        if profile_dir in _profiles_in_use:
-            raise RuntimeError('这个工作区的浏览器正在由另一个运行使用，请稍后重试')
-        _profiles_in_use.add(profile_dir)
-        self._leased_profile = profile_dir
         try:
             self._playwright = await async_playwright().start()
             if self._executor_factory:
@@ -63,32 +60,34 @@ class LocalBrowserSession:
                 registered = await self._executor.register_external(transport._proc.pid, self._owner)
                 self._driver_process = registered.process_id
             from app.infrastructure.external.execution.env import build_process_env
-            self._context = await self._playwright.chromium.launch_persistent_context(
-                str(profile_dir / "user-data"),
+            network = await self._network_proxy.start()
+            self._chromium = await self._playwright.chromium.launch(
                 executable_path=str(browsers / load_component_files()[BROWSER_ID]["executable"]),
                 headless=True,
                 env=build_process_env(),
-                accept_downloads=True,
                 downloads_path=str(download),
-                viewport={"width": 1280, "height": 720},
+                proxy=network["proxy"],
+                args=network["args"],
             )
-            # persistent context 的 browser 可能为 None；直接包装页面
-            adapter = _ContextBrowser(self._context)
+            self._context = await self._chromium.new_context(
+                accept_downloads=True,
+                viewport={"width": 1280, "height": 720},
+                service_workers=network["service_workers"],
+            )
+            adapter = _ContextBrowser(self._context, network_policy=self._network_proxy.policy)
             if not await adapter.initialize():
-                await self.stop()
                 raise RuntimeError("浏览器初始化失败")
             self._browser_tool = adapter
-            version = None
-            try:
-                if self._context.browser:
-                    version = self._context.browser.version
-            except Exception:
-                pass
             self._info = BrowserSessionInfo(
-                profile=profile, state=BrowserSessionState.READY, headless=True, browser_version=version)
+                profile=profile, state=BrowserSessionState.READY, headless=True,
+                browser_version=self._chromium.version,
+            )
             return self._info
         except BaseException:
-            await self.stop()
+            try:
+                await self.stop()
+            finally:
+                self._info = self._info.model_copy(update={"state": BrowserSessionState.FAILED})
             raise
 
     async def info(self) -> BrowserSessionInfo:
@@ -102,41 +101,38 @@ class LocalBrowserSession:
         return self._browser_tool
 
     async def stop(self) -> None:
-        try:
-            if self._context is not None:
-                await self._context.close()
-        except Exception:
-            logger.debug("关闭浏览器上下文失败", exc_info=True)
-        try:
-            if self._playwright is not None:
-                await self._playwright.stop()
-        except Exception:
-            logger.debug("停止 playwright 失败", exc_info=True)
+        await self._network_proxy.close()
+        for resource, close in ((self._context, "close"), (self._chromium, "close"), (self._playwright, "stop")):
+            if resource is not None:
+                try:
+                    await getattr(resource, close)()
+                except Exception:
+                    logger.debug("关闭浏览器资源失败", exc_info=True)
+        self._context = self._chromium = self._playwright = self._browser_tool = None
         if self._executor is not None and self._driver_process is not None:
             status = await self._executor.kill_tree(self._driver_process)
             if status.state.value == "lost":
-                raise RuntimeError("无法确认浏览器子树已结束，保留资料目录占用")
+                raise RuntimeError("无法确认浏览器子树已结束")
         self._executor = self._driver_process = None
-        if self._leased_profile is not None:
-            _profiles_in_use.discard(self._leased_profile)
-            self._leased_profile = None
-        self._context = self._playwright = self._browser_tool = None
         if self._info is not None:
             self._info = self._info.model_copy(update={"state": BrowserSessionState.STOPPED})
 
 
 class _ContextBrowser(PlaywrightBrowser):
-    """用持久化上下文驱动的浏览器适配：跳过 CDP 连接。"""
+    """在受管上下文内重连页面，沿用已安装的网络出口。"""
 
-    def __init__(self, context) -> None:
-        super().__init__(cdp_url="local")
+    def __init__(self, context, *, network_policy: BrowserNetworkPolicy | None = None) -> None:
+        super().__init__(cdp_url="local", network_policy=network_policy)
         self._context = context
+        self._listening = False
 
     async def initialize(self):
         try:
             self.playwright = True  # 占位，cleanup 时不 stop 外部 playwright
             self.browser = self._context.browser or self._context
-            self._context.on("page", self._register)
+            if not self._listening:
+                self._context.on("page", self._register)
+                self._listening = True
             for page in self._context.pages:
                 self._register(page)
             await self._refresh_tabs()
@@ -150,7 +146,10 @@ class _ContextBrowser(PlaywrightBrowser):
             return False
 
     async def cleanup(self):
-        # 不关闭外部管理的 context／playwright
+        # 上下文及网络出口由 LocalBrowserSession 管理。
+        if self._listening:
+            self._context.remove_listener("page", self._register)
+            self._listening = False
         self.browser = self.playwright = self.page = None
         self._tabs.clear()
         self._refs.clear()
@@ -159,14 +158,14 @@ class _ContextBrowser(PlaywrightBrowser):
         self._stable_tabs.clear()
 
     async def _refresh_tabs(self):
-        # 本机持久化上下文不用 CDP target id，页对象本身即可
+        # 本机上下文以页对象作为稳定身份。
         for page in list(self._context.pages):
             if not page.is_closed():
                 self._register(page)
 
 
 class DeferredBrowserSession:
-    """普通对话只装配端口；首次浏览器动作才启动，并在失败和取消时释放资料目录。"""
+    """显式预检和首次浏览器动作共用同一次延迟启动。"""
     def __init__(self, session: LocalBrowserSession, profile: BrowserProfile, on_close=None):
         self.session, self.profile = session, profile
         self._on_close = on_close
@@ -191,22 +190,35 @@ class DeferredBrowserSession:
             await self._adapter.cleanup()
 
     async def stop(self):
-        self._closed = True
-        await self.session.stop()
-        if self._on_close:
-            self._on_close()
+        async with self._lock:
+            self._closed = True
+            await self.session.stop()
+            self._adapter = None
+            if self._on_close:
+                self._on_close()
+
+    async def ensure_ready(self) -> None:
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError("浏览器会话已结束")
+            if self._adapter is not None:
+                return
+            await self.session.start(self.profile)
+            try:
+                adapter = await self.session.browser()
+                if self._viewports:
+                    await adapter.configure_viewports(*self._viewports)
+            except BaseException:
+                await self.session.stop()
+                raise
+            self._adapter = adapter
 
     def __getattr__(self, name):
-        if name.startswith('_') or not hasattr(PlaywrightBrowser, name):
+        if name.startswith("_") or not hasattr(PlaywrightBrowser, name):
             raise AttributeError(name)
+
         async def call(*args, **kwargs):
-            async with self._lock:
-                if self._closed:
-                    raise RuntimeError('浏览器会话已结束')
-                if self._adapter is None:
-                    await self.session.start(self.profile)
-                    self._adapter = await self.session.browser()
-                    if self._viewports:
-                        await self._adapter.configure_viewports(*self._viewports)
+            await self.ensure_ready()
             return await getattr(self._adapter, name)(*args, **kwargs)
+
         return call

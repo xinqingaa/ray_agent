@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const {createLoader} = require('./workspace-loader.cjs')
 
-const {batchKpis, batchScorecard, batchSidebarDisplay, blindReviewSummary, caseScore, caseSummary, elapsed, groupStats, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
+const {batchKpis, batchScorecard, batchSidebarDisplay, blindReviewSummary, caseScore, caseSummary, elapsed, evaluationModeLabel, evaluationModes, groupStats, pairComparison, timingChange} = createLoader()('src/lib/evaluation-summary.ts')
 const run = (side, repetition, elapsedMs, outcome = 'passed', extra = {}) => ({
   case_id: 'ppt', side, repetition, outcome,
   ...(elapsedMs == null ? {} : {metrics: {elapsed_ms: elapsedMs}}), ...extra,
@@ -208,6 +208,28 @@ const versionCompare = batchSidebarDisplay({id: 'b2', model: 'deepseek-flash', c
 assert.equal(versionCompare.primaryTitle, 'v0.0.1 → v0.0.2')
 assert.equal(versionCompare.versionChip, null)
 assert.equal(versionCompare.secondaryModel, 'deepseek-flash')
+
+// 验证 1.0.1 bare 模式、单变量消融标签与首轮载荷/耗时/分差计算
+assert.equal(evaluationModes.bare, '裸模型基线')
+assert.equal(evaluationModeLabel({mode: 'bare'}), '裸模型基线')
+assert.equal(evaluationModeLabel({mode: 'preset_ablation'}), '自由 vs 预设消融')
+assert.equal(evaluationModeLabel({mode: 'preset_ablation', ablation_mode: 'preset_body_only'}), '单变量预设正文消融')
+const bareCmp = pairComparison(
+  {case_id: 'A3-web-shift', side: 'candidate', repetition: 1, outcome: 'passed', metrics: {elapsed_ms: 9000, input_tokens: 18000, first_turn_input_tokens: 9000}, trace: {first_turn_prompt_tokens: 9000}},
+  {case_id: 'A3-web-shift', side: 'baseline', repetition: 1, outcome: 'failed', checks: [{label: 'a', passed: false, detail: ''}], metrics: {elapsed_ms: 6000, input_tokens: 450, first_turn_input_tokens: 450}, trace: {first_turn_prompt_tokens: 450}},
+  10,
+)
+assert.equal(bareCmp.firstPromptRatio, 20)
+assert.equal(bareCmp.totalInputRatio, 40)
+assert.equal(bareCmp.elapsedDeltaMs, 3000)
+assert.equal(bareCmp.scoreDelta, 10)
+const errCmp = pairComparison(
+  {case_id: 'A3-web-shift', side: 'candidate', repetition: 1, outcome: 'error', metrics: {elapsed_ms: 1000}},
+  {case_id: 'A3-web-shift', side: 'baseline', repetition: 1, outcome: 'passed', metrics: {elapsed_ms: 1000, input_tokens: 0}},
+  10,
+)
+assert.equal(errCmp.firstPromptRatio, null)
+assert.equal(errCmp.scoreDelta, null)
 
 // 验证 Dialog 与 Sheet 内的 <Select> 下拉菜单挂载在模态容器内部、1 次点击空白即关闭、父滚动即关闭且 Dialog 不再使用 translate 偏移
 const React = require('react')

@@ -101,7 +101,7 @@ class DBSessionRepository(SessionRepository):
         records = (await self.db_session.execute(stmt)).scalars().all()
         return [record.to_domain(with_content=False) for record in records], total
 
-    async def update_model(self, session_id: str, model_id: str, reasoning: str) -> None:
+    async def update_model(self, session_id: str, model_id: str, reasoning: str | None) -> None:
         await self._update(session_id, model_id=model_id, reasoning=reasoning)
 
     async def update_sampling(self, session_id: str, context_window: int, max_tokens: int, temperature: float) -> None:

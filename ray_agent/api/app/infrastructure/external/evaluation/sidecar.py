@@ -10,16 +10,18 @@ import secrets
 import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from core.paths import RESOURCE_ROOT
 from app.domain.models.evaluation import (
     EvaluationMetrics, EvaluationToolStep, EvaluationTrace, EvaluationVersionInfo,
 )
+from app.domain.models.workspace_memory import MemoryStatus
+from core.paths import RESOURCE_ROOT
 
 MAX_ARTIFACT_BYTES = 24 * 1024 * 1024
 MAX_ARTIFACTS = 6
@@ -178,7 +180,8 @@ class CaseRun:
     context_manifest: dict | None = None
     execution_profile: str | None = None
     active_preset_id: str | None = None
-    preloaded_skills: list[str] = field(default_factory=list)
+    preloaded_skills: list[str] | None = None
+    tool_count: int | None = None
     session_participate_in_memory: bool | None = None
     workspace_memories_after: list[dict] | None = None
 
@@ -197,23 +200,66 @@ class CaseRun:
         preloaded_skills: list[str] | None = None,
         session_participate_in_memory: bool | None = None,
         workspace_memories_after: list[dict] | None = None,
+        workspace_memories_before: list[dict] | None = None,
+        context_manifests: dict[str, dict | None] | None = None,
+        session_id: str | None = None,
+        user_run_ids: list[str] | None = None,
+        tool_count: int | None = None,
+        background_settled: bool | None = None,
+        sensitive_values: set[str] | None = None,
     ) -> None:
         self.runs = list(run) if isinstance(run, list) else [run]
         self.events = events
+        self.session_id = session_id
+        self.user_run_ids = user_run_ids if user_run_ids is not None else [
+            record["run_id"] for record in self.runs if record.get("run_id")
+        ]
+        self.tool_count = tool_count
+        self.context_manifests = context_manifests
+        self.workspace_memories_before = workspace_memories_before
+        self.background_settled = background_settled
+        self.sensitive_values = sensitive_values or set()
         self.files = files
         self.elapsed_ms = elapsed_ms
         self.timeout = timeout
         self.previews = list(previews or [])
         self.context_manifest = context_manifest
-        self.execution_profile = execution_profile
+        first = self.runs[0] if self.runs else {}
+        self.execution_profile = execution_profile or first.get("execution_profile")
         self.active_preset_id = active_preset_id
-        self.preloaded_skills = list(preloaded_skills or [])
+        loaded = preloaded_skills if preloaded_skills is not None else first.get("preloaded_skills")
+        self.preloaded_skills = loaded if isinstance(loaded, list) and all(isinstance(item, str) for item in loaded) else None
         self.session_participate_in_memory = session_participate_in_memory
         self.workspace_memories_after = workspace_memories_after
 
     @property
     def run(self) -> dict:
         return self.runs[-1] if self.runs else {}
+
+    def first_turn_started(self) -> dict | None:
+        first_run = self.user_run_ids[0] if self.user_run_ids else None
+        return next((
+            event["data"] for event in self.events
+            if event["event"] == "turn" and event["data"].get("phase") == "started"
+            and event["data"].get("run_id") == first_run
+            and isinstance(event["data"].get("index"), int)
+        ), None)
+
+    def first_turn_completed(self) -> dict | None:
+        started = self.first_turn_started()
+        if started is None:
+            return None
+        key = (started.get("run_id"), started["index"])
+        return next((
+            event["data"] for event in self.events
+            if event["event"] == "turn" and event["data"].get("phase") == "completed"
+            and (event["data"].get("run_id"), event["data"].get("index")) == key
+        ), None)
+
+    def first_turn_prompt_tokens(self) -> int | None:
+        completed = self.first_turn_completed() or {}
+        value = (completed.get("usage") or {}).get("prompt_tokens")
+        return value if type(value) is int else None
 
     def metrics(self) -> EvaluationMetrics:
         completed = [e["data"] for e in self.events if e["event"] == "turn" and e["data"].get("phase") == "completed"]
@@ -250,7 +296,7 @@ class CaseRun:
             for turn in completed
             if isinstance((turn.get("usage") or {}).get("prompt_tokens"), int)
         ]
-        first_turn_input_tokens = turn_prompts[0] if turn_prompts else None
+        first_turn_input_tokens = self.first_turn_prompt_tokens()
         peak_input_tokens = max(turn_prompts) if turn_prompts else None
 
         model_requests = (
@@ -264,7 +310,7 @@ class CaseRun:
 
         return EvaluationMetrics(
             elapsed_ms=self.elapsed_ms,
-            first_model_ms=next((t["ttft_ms"] for t in completed if t.get("ttft_ms") is not None), None),
+            first_model_ms=(self.first_turn_completed() or {}).get("ttft_ms"),
             model_ms=total("model_ms", completed),
             tool_ms=total("tools_ms", completed),
             model_requests=model_requests,
@@ -403,7 +449,16 @@ class CaseRun:
         return EvaluationTrace(
             execution_profile=self.execution_profile,
             active_preset_id=self.active_preset_id,
-            preloaded_skills=list(self.preloaded_skills),
+            preloaded_skills=self.preloaded_skills,
+            tool_count=self.tool_count,
+            first_turn_prompt_tokens=self.first_turn_prompt_tokens(),
+            run_execution_profiles=[record.get("execution_profile") for record in self.runs],
+            explicit_skill_ids=list(dict.fromkeys(
+                skill_id for event in self.events if event["event"] == "message"
+                and event["data"].get("role") == "user"
+                and isinstance(skill := event["data"].get("skill"), dict)
+                and isinstance(skill_id := skill.get("id"), str)
+            )),
             loaded_skills=loaded_skills,
             read_resources=read_resources,
             used_read_document=used_read_document,
@@ -454,6 +509,8 @@ class EvaluationCore:
         self.client = client
         self.host_secret = host_secret
         self.reasoning: str | None = None
+        self.reasoning_by_model: dict[str, str] = {}
+        self.sampling_by_model: dict[str, dict[str, Any]] = {}
 
     async def request(self, method, path, **kwargs) -> Any:
         response = await self.client.request(method, path, **kwargs)
@@ -483,13 +540,14 @@ class EvaluationCore:
             "disabled_groups": ["rayagent"],
         })
         await self.request("POST", "/app-config/llm", json={"model_profiles": {model: sampling}})
-        self.reasoning = spec["default_choice"]
+        self.reasoning_by_model[model] = spec["default_choice"]
         llm = await self.request("GET", "/app-config/llm")
         actual = (llm.get("model_profiles") or {}).get(model) or {}
+        self.sampling_by_model[model] = actual or sampling
         conditions = {
             "model": model,
             "provider": spec.get("vendor"),
-            "reasoning": self.reasoning,
+            "reasoning": self.reasoning_by_model.get(model, self.reasoning),
             "temperature": actual.get("temperature"),
             "max_tokens": actual.get("max_tokens"),
             "context_window": actual.get("context_window"),
@@ -604,7 +662,7 @@ class EvaluationCore:
         if not candidates or max_ctx not in candidates:
             candidates.append(max_ctx)
         chosen: dict | None = None
-        choice_key = self.reasoning or spec.get("default_choice") or "default"
+        choice_key = self.reasoning_by_model.get(model, self.reasoning) or spec.get("default_choice") or "default"
         for window in candidates:
             probe_sampling = {
                 **original_sampling,
@@ -628,6 +686,71 @@ class EvaluationCore:
 
     async def restore_sampling(self, model: str, sampling: dict) -> None:
         await self.request("POST", "/app-config/llm", json={"model_profiles": {model: sampling}})
+
+    async def _memory_snapshot(self, workspace_id: str) -> list[dict] | None:
+        try:
+            payload = await self.request("GET", f"/workspaces/{workspace_id}/memories",
+                                         params={"status": [status.value for status in MemoryStatus]})
+            memories = payload.get("memories") if isinstance(payload, dict) else None
+            if isinstance(memories, list) and all(
+                isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+                for item in memories
+            ):
+                return memories
+        except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+            pass
+        return None
+
+    async def _previews(self, session: str, run_ids: set[str], outputs: dict[str, bytes]) -> list[dict]:
+        results = []
+        try:
+            response = await self.request("GET", "/previews", params={"session_id": session})
+        except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+            return results
+        for item in response.get("previews") or []:
+            if item.get("kind") != "static" or item.get("run_id") not in run_ids or not item.get("root_id"):
+                continue
+            entry = {"preview_id": item.get("id"), "kind": "static", "status_code": None,
+                     "ok": False, "matches_delivery": False, "source": "independent_mount"}
+            results.append(entry)
+            relative = item.get("relative_path") or ""
+            entry_path = item.get("entry_path") or ""
+            is_directory = bool(entry_path)
+            mount_payload = {"kind": "root_dir" if is_directory else "root_file",
+                             "root_id": item["root_id"], "relative_path": relative}
+            if is_directory:
+                mount_payload["entry_path"] = entry_path
+            mount_token = None
+            try:
+                mount = await self.request("POST", "/previews/static/mounts", json=mount_payload)
+                mount_token = mount["mount_token"]
+                url = mount["preview_url"]
+                origin = urlsplit(url)
+                if origin.scheme != "http" or origin.hostname not in {"127.0.0.1", "::1", "localhost"}:
+                    continue
+                async with httpx.AsyncClient(timeout=5, trust_env=False) as probe_client:
+                    probe = await probe_client.get(url)
+                entry["status_code"] = probe.status_code
+                entry["ok"] = probe.status_code == 200
+                path = str(PurePosixPath(relative) / entry_path) if is_directory else relative
+                delivered = outputs.get(PurePosixPath(path).name)
+                if delivered is not None:
+                    source = await self.client.get(f"/roots/{item['root_id']}/content", params={"path": path})
+                    entry["matches_delivery"] = source.is_success and source.content == delivered and (
+                        source.headers.get("x-file-size", str(len(delivered))) == str(len(delivered))
+                    )
+                    if entry["matches_delivery"]:
+                        entry["delivery_sha256"] = hashlib.sha256(delivered).hexdigest()
+            except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+                pass
+            finally:
+                if mount_token:
+                    try:
+                        await self.request("DELETE", f"/previews/static/mounts/{mount_token}")
+                    except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+                        entry["ok"] = False
+                        entry["cleanup_failed"] = True
+        return results
 
     async def run(
         self,
@@ -658,7 +781,9 @@ class EvaluationCore:
             uploaded = await self.request("POST", "/files", files={"file": (name, raw, mime)})
             attachments.append(uploaded["id"])
 
+        memories_before = await self._memory_snapshot(workspace_id) if inspect_workspace_memories and workspace_id else None
         start = monotonic()
+        accepted_ids: list[str] = []
         all_runs: list[dict] = []
         detail: dict[str, Any] = {"runs": [], "events": []}
         expired = False
@@ -675,9 +800,11 @@ class EvaluationCore:
                 "message": message,
                 "attachments": attachments if turn_idx == 0 else [],
                 "model": model,
-                "reasoning": self.reasoning,
+                "reasoning": self.reasoning_by_model.get(model, self.reasoning),
             })
             run_id = accepted["run_id"]
+            if run_id not in accepted_ids:
+                accepted_ids.append(run_id)
             handled_approvals: set[str] = set()
             wait_replies_used = 0
             current_run: dict | None = None
@@ -713,9 +840,11 @@ class EvaluationCore:
                         if reply_text:
                             wait_replies_used += 1
                             next_accepted = await self.request("POST", f"/sessions/{session}/chat", json={
-                                "message": reply_text, "model": model, "reasoning": self.reasoning,
+                                "message": reply_text, "model": model, "reasoning": self.reasoning_by_model.get(model, self.reasoning),
                             })
                             run_id = next_accepted["run_id"]
+                            if run_id not in accepted_ids:
+                                accepted_ids.append(run_id)
                             await asyncio.sleep(0.5)
                             continue
                     break
@@ -731,8 +860,15 @@ class EvaluationCore:
             all_runs.append(current_run or {"run_id": run_id})
 
         elapsed = int((monotonic() - start) * 1000)
-        run_ids = {r.get("run_id") for r in all_runs if r.get("run_id")}
-        events = [event for event in detail.get("events") or [] if not run_ids or event.get("data", {}).get("run_id") in run_ids]
+        snapshots = {record["run_id"]: record for record in [*all_runs, *(detail.get("runs") or [])]}
+        all_runs = [snapshots.get(run_id, {"run_id": run_id}) for run_id in accepted_ids]
+        run_ids = set(accepted_ids)
+        events = [
+            event for event in detail.get("events") or []
+            if (data := event.get("data") or {}).get("run_id") in run_ids
+            and data.get("session_id", session) == session
+        ]
+        events.sort(key=lambda event: event["data"].get("seq") or 0)
         outputs: dict[str, bytes] = {}
         seen = set()
         total_bytes = 0
@@ -751,75 +887,47 @@ class EvaluationCore:
                     outputs[item["filename"]] = response.content
                     total_bytes += len(response.content)
 
-        context_manifest = None
-        last_run_id = all_runs[-1].get("run_id") if all_runs else None
-        if workspace_id and last_run_id:
-            try:
-                context_manifest = await self.request("GET", f"/runs/{last_run_id}/context-manifest")
-            except EvaluationExecutionError:
-                context_manifest = None
+        manifests: dict[str, dict | None] = {}
+        if workspace_id:
+            for run_id in accepted_ids:
+                try:
+                    manifest = await self.request("GET", f"/runs/{run_id}/context-manifest")
+                    manifests[run_id] = manifest if isinstance(manifest, dict) else None
+                except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+                    manifests[run_id] = None
 
-        previews: list[dict] = []
-        if check_previews:
-            try:
-                resp = await self.request("GET", "/previews", params={"session_id": session})
-                for item in resp.get("previews") or []:
-                    entry = {
-                        "preview_id": item.get("id") or item.get("preview_id"),
-                        "kind": item.get("kind"),
-                        "status_code": None,
-                        "ok": False,
-                    }
-                    url = item.get("preview_url") or item.get("url")
-                    if url:
-                        try:
-                            async with httpx.AsyncClient(timeout=5, trust_env=False) as probe_client:
-                                probe = await probe_client.get(url)
-                            entry["status_code"] = probe.status_code
-                            entry["ok"] = probe.status_code == 200
-                        except httpx.HTTPError:
-                            pass
-                    elif item.get("root_id"):
-                        try:
-                            mount_kind = "root_file" if item.get("relative_path") else "root_dir"
-                            mount_payload: dict[str, Any] = {
-                                "kind": mount_kind,
-                                "root_id": item["root_id"],
-                                "relative_path": item.get("relative_path") or "",
-                            }
-                            if mount_kind == "root_dir":
-                                mount_payload["entry_path"] = item.get("entry_path") or ""
-                            mount = await self.request("POST", "/previews/static/mounts", json=mount_payload)
-                            async with httpx.AsyncClient(timeout=5, trust_env=False) as probe_client:
-                                probe = await probe_client.get(mount["preview_url"])
-                            entry["status_code"] = probe.status_code
-                            entry["ok"] = probe.status_code == 200
-                        except (EvaluationExecutionError, httpx.HTTPError):
-                            pass
-                    previews.append(entry)
-            except EvaluationExecutionError:
-                pass
-
-        memories_after = None
-        if inspect_workspace_memories and workspace_id:
-            try:
-                mem_resp = await self.request("GET", f"/workspaces/{workspace_id}/memories")
-                memories_after = mem_resp.get("memories") or []
-            except EvaluationExecutionError:
-                memories_after = None
-
-        return CaseRun(
-            all_runs,
-            events,
-            outputs,
-            elapsed,
-            expired,
-            previews=previews,
-            context_manifest=context_manifest,
+        memories_after = await self._memory_snapshot(workspace_id) if inspect_workspace_memories and workspace_id else None
+        participate = detail.get("participate_in_memory")
+        # Non-participating sessions do not enqueue post-run memory jobs.
+        settled = participate is False and bool(all_runs) and all(record.get("status") == "completed" for record in all_runs)
+        first_run = all_runs[0] if all_runs else {}
+        run = CaseRun(
+            all_runs, events, outputs, elapsed, expired,
+            previews=await self._previews(session, run_ids, outputs) if check_previews else None,
+            context_manifest=manifests.get(accepted_ids[-1]) if accepted_ids else None,
+            context_manifests=manifests,
+            execution_profile=first_run.get("execution_profile"),
             active_preset_id=detail.get("active_preset_id", active_preset_id),
-            session_participate_in_memory=detail.get("participate_in_memory"),
+            session_participate_in_memory=participate,
+            workspace_memories_before=memories_before,
             workspace_memories_after=memories_after,
+            background_settled=settled,
+            session_id=session,
+            user_run_ids=accepted_ids,
+            sensitive_values={value for value in [
+                self.host_secret, self.client.headers.get("Authorization", "").removeprefix("Bearer "),
+                session, workspace_id, *accepted_ids, *attachments, *seen,
+            ] if value},
         )
+        first_turn = run.first_turn_started()
+        if first_turn is not None:
+            try:
+                request = await self.request("GET", f"/sessions/{session}/runs/{accepted_ids[0]}/turns/{first_turn['index']}/request")
+                if isinstance(request, dict) and isinstance(request.get("tools"), list):
+                    run.tool_count = len(request["tools"])
+            except (EvaluationExecutionError, httpx.HTTPError, KeyError, ValueError):
+                pass
+        return run
 
 
 @asynccontextmanager

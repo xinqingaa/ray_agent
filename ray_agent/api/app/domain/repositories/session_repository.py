@@ -47,7 +47,7 @@ class SessionRepository(Protocol):
     async def ids_by_workspace(self, workspace_id: str) -> List[str]:
         ...
 
-    async def update_model(self, session_id: str, model_id: str, reasoning: str) -> None:
+    async def update_model(self, session_id: str, model_id: str, reasoning: str | None) -> None:
         """保存会话下次新运行使用的模型 id 与思考参数。"""
         ...
 

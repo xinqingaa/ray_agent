@@ -10,8 +10,9 @@ import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import BinaryIO, Callable, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 from app.application.errors.exceptions import AppException, BadRequestError, NotFoundError
 from app.application.errors.workspace_files import app_error
@@ -130,6 +131,8 @@ class StaticMountRecord:
     batch_id: Optional[str] = None
     artifact_id: Optional[str] = None
     local_path: Optional[str] = None
+    owner_run_id: Optional[str] = None
+    owner_preview_id: Optional[str] = None
 
 
 @dataclass
@@ -240,6 +243,8 @@ class StaticPreviewService:
         self._settings_provider = settings_provider
         self._eval_artifact_resolver = eval_artifact_resolver
         self._mounts: OrderedDict[str, StaticMountRecord] = OrderedDict()
+        self._pending_mounts: dict[object, tuple[Optional[str], Optional[str]]] = {}
+        self._mount_lock = RLock()
 
     def _files(self):
         return self._file_service() if callable(self._file_service) else self._file_service
@@ -254,14 +259,72 @@ class StaticPreviewService:
                 del self._mounts[token]
 
     def clear(self) -> None:
-        self._mounts.clear()
+        with self._mount_lock:
+            self._mounts.clear()
+            self._pending_mounts.clear()
 
     def get_mount(self, mount_token: str) -> Optional[StaticMountRecord]:
-        self._evict_expired()
-        return self._mounts.get(mount_token)
+        with self._mount_lock:
+            self._evict_expired()
+            return self._mounts.get(mount_token)
 
     def delete_mount(self, mount_token: str) -> None:
-        self._mounts.pop(mount_token, None)
+        with self._mount_lock:
+            self._mounts.pop(mount_token, None)
+
+    def allows_run_asset(self, run_id: str, url: str, method: str = "GET") -> bool:
+        if not run_id or method not in ("GET", "HEAD"):
+            return False
+        if any(ord(char) <= 32 or ord(char) == 127 for char in url) or "\\" in url:
+            return False
+        try:
+            parts = urlsplit(url)
+            port = self._port_provider()
+            if port is None or parts.scheme != "http" or parts.netloc != f"127.0.0.1:{port}":
+                return False
+        except ValueError:
+            return False
+        token, separator, subpath = parts.path.removeprefix("/s/").partition("/")
+        if not parts.path.startswith("/s/") or not separator:
+            return False
+        mount = self.get_mount(token)
+        if mount is None or mount.owner_run_id != run_id:
+            return False
+        if any(encoded in subpath.lower() for encoded in ("%2f", "%5c", "%00")):
+            return False
+        decoded = unquote(subpath)
+        if mount.kind == "root_file":
+            return decoded == mount.entry_path
+        if mount.kind != "root_dir":
+            return False
+        try:
+            validate_relative_path(decoded.removesuffix("/"))
+        except ValueError:
+            return False
+        return not decoded.startswith("/") and "//" not in decoded
+
+    def _release_mounts(self, matches: Callable[[Optional[str], Optional[str]], bool]) -> int:
+        with self._mount_lock:
+            self._evict_expired()
+            for ticket, owners in list(self._pending_mounts.items()):
+                if matches(*owners):
+                    del self._pending_mounts[ticket]
+            tokens = [
+                token for token, mount in self._mounts.items()
+                if matches(mount.owner_run_id, mount.owner_preview_id)
+            ]
+            for token in tokens:
+                del self._mounts[token]
+            return len(tokens)
+
+    def release_run_mounts(self, run_id: str) -> int:
+        return self._release_mounts(lambda owner_run, _: owner_run == run_id)
+
+    def release_preview_mounts(self, preview_id: str) -> int:
+        return self._release_mounts(lambda _, owner_preview: owner_preview == preview_id)
+
+    def release_managed_mounts(self) -> int:
+        return self._release_mounts(lambda _, owner_preview: owner_preview is not None)
 
     async def _stat(self, path: RootedPath):
         try:
@@ -300,6 +363,20 @@ class StaticPreviewService:
         request: StaticPreviewMountRequest,
         *,
         parent_origin: str | None = None,
+        owner_run_id: Optional[str] = None,
+        owner_preview_id: Optional[str] = None,
+    ) -> StaticPreviewMount:
+        ticket = object()
+        with self._mount_lock:
+            self._pending_mounts[ticket] = owner_run_id, owner_preview_id
+        try:
+            return await self._create_mount(request, parent_origin, ticket)
+        finally:
+            with self._mount_lock:
+                self._pending_mounts.pop(ticket, None)
+
+    async def _create_mount(
+        self, request: StaticPreviewMountRequest, parent_origin: Optional[str], ticket: object,
     ) -> StaticPreviewMount:
         port = self._port_provider()
         if port is None:
@@ -377,9 +454,6 @@ class StaticPreviewService:
 
         settings = self._settings_provider()
         now_mono = time.monotonic()
-        self._evict_expired(now_mono)
-        while len(self._mounts) >= settings.static_preview_mount_capacity:
-            self._mounts.popitem(last=False)
 
         token = secrets.token_urlsafe(24)
         expires_mono = now_mono + settings.static_preview_mount_seconds
@@ -387,22 +461,31 @@ class StaticPreviewService:
         if request.kind == "root_dir":
             export_zip_path = f"/previews/static/mounts/{token}/export.zip"
 
-        record = StaticMountRecord(
-            mount_token=token,
-            kind=request.kind,
-            title=title,
-            entry_path=entry_path,
-            file_id=file_id,
-            root_id=root_id,
-            relative_path=relative_path,
-            parent_origin=validated_origin,
-            expires_mono=expires_mono,
-            expires_at_ms=expires_at_ms,
-            batch_id=batch_id,
-            artifact_id=artifact_id,
-            local_path=local_path,
-        )
-        self._mounts[token] = record
+        with self._mount_lock:
+            if self._port_provider() != port or ticket not in self._pending_mounts:
+                raise AppException(ErrorCode.UNAVAILABLE, "静态预览挂载已取消")
+            owner_run_id, owner_preview_id = self._pending_mounts[ticket]
+            record = StaticMountRecord(
+                mount_token=token,
+                kind=request.kind,
+                title=title,
+                entry_path=entry_path,
+                file_id=file_id,
+                root_id=root_id,
+                relative_path=relative_path,
+                parent_origin=validated_origin,
+                expires_mono=expires_mono,
+                expires_at_ms=expires_at_ms,
+                batch_id=batch_id,
+                artifact_id=artifact_id,
+                local_path=local_path,
+                owner_run_id=owner_run_id,
+                owner_preview_id=owner_preview_id,
+            )
+            self._evict_expired(now_mono)
+            while len(self._mounts) >= settings.static_preview_mount_capacity:
+                self._mounts.popitem(last=False)
+            self._mounts[token] = record
         origin = f"http://127.0.0.1:{port}"
         preview_url = f"{origin}/s/{token}/{_encode_url_path(entry_path)}"
         return StaticPreviewMount(

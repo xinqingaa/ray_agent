@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """应用内项目预览登记工具：把已生成的静态页面、静态目录或轻量本地脚本小工具登记为一键预览卡片。"""
+from copy import deepcopy
 from typing import Awaitable, Callable, Optional
 
 from pydantic import BaseModel
@@ -31,9 +32,24 @@ class RegisterPreviewResult(BaseModel):
 class PreviewTool(BaseTool):
     name: str = "preview"
 
-    def __init__(self, register_preview: Optional[RegisterPreviewFn] = None) -> None:
+    def __init__(
+        self, register_preview: Optional[RegisterPreviewFn] = None, *, allow_service: bool = True,
+    ) -> None:
         super().__init__()
         self._register_preview = register_preview
+        self._allow_service = allow_service
+
+    def get_tools(self):
+        tools = super().get_tools()
+        if self._allow_service:
+            return tools
+        tools = deepcopy(tools)
+        function = tools[0]["function"]
+        function["description"] = "登记单 HTML 文件或静态目录，返回本轮浏览器可打开的 preview_url。"
+        properties = function["parameters"]["properties"]
+        properties["kind"] = {"type": "string", "enum": ["static"], "description": "单 HTML 文件或静态目录"}
+        del properties["start_command"], properties["health_path"]
+        return tools
 
     @tool(
         name=REGISTER_PREVIEW_TOOL,
@@ -89,6 +105,8 @@ class PreviewTool(BaseTool):
         health_path: Optional[str] = None,
         note: Optional[str] = None,
     ) -> ToolResult[RegisterPreviewResult]:
+        if not self._allow_service and (kind != "static" or start_command is not None or health_path is not None):
+            return ToolResult(success=False, message="当前运行仅支持静态预览")
         if self._register_preview is None:
             return ToolResult(success=False, message="当前运行未装配项目预览服务")
         return await self._register_preview(

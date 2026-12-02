@@ -3,25 +3,60 @@ from __future__ import annotations
 
 import io
 import json
-import logging
 import re
-from typing import Awaitable, Callable, Literal
+from contextlib import closing
+from pathlib import Path
+from typing import Awaitable, Callable, Literal, NamedTuple
 
 from pydantic import ValidationError
 
-from app.application.services.evaluation_cases import Case
+from app.application.services.evaluation_cases import Case, _extract_slide_evidence
 from app.domain.models.app_config import LLMConfig
 from app.domain.models.evaluation import EvaluationJudgeDimension, EvaluationJudgeResult, EvaluationResult
 from app.domain.models.model_catalog import bind_endpoint
 from app.infrastructure.external.llm.model_connections import load_model_connections
 from app.infrastructure.external.llm.openai_llm import OpenAILLM
 
-logger = logging.getLogger(__name__)
-
 JudgeInvokeFn = Callable[[str, list[dict[str, str]]], Awaitable[str]]
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _MAX_EXCERPT_CHARS = 3200
-_MAX_REPLY_CHARS = 2000
+_DEFAULT_INPUT_BUDGET = 24000
+
+_SECRET_PATTERNS = (
+    (r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+", "[鉴权已脱敏]"),
+    (r"""(?i)(["']?(?:authorization|proxy-authorization|cookie|set-cookie)["']?\s*[:=]\s*)[^\r\n]+""", r"\1[鉴权已脱敏]"),
+    (r"""(?i)(["']?(?:api[_-]?key|instance[_-]?token|access[_-]?token|refresh[_-]?token|host[_-]?secret|password|secret|ticket|mount[_-]?token)["']?\s*[:=]\s*["']?)[^\s"'&,;<>}]+""", r"\1[令牌已脱敏]"),
+    (r"""(?i)([?&](?:ticket|token|key|signature|x-amz-credential|x-amz-signature)=)[^\s&#"'<>]+""", r"\1[令牌已脱敏]"),
+    (r"(?i)(https?://)[^\s/@]+:[^\s/@]+@", r"\1[鉴权已脱敏]@"),
+    (r"(?i)(/s/)[A-Za-z0-9_-]{16,}(?=/|[?#\s]|$)", r"\1[挂载令牌已脱敏]"),
+    (r"\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b", "[令牌已脱敏]"),
+    (r"""(?i)(?:/Users/|/home/|[A-Z]:[\\/]Users[\\/])[^\s/\\"'<>]+""", "[用户目录]"),
+    (r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "[外部标识]"),
+    (r"(?i)\b(?:file|root|run|session|workspace|preview)_[0-9a-z_-]{12,}\b", "[外部标识]"),
+)
+
+
+def redact_evaluation_text(value: str, sensitive_values=()) -> str:
+    home = str(Path.home())
+    if home not in ("/", "."):
+        value = value.replace(home, "[用户目录]")
+    for secret in sorted(set(sensitive_values), key=len, reverse=True):
+        if len(secret) >= 8:
+            value = value.replace(secret, "[外部标识]")
+    for pattern, replacement in _SECRET_PATTERNS:
+        value = re.sub(pattern, replacement, value)
+    return value
+
+
+class JudgeFailure(Exception):
+    def __init__(self, kind: Literal["service", "parse", "evidence"], detail: str):
+        self.kind = kind
+        super().__init__(detail)
+
+
+class FileExcerpt(NamedTuple):
+    status: Literal["ok", "unsupported", "parse_error"]
+    text: str
 
 
 async def default_judge_invoke(model: str, messages: list[dict[str, str]]) -> str:
@@ -44,89 +79,90 @@ async def default_judge_invoke(model: str, messages: list[dict[str, str]]) -> st
     )
     llm = OpenAILLM(cfg)
     result = await llm.invoke(messages)
-    return (result.text or "").strip()
+    return str(result.message.get("content") or "").strip()
 
 
 def _parse_json_object(raw: str) -> dict:
-    cleaned = _JSON_FENCE_RE.sub("", (raw or "").strip()).strip()
+    if not isinstance(raw, str):
+        raise ValueError("Judge 返回内容不是文本")
+
+    def invalid_constant(value):
+        raise ValueError(f"非法 JSON 常量 {value}")
+
+    cleaned = _JSON_FENCE_RE.sub("", raw.strip()).strip()
+    parsed = json.loads(cleaned, parse_constant=invalid_constant)
+    if not isinstance(parsed, dict):
+        raise ValueError("Judge 返回内容不是 JSON 对象")
+    return parsed
+
+
+def _excerpt_single_file(name: str, data: bytes) -> FileExcerpt:
     try:
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end > start:
-        parsed = json.loads(cleaned[start : end + 1])
-        if isinstance(parsed, dict):
-            return parsed
-    raise ValueError("Judge 返回内容不是合法 JSON 对象")
+        text = _read_excerpt(name, data)
+    except Exception as exc:
+        return FileExcerpt("parse_error", f"解析失败（{type(exc).__name__}）")
+    if text is None:
+        return FileExcerpt("unsupported", f"无摘要解析器，{len(data)} bytes")
+    return FileExcerpt("ok", text)
 
 
-def _excerpt_single_file(name: str, data: bytes) -> str:
+def _read_excerpt(name: str, data: bytes) -> str | None:
     suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    try:
-        if suffix in {".md", ".txt", ".csv", ".json", ".py", ".ts", ".js"}:
-            return data.decode("utf-8", errors="replace")[:1200]
-        if suffix in {".html", ".htm"}:
-            text = re.sub(r"<[^>]+>", " ", data.decode("utf-8", errors="replace"))
-            return re.sub(r"\s+", " ", text).strip()[:1200]
-        if suffix == ".xlsx":
-            import openpyxl
+    if suffix in {".md", ".txt", ".csv", ".json", ".py", ".ts", ".js"}:
+        return data.decode("utf-8", errors="strict")[:1200]
+    if suffix in {".html", ".htm"}:
+        text = re.sub(r"<[^>]+>", " ", data.decode("utf-8", errors="strict"))
+        return re.sub(r"\s+", " ", text).strip()[:1200]
+    if suffix == ".xlsx":
+        import openpyxl
 
-            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+        with closing(openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)) as wb:
             lines = [f"Sheets: {', '.join(wb.sheetnames)}"]
             for sheet_name in wb.sheetnames[:3]:
                 ws = wb[sheet_name]
-                rows: list[str] = []
-                for idx, row in enumerate(ws.iter_rows(values_only=True)):
-                    if idx >= 12:
-                        break
-                    rows.append(" | ".join("" if c is None else str(c) for c in row[:8]))
+                rows = [" | ".join("" if c is None else str(c) for c in row)
+                        for row in ws.iter_rows(max_row=12, max_col=8, values_only=True)]
                 lines.append(f"[{sheet_name}]\n" + "\n".join(rows))
-            return "\n".join(lines)[:1400]
-        if suffix == ".pptx":
-            from pptx import Presentation
+        return "\n".join(lines)[:1400]
+    if suffix == ".pptx":
+        from pptx import Presentation
 
-            prs = Presentation(io.BytesIO(data))
-            lines: list[str] = [f"Slides: {len(prs.slides)}"]
-            for idx, slide in enumerate(prs.slides[:6], start=1):
-                texts = []
-                for shape in slide.shapes:
-                    if getattr(shape, "has_text_frame", False):
-                        t = shape.text_frame.text.strip()
-                        if t:
-                            texts.append(t)
-                    elif getattr(shape, "has_table", False):
-                        for r in shape.table.rows:
-                            texts.append(" | ".join(c.text.strip() for c in r.cells))
-                lines.append(f"Slide {idx}: " + " / ".join(texts)[:300])
-            return "\n".join(lines)[:1400]
-        if suffix == ".pdf":
-            from pypdf import PdfReader
+        prs = Presentation(io.BytesIO(data))
+        lines: list[str] = [f"Slides: {len(prs.slides)}"]
+        for idx, slide in enumerate(list(prs.slides)[:6], start=1):
+            texts, tables = _extract_slide_evidence(slide.shapes)
+            texts.extend(" | ".join(row) for table in tables for row in table)
+            lines.append(f"Slide {idx}: " + " / ".join(texts)[:300])
+        return "\n".join(lines)[:1400]
+    if suffix == ".pdf":
+        from pypdf import PdfReader
 
-            reader = PdfReader(io.BytesIO(data))
-            pages = [((page.extract_text() or "").strip())[:500] for page in reader.pages[:3]]
-            return f"PDF pages={len(reader.pages)}\n" + "\n---\n".join(pages)[:1200]
-    except Exception as exc:
-        return f"<无法解析 {name}: {exc}>"
-    return f"<二进制交付件 {name}, {len(data)} bytes>"
+        reader = PdfReader(io.BytesIO(data))
+        pages = [((page.extract_text() or "").strip())[:500] for page in reader.pages[:3]]
+        return f"PDF pages={len(reader.pages)}\n" + "\n---\n".join(pages)[:1200]
+    return None
+
+def _artifact_evidence(files: dict[str, bytes], sensitive_values=()) -> tuple[str, list[str]]:
+    if not files:
+        return "（无交付文件）", []
+    parts = []
+    failed_files = []
+    remaining = _MAX_EXCERPT_CHARS
+    for name, data in files.items():
+        excerpt = _excerpt_single_file(name, data)
+        safe_name = redact_evaluation_text(name, sensitive_values)
+        if excerpt.status == "parse_error":
+            failed_files.append(safe_name)
+        snippet = redact_evaluation_text(excerpt.text, sensitive_values)
+        if excerpt.status == "ok":
+            snippet = snippet[:remaining] or "（正文摘要预算已用完）"
+            remaining = max(0, remaining - len(snippet))
+        parts.append(f"### 文件：{safe_name} ({len(data)} bytes) [{excerpt.status}]\n{snippet}")
+    return "\n\n".join(parts), failed_files
 
 
 def extract_artifact_excerpt(files: dict[str, bytes]) -> str:
-    if not files:
-        return "（无交付文件）"
-    parts: list[str] = []
-    remaining = _MAX_EXCERPT_CHARS
-    for name, data in files.items():
-        if remaining <= 0:
-            break
-        snippet = _excerpt_single_file(name, data)[:remaining]
-        entry = f"### 文件：{name} ({len(data)} bytes)\n{snippet}"
-        parts.append(entry)
-        remaining -= len(entry)
-    return "\n\n".join(parts)
+    return _artifact_evidence(files)[0]
 
 
 def _format_l1_checks(result: EvaluationResult) -> str:
@@ -139,11 +175,54 @@ def _format_l1_checks(result: EvaluationResult) -> str:
     return "\n".join(lines)
 
 
-class EvaluationJudge:
-    """支持注入 invoke_fn 的 LLM-as-Judge；生产默认使用 OpenAILLM。"""
+def _format_evidence(result: EvaluationResult, excerpts: str, sensitive_values=()) -> str:
+    if result.conversation is None:
+        transcript = "transcript_unavailable · 历史末轮答复：\n" + (result.reply or "（空）")
+    else:
+        transcript = "\n".join(f"第 {item.turn} 轮 {item.role}：{item.text}" for item in result.conversation)
+    return redact_evaluation_text(
+        f"对话证据：\n{transcript}\n\nL1：\n{_format_l1_checks(result)}\n\n交付物：\n{excerpts}", sensitive_values
+    )
 
-    def __init__(self, invoke_fn: JudgeInvokeFn | None = None):
+
+class EvaluationJudge:
+    """支持注入 invoke_fn 的辅助裁判。"""
+
+    def __init__(self, invoke_fn: JudgeInvokeFn | None = None, *, input_budget: int | None = None,
+                 sensitive_values: frozenset[str] = frozenset()):
         self._invoke = invoke_fn or default_judge_invoke
+        self._input_budget = input_budget
+        self._sensitive_values = sensitive_values
+
+    async def _call(self, model: str, system: str, prompt: str) -> dict:
+        try:
+            budget = self._input_budget
+            if budget is None:
+                budget = _DEFAULT_INPUT_BUDGET
+                if self._invoke is default_judge_invoke:
+                    from app.domain.models.model_catalog import find_model
+
+                    loaded = load_model_connections()
+                    spec = find_model(model, LLMConfig(custom_models=loaded.custom_models))
+                    if spec:
+                        budget = min(spec.context_window, LLMConfig().context_window) - 1024
+            # UTF-8 字节给出保守上界，预留消息封装开销。
+            if len(system.encode()) + len(prompt.encode()) + 128 > budget:
+                raise JudgeFailure("evidence", "证据不足：完整对话与交付摘要超出 Judge 输入预算")
+            raw = await self._invoke(model, [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ])
+        except JudgeFailure:
+            raise
+        except Exception as exc:
+            if getattr(exc, "context_exceeded", False):
+                raise JudgeFailure("evidence", "证据不足：上游拒绝了完整对话的上下文长度") from exc
+            raise JudgeFailure("service", redact_evaluation_text(str(exc), self._sensitive_values)) from exc
+        try:
+            return _parse_json_object(raw)
+        except (ValueError, TypeError) as exc:
+            raise JudgeFailure("parse", "Judge 返回非法 JSON 对象") from exc
 
     async def score_single(
         self,
@@ -152,60 +231,49 @@ class EvaluationJudge:
         files: dict[str, bytes],
         judge_model: str,
     ) -> EvaluationJudgeResult:
-        rubrics = ", ".join(case.info.rubric_labels) if case.info.rubric_labels else "准确性, 完整性, 可读性"
+        excerpts, failed_files = _artifact_evidence(files, self._sensitive_values)
+        evidence_status = "transcript_unavailable" if result.conversation is None else "complete"
+        verdict = EvaluationJudgeResult(judge_model=judge_model, evidence_status=evidence_status, failed_files=failed_files)
+        if failed_files:
+            verdict.evidence_status = "parse_error"
+            verdict.error_kind = "evidence"
+            verdict.error = "交付物摘要解析失败：" + "、".join(failed_files)
+            return verdict
+        labels = case.info.rubric_labels or ["准确性", "完整性", "可读性"]
         prompt = (
-            f"你是一位严格、客观的 AI Agent 评测评审员。请仅返回 JSON，不要附加解释文字。\n"
-            f"用例标题：{case.info.title}\n"
-            f"通过标准：{case.info.criteria}\n"
-            f"评分维度（必须逐一打分，1~5 整数）：{rubrics}\n\n"
-            f"L1 自动检查结论：\n{_format_l1_checks(result)}\n\n"
-            f"Agent 最终回复（截断）：\n{(result.reply or '（空回复）')[:_MAX_REPLY_CHARS]}\n\n"
-            f"交付物摘要：\n{extract_artifact_excerpt(files)}\n\n"
-            f'输出 JSON 格式：{{"dimensions": [{{"name": "维度名", "score": 4, "reason": "简短依据"}}], "overall": 4.0, "summary": "一句话总结"}}'
+            f"用例标题：{case.info.title}\n通过标准：{case.info.criteria}\n"
+            f"评分维度（逐一评分，1~5 整数）：{', '.join(labels)}\n\n"
+            f"{_format_evidence(result, excerpts, self._sensitive_values)}\n\n"
+            '输出 JSON：{"dimensions": [{"name": "维度名", "score": 4, "reason": "简短依据"}], '
+            '"overall": 4.0, "summary": "一句话总结"}'
         )
-        messages = [
-            {"role": "system", "content": "你是严谨的评测打分裁判，只能输出单个合法 JSON 对象。"},
-            {"role": "user", "content": prompt},
-        ]
         try:
-            raw = await self._invoke(judge_model, messages)
-            payload = _parse_json_object(raw)
-            dims_raw = payload.get("dimensions") or []
-            dimensions: list[EvaluationJudgeDimension] = []
-            for item in dims_raw:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or "").strip()
-                if not name:
-                    continue
-                try:
-                    score_val = int(round(float(item.get("score", 3))))
-                except (TypeError, ValueError):
-                    score_val = 3
-                score_val = max(1, min(5, score_val))
-                reason = str(item.get("reason") or "").strip() or "已评审"
-                dimensions.append(EvaluationJudgeDimension(name=name, score=score_val, reason=reason))
-
-            overall_raw = payload.get("overall")
-            overall: float | None = None
-            if overall_raw is not None:
-                try:
-                    overall = round(max(1.0, min(5.0, float(overall_raw))), 2)
-                except (TypeError, ValueError):
-                    overall = None
-            if overall is None and dimensions:
-                overall = round(sum(d.score for d in dimensions) / len(dimensions), 2)
-
-            summary = str(payload.get("summary") or "").strip() or None
-            return EvaluationJudgeResult(
-                judge_model=judge_model,
-                overall=overall,
-                dimensions=dimensions,
-                summary=summary,
-            )
-        except (Exception, ValidationError) as exc:
-            logger.warning("Judge 单侧评分失败 (%s / %s): %s", case.info.id, judge_model, exc)
-            return EvaluationJudgeResult(judge_model=judge_model, error=str(exc))
+            payload = await self._call(judge_model, "你是严谨的评测打分裁判，只能输出单个合法 JSON 对象。", prompt)
+            raw_dimensions = payload.get("dimensions")
+            if not isinstance(raw_dimensions, list) or not raw_dimensions:
+                raise ValueError("Judge 缺少评分维度")
+            dimensions = [EvaluationJudgeDimension.model_validate(item, strict=True) for item in raw_dimensions]
+            names = {item.name for item in dimensions}
+            if names != set(labels) or len(names) != len(dimensions) or any(not item.reason.strip() for item in dimensions):
+                raise ValueError("Judge 返回的维度或依据无效")
+            overall = payload.get("overall", sum(item.score for item in dimensions) / len(dimensions))
+            if type(overall) not in (float, int) or not 1 <= overall <= 5:
+                raise ValueError("Judge 总分无效")
+            summary = payload.get("summary")
+            if summary is not None and not isinstance(summary, str):
+                raise ValueError("Judge 总结无效")
+            verdict.overall = round(overall, 2)
+            verdict.dimensions = [item.model_copy(update={"reason": redact_evaluation_text(item.reason, self._sensitive_values)}) for item in dimensions]
+            verdict.summary = redact_evaluation_text(summary, self._sensitive_values) if summary else None
+        except JudgeFailure as exc:
+            verdict.error_kind = exc.kind
+            verdict.error = str(exc)
+            if exc.kind == "evidence":
+                verdict.evidence_status = "insufficient"
+        except (ValidationError, ValueError) as exc:
+            verdict.error_kind = "parse"
+            verdict.error = exc.errors(include_input=False, include_url=False)[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+        return verdict
 
     async def _compare_once(
         self,
@@ -216,29 +284,22 @@ class EvaluationJudge:
         b_files: dict[str, bytes],
         judge_model: str,
     ) -> tuple[Literal["A", "B", "tie"], str]:
+        a_excerpt, a_failed = _artifact_evidence(a_files, self._sensitive_values)
+        b_excerpt, b_failed = _artifact_evidence(b_files, self._sensitive_values)
+        if a_failed or b_failed:
+            raise JudgeFailure("evidence", "交付物摘要解析失败：" + "、".join(a_failed + b_failed))
         prompt = (
-            f"请盲评对比以下两个 Agent 对同一任务的输出（仅返回 JSON）。\n"
-            f"用例标题：{case.info.title}\n"
-            f"通过标准：{case.info.criteria}\n\n"
-            f"=== 方案 A ===\n回复：{(a_result.reply or '（空）')[:1200]}\n"
-            f"L1：\n{_format_l1_checks(a_result)}\n"
-            f"交付物：\n{extract_artifact_excerpt(a_files)[:1400]}\n\n"
-            f"=== 方案 B ===\n回复：{(b_result.reply or '（空）')[:1200]}\n"
-            f"L1：\n{_format_l1_checks(b_result)}\n"
-            f"交付物：\n{extract_artifact_excerpt(b_files)[:1400]}\n\n"
-            f'输出 JSON 格式：{{"winner": "A" | "B" | "tie", "reason": "一句话对比结论"}}'
+            f"盲评对比两个 Agent 对同一任务的输出。\n用例标题：{case.info.title}\n通过标准：{case.info.criteria}\n\n"
+            f"=== 方案 A ===\n{_format_evidence(a_result, a_excerpt, self._sensitive_values)}\n\n"
+            f"=== 方案 B ===\n{_format_evidence(b_result, b_excerpt, self._sensitive_values)}\n\n"
+            '输出 JSON，winner 须为 A、B 或 tie：{"winner": "A", "reason": "一句话对比结论"}'
         )
-        messages = [
-            {"role": "system", "content": "你是公平的双盲对比裁判，忽略顺序偏见，仅输出单个合法 JSON 对象。"},
-            {"role": "user", "content": prompt},
-        ]
-        raw = await self._invoke(judge_model, messages)
-        payload = _parse_json_object(raw)
-        winner_raw = str(payload.get("winner") or "tie").strip()
-        if winner_raw not in ("A", "B", "tie"):
-            winner_raw = "tie"
-        reason = str(payload.get("reason") or "").strip()
-        return winner_raw, reason  # type: ignore[return-value]
+        payload = await self._call(judge_model, "你是公平的双盲对比裁判，忽略顺序偏见，仅输出单个合法 JSON 对象。", prompt)
+        winner = payload.get("winner")
+        reason = payload.get("reason")
+        if winner not in ("A", "B", "tie") or not isinstance(reason, str) or not reason.strip():
+            raise JudgeFailure("parse", "Judge 返回非法 winner 或对比依据")
+        return winner, redact_evaluation_text(reason, self._sensitive_values)
 
     async def compare_pairwise(
         self,
@@ -249,20 +310,11 @@ class EvaluationJudge:
         cand_files: dict[str, bytes],
         judge_model: str,
     ) -> tuple[Literal["baseline", "candidate", "tie"], bool, str]:
-        try:
-            w1, r1 = await self._compare_once(case, baseline, candidate, base_files, cand_files, judge_model)
-            w2, r2 = await self._compare_once(case, candidate, baseline, cand_files, base_files, judge_model)
-            m1: Literal["baseline", "candidate", "tie"] = (
-                "baseline" if w1 == "A" else ("candidate" if w1 == "B" else "tie")
-            )
-            m2: Literal["baseline", "candidate", "tie"] = (
-                "candidate" if w2 == "A" else ("baseline" if w2 == "B" else "tie")
-            )
-            if m1 == m2:
-                reason = r1 or r2 or "正反两次位置对调对比结果一致"
-                return m1, True, reason
-            label = {"baseline": "基准版", "candidate": "当前版", "tie": "平局"}
-            return "tie", False, f"位置对调后结果冲突（正序选{label[m1]}，反序选{label[m2]}），自动记为平局"
-        except Exception as exc:
-            logger.warning("Judge pairwise 对比失败 (%s / %s): %s", case.info.id, judge_model, exc)
-            return "tie", False, f"Pairwise 对比失败：{exc}"
+        w1, r1 = await self._compare_once(case, baseline, candidate, base_files, cand_files, judge_model)
+        w2, r2 = await self._compare_once(case, candidate, baseline, cand_files, base_files, judge_model)
+        first = {"A": "baseline", "B": "candidate", "tie": "tie"}[w1]
+        second = {"A": "candidate", "B": "baseline", "tie": "tie"}[w2]
+        if first == second:
+            return first, True, r1 or r2
+        label = {"baseline": "基准版", "candidate": "当前版", "tie": "平局"}
+        return "tie", False, f"位置对调后结果冲突（正序选{label[first]}，反序选{label[second]}），自动记为平局"

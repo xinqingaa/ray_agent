@@ -62,6 +62,14 @@ class TaskOutcomes:
                         suffix = hashlib.sha256(str(scope).encode()).hexdigest()[:8]
                         a.final_path = str(path.with_name(path.stem + '.final-' + suffix + path.suffix))
 
+    def can_finalize(self) -> bool:
+        plan = self.plan_tool.latest_plan
+        return bool(plan and self.frozen_ids and any(
+            artifact.id in self.frozen_ids and artifact.delivery == "file" and artifact.path
+            and not artifact.final_writes and artifact.final_attempts < 2
+            for artifact in plan.artifacts
+        ))
+
     def event(self):
         return PlanEvent(plan=self.plan_tool.latest_plan.model_copy(deep=True), review_only=True)
 

@@ -71,11 +71,11 @@
   <text x="228" y="832" text-anchor="middle" class="font node-title">受管 Worktree 池</text>
   <text x="228" y="872" text-anchor="middle" class="font node-tag">检出任意历史 Tag 与当前分支</text>
   <text x="228" y="906" text-anchor="middle" class="font node-tag">锁文件指纹一致即复用宿主环境</text>
-  <text x="228" y="940" text-anchor="middle" class="font node-tag">并行拉起双版本侧挂子核心</text>
+  <text x="228" y="940" text-anchor="middle" class="font node-tag">双侧逐题交替执行</text>
 
   <!-- Col 2: Parallel Sidecar Cores A & B + Shared In-Memory Fixture Sandbox right between them! -->
   <rect x="454" y="476" width="458" height="200" rx="18" fill="#ffffff" stroke="#ea580c" stroke-width="2.5"/>
-  <text x="683" y="518" text-anchor="middle" class="font node-title">版本 A 侧挂子核心（基线 Tag）</text>
+  <text x="683" y="518" text-anchor="middle" class="font node-title">基准侧（历史 Tag / 对照模型 / 无预设）</text>
   <text x="683" y="550" text-anchor="middle" class="font node-tag">独立回环端口 · 隔离临时沙盒工作区</text>
   <rect x="486" y="576" width="394" height="76" rx="12" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.8"/>
   <text x="683" y="610" text-anchor="middle" class="font node-title">纯文件产物 A</text>
@@ -87,7 +87,7 @@
   <text x="683" y="764" text-anchor="middle" class="font node-tag">零仓库二进制污染 · 双版本字节级同起点</text>
 
   <rect x="454" y="808" width="458" height="200" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/>
-  <text x="683" y="850" text-anchor="middle" class="font node-title">版本 B 侧挂子核心（候选分支）</text>
+  <text x="683" y="850" text-anchor="middle" class="font node-title">候选侧（当前版本 / 目标模型 / 启用预设）</text>
   <text x="683" y="882" text-anchor="middle" class="font node-tag">独立回环端口 · 同起点隔离沙盒</text>
   <rect x="486" y="908" width="394" height="76" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.8"/>
   <text x="683" y="942" text-anchor="middle" class="font node-title">纯文件产物 B</text>
@@ -106,8 +106,8 @@
   <text x="1317" y="718" text-anchor="middle" class="font node-tag">隐藏真实版本标签回传开发者界面打分，落盘后再还原归属</text>
 
   <rect x="1028" y="756" width="578" height="88" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
-  <text x="1317" y="794" text-anchor="middle" class="font node-title">L3 位置对调自动裁判（A vs B / B vs A）</text>
-  <text x="1317" y="824" text-anchor="middle" class="font node-tag">正反双判消解先后偏置，双轮一致才计有效胜负</text>
+  <text x="1317" y="794" text-anchor="middle" class="font node-title">L3 可选模型裁判（单侧评分 + 位置对调）</text>
+  <text x="1317" y="824" text-anchor="middle" class="font node-tag">正反双判一致才计胜负，冲突记平局</text>
 
   <rect x="996" y="902" width="642" height="106" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.4"/>
   <text x="1317" y="948" text-anchor="middle" class="font node-title">量化对照报告 → 回流开发者模式界面与 CLI 导出</text>

@@ -210,6 +210,8 @@
 | 表格行组 | 每组最多 40 行（保留表头） | `DOCUMENT_TABLE_ROWS_PER_CHUNK` |
 | 解析进程 | 最多 2 个并发；墙钟 120 秒；macOS `.doc` 只读转换超时 30 秒 | [runner.py](../ray_agent/api/app/infrastructure/external/document_parse/runner.py) 的 `DOCUMENT_PARSE_SLOTS`、`DOCUMENT_PARSE_TIMEOUT_SECONDS`、[legacy_doc.py](../ray_agent/api/app/infrastructure/external/legacy_doc.py) 的 `LEGACY_DOC_PARSE_TIMEOUT_SECONDS` |
 | 混合 PDF 扫描页阈值 | 含图片资源且抽取文本少于 40 字符的页记入 `image_pages` 并随解析警告返回 | [worker.py](../ray_agent/api/app/infrastructure/external/document_parse/worker.py) 的 `parse_pdf()`、[file.py](../ray_agent/api/app/domain/services/tools/file.py) 的 `read_document` |
+| `read_document` 单页默认预算 | 默认 20 块、`max_chars = 4000` 字符（支持 `char_offset` 块内续读；结果整形保留结构化分页游标） | [file.py](../ray_agent/api/app/domain/services/tools/file.py) 的 `DEFAULT_DOCUMENT_CHARS`、`DEFAULT_DOCUMENT_BLOCKS`、[shaping.py](../ray_agent/api/app/domain/services/context/shaping.py) |
+| 短文本附件自动内联 | 单份 `.txt`/`.md`/`.markdown` 附件且 UTF-8 解码后 ≤ 4000 字符（读上限 16004 字节）时直接内联到当轮用户消息 | [agent_task_runner.py](../ray_agent/api/app/domain/services/agent_task_runner.py) 的 `_take_message()` |
 | 解析配置指纹 | `p6-parse-v2`／`p6-chunk-v2` | `PARSE_CONFIG_FINGERPRINT`、`CHUNK_CONFIG_FINGERPRINT` |
 | 工作区索引范围预检 | 达到 1000 个可索引文件、512 MiB 或扫描截断时要求确认范围 | `DOCUMENT_SCOPE_REVIEW_FILES`、`DOCUMENT_SCOPE_REVIEW_BYTES` |
 | 显式知识引用 | 同一运行最多 8 条，供模型读取的片段总预算 4000 字符，每条最多 500 字符 | [retrieval.py](../ray_agent/api/app/domain/models/retrieval.py) 的 `EXPLICIT_REFERENCE_LIMIT`、`EXPLICIT_REFERENCE_CHARS` |
