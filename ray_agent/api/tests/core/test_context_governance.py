@@ -111,7 +111,8 @@ def test_over_watermark_compacts_and_reinjects_user_messages():
     assert request[3:3 + len(kept)] == kept
     assert request[3 + len(kept)] == {"role": "user", "content": "继续"}
     assert_no_dangling(request)
-    assert memory_messages(session) == [*request, {"role": "assistant", "content": "完成"}]
+    assert memory_messages(session)[0]["role"] == "system"
+    assert memory_messages(session)[1:] == [*request[1:], {"role": "assistant", "content": "完成"}]
     assert h.loop.model_requests == 2
 
 

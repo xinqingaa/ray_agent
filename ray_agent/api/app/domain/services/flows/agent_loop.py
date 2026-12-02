@@ -687,7 +687,7 @@ class AgentLoop(BaseFlow):
         if invocation.toolkit_name in self._failed_capabilities or (
             self._request_menu is not None and self._request_menu.get(invocation.function_name) is not invocation.tool
         ):
-            denied = await self._plan_guard(invocation) or await self._finalize_guard(invocation)
+            denied = await self._plan_guard(invocation) or await self._finalize_guard(invocation) or await self._policy_guard(invocation)
             if denied is not None:
                 return denied.model_copy(update={"data": {"executed": False}})
             return ToolResult(success=False, message="本轮请求未提供该工具，下轮菜单展开后才可调用。",
@@ -740,7 +740,9 @@ class AgentLoop(BaseFlow):
         """本次运行的配置快照：模型参数、Agent 配置、运行模式、实际发送的系统提示词全文（计划模式含后缀）
         与工具 schema，供请求重建使用。"""
         await self._ensure_memory()
-        system_prompt = self.request_system_prompt or self._effective_system_prompt()
+        await self.activate_initial_capabilities()
+        tools = self._tool_schemas()
+        system_prompt = self.request_system_prompt or self._effective_system_prompt(tools)
         return {
             "model_name": self._llm.model_name,
             "model_connection": getattr(self._llm, "connection_snapshot", None),
@@ -764,7 +766,7 @@ class AgentLoop(BaseFlow):
             "delivery_failures": sorted(self._delivery_failures),
             "system_prompt": system_prompt,
             "project_prompt": self.project_prompt,
-            "tools": copy.deepcopy(self._tool_schemas()),
+            "tools": copy.deepcopy(tools),
         }
 
     # ---- 运行 ----
@@ -1732,8 +1734,9 @@ class AgentLoop(BaseFlow):
             return
         run_id = getattr(self, "run_id", None)
         include_catalog = (
-            self._execution_profile != "dialogue" and
-            (self._execution_profile != "default" or "skills" in self.enabled_capabilities or bool(self.preloaded_skills))
+            self._execution_profile != "dialogue"
+            and ("skills" in self.enabled_capabilities
+                 or any(s["function"]["name"] == "load_skill" for s in self._tool_schemas()))
         )
         blocks = []
         if self.skill_runtime is not None:

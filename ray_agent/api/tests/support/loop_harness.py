@@ -434,10 +434,21 @@ def make_loop(script: List[ScriptItem], *, session: Optional[Session] = None, de
     )
     if scripted_tools:
         production_schemas = loop._tool_schemas
+        managed = {
+            "file", "search", "web", "shell", "browser", "memory", "knowledge",
+            "working_style", "skill", "plan", "message", "preview", "deliver",
+            "mcp", "a2a", "capabilities",
+        }
         def scripted_schemas():
             schemas = production_schemas()
             if loop._execution_profile != "dialogue" and loop.mode.value != "plan" and loop._budget_phase.value != "finalize":
-                schemas.extend(recording.get_tools())
+                seen = {s["function"]["name"] for s in schemas}
+                for tool in (recording, *(t for t in extra_tools if t.name not in managed)):
+                    for schema in tool.get_tools():
+                        name = schema["function"]["name"]
+                        if name not in seen:
+                            schemas.append(schema)
+                            seen.add(name)
             return schemas
         loop._tool_schemas = scripted_schemas
     store = getattr(uow_factory, "store", None)

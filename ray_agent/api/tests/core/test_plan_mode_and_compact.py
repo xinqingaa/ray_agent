@@ -179,9 +179,10 @@ def test_plan_mode_denies_side_effect_tools_before_they_reach_sandbox_or_mcp():
 
     # 后缀只在请求时拼接：每次主请求的 system 带后缀，记忆里的 system 不变，快照记录完整拼接文本
     main = [r for r in h.llm.requests if r.tools]
-    assert all(r.messages[0]["content"] == SYSTEM_PROMPT + PLAN_MODE_SUFFIX for r in main)
+    assert all("<plan_mode>" in r.messages[0]["content"] and r.messages[0]["content"].endswith("</plan_mode>") for r in main)
     assert memory_messages(h.session)[0]["content"] == SYSTEM_PROMPT
-    assert finished.config_snapshot["system_prompt"] == SYSTEM_PROMPT + PLAN_MODE_SUFFIX
+    assert finished.config_snapshot["system_prompt"] == main[0].messages[0]["content"]
+    assert "<plan_mode>" in finished.config_snapshot["system_prompt"]
     assert_rebuilds(h, finished.id, main)
 
 
@@ -210,13 +211,14 @@ def test_following_normal_run_executes_tools_and_snapshot_has_no_suffix():
     assert not [e for e in tool_events(second, normal.id) if e.denied_by]
 
     assert normal.config_snapshot["mode"] == "normal"
-    assert normal.config_snapshot["system_prompt"] == SYSTEM_PROMPT
-    assert memory_messages(second.session)[0]["content"] == SYSTEM_PROMPT
+    assert "<plan_mode>" not in normal.config_snapshot["system_prompt"]
     main = [r for r in second.llm.requests if r.tools]
-    assert all(PLAN_MODE_SUFFIX not in r.messages[0]["content"] for r in main)
+    assert normal.config_snapshot["system_prompt"] == main[0].messages[0]["content"]
+    assert all("<plan_mode>" not in r.messages[0]["content"] for r in main)
     assert_rebuilds(second, normal.id, main)
     # 计划运行的请求仍按自己的快照重建（带后缀）
-    assert rebuild_request(second.events, second.runs[plan.id], 1).messages[0]["content"].endswith(PLAN_MODE_SUFFIX)
+    rebuilt_plan_sys = rebuild_request(second.events, second.runs[plan.id], 1).messages[0]["content"]
+    assert "<plan_mode>" in rebuilt_plan_sys and rebuilt_plan_sys.endswith("</plan_mode>")
 
 
 # 4 计划模式只能开新运行 ----------------------------------------------------------

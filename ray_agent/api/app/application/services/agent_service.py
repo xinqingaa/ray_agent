@@ -337,14 +337,18 @@ class AgentService:
             if model or reasoning:
                 raise BadRequestError("当前接口没有可选模型")
             return
-        if (model is None) ^ (reasoning is None):
+        if model is None and reasoning is not None:
             raise BadRequestError("模型和思考强度需要一起提交")
         memory = session.memories.get(AGENT_MEMORY_NAME)
         messages = list(memory.messages) if memory is not None else []
         if model is None and session.model_id and session.reasoning:
             return
+        previous_model = session.model_id
+        effective_reasoning = reasoning if reasoning is not None else (
+            session.reasoning if (model is None or model == previous_model) else None
+        )
         try:
-            spec, choice = resolve_active(self._llm_config, model or session.model_id, reasoning or session.reasoning)
+            spec, choice = resolve_active(self._llm_config, model or session.model_id, effective_reasoning)
         except ValueError as exc:
             raise BadRequestError(str(exc)) from exc
         if reasoning is not None and choice.replay == "all_turns" and missing_reasoning(messages):
@@ -352,6 +356,8 @@ class AgentService:
         session.model_id = spec.id
         if reasoning is not None:
             session.reasoning = reasoning
+        elif model is not None and spec.id != previous_model:
+            session.reasoning = None
 
     def _check_model_connection(self, model_id: str | None) -> None:
         config = getattr(self, "_llm_config", None)

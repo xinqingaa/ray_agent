@@ -75,8 +75,8 @@ def test_reminder_then_finalize_restricts_tools_and_still_delivers_and_completes
     assert h.recording.calls == [f"echo:{i}" for i in range(1, 9)]
     requests = h.llm.requests
     assert len(requests) == 10
-    # 提示追加在记忆里，系统消息逐次相同，缓存前缀不变
-    assert len({r.messages[0]["content"] for r in requests}) == 1
+    # 常规与提醒阶段系统消息逐次相同，缓存前缀不变；进入收尾阶段按收尾菜单重建
+    assert len({r.messages[0]["content"] for r in requests[:8]}) == 1
     assert notices(requests[6].messages) == []
     assert notices(requests[7].messages) == [requests[7].messages[-1]["content"]]
     assert "7/10" in requests[7].messages[-1]["content"]
@@ -114,7 +114,7 @@ def test_injected_user_message_resets_budget():
     run(collect(h.loop, drain_injected_messages=drain))
 
     assert h.loop.end_reason == RunEndReason.COMPLETED
-    assert h.recording.calls == [f"echo:{i}" for i in range(1, 13) if i != 6]
+    assert h.recording.calls == [f"echo:{i}" for i in range(1, 13)]
     found = notices(memory_messages(h.session))
     assert len(found) == 1 and "7/10" in found[0]
     assert h.llm.requests[12].messages[-1]["content"] == found[0]

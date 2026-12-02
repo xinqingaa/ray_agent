@@ -116,6 +116,7 @@ def test_lease_conflict_circuit_breaker_trips_and_allows_reads_and_scratch_write
         agent_config=AgentConfig(max_iterations=12, max_retries=2),
         session_id=session.id,
         tools=[FileTool(scope), ShellTool(sandbox=_ConflictShell(), default_exec_dir=str(scratch.resolve()))],
+        initial_capabilities=("files", "shell"),
         retry_interval=0,
     )
 

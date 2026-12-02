@@ -188,6 +188,7 @@ def test_drives_agent_loop():
         agent_config=AgentConfig(max_retries=2, max_iterations=4),
         session_id=session.id,
         tools=[FileTool(files.scope)],
+        initial_capabilities=("files", "planning"),
         retry_interval=0,
     )
 

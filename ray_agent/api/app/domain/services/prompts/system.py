@@ -57,7 +57,7 @@ _LANGUAGE = """<language_settings>
 
 _RULES = (
     ('capability_rules', ('enable_capabilities',),
-     '纯对话可直接回答；当任务需要读写文件、联网检索、操作浏览器、运行本机命令、查阅工作区记忆/知识、加载 Skill、预览或交付文件时，先调用 enable_capabilities 展开所需工具组。'),
+     '本轮已列出的工具可直接调用，不要重复展开；仅当所需工具不在本轮可用列表中时，才调用 enable_capabilities 展开对应工具组。'),
     ('file_rules', ('read_file', 'read_document', 'list_dir', 'find_files', 'search_in_file'),
      '只读取任务涉及的授权路径。按实际返回的范围和续读信息取齐相关内容；有缺页或截断时说明影响。'),
     ('file_rules', ('read_document',),
@@ -83,7 +83,7 @@ _RULES = (
     ('preview_rules', ('register_preview',),
      '登记已写入的成果。从成功回执读取实际预览地址；后续检查依赖该地址时，先取得回执。'),
     ('delivery_rules', ('deliver_files',),
-     '将实际交付文件的绝对路径传给 deliver_files，逐项确认回执后再告知用户附件可取。'),
+     '将实际交付文件的绝对路径传给 deliver_files，逐项确认回执后再告知用户附件可取；最终答复只说明应用内附件入口，不要把本机路径写成 Markdown 链接。'),
     ('finalization_rules', ('finalize_artifact',),
      '需要补完已登记的文本成果时，按 finalize_artifact 契约另存新版，并核对该版本的交付结果。'),
 )

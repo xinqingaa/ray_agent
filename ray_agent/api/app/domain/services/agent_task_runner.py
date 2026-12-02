@@ -861,10 +861,12 @@ class AgentTaskRunner(TaskRunner):
                     **(current.config_snapshot or {}), **snapshot, **self._persisted_flow_state,
                     "skills_frozen": bool(getattr(self, "_skill_runtime", None)), "api_build": read_manifest(),
                 })
-        elif getattr(self, "_context_refresh", None) is not None:
-            await self._refresh_context(self._next_turn)
-            if self._flow.project_prompt != stored.get("project_prompt"):
-                await self._record_tool_snapshot(self._next_turn)
+        else:
+            if getattr(self, "_context_refresh", None) is not None:
+                await self._refresh_context(self._next_turn)
+            if (self._flow.project_prompt != stored.get("project_prompt")
+                    or (not run.status.terminal and tools_for_turn(stored, self._next_turn) != self._flow._tool_schemas())):
+                await self._record_tool_snapshot(self._next_turn, allow_terminal=True)
 
     def _run_flow_state(self) -> dict:
         flow = self._flow
@@ -883,7 +885,7 @@ class AgentTaskRunner(TaskRunner):
             if refreshed is not None:
                 self._flow.project_prompt = refreshed
 
-    async def _record_tool_snapshot(self, index: int | None, *, request=None):
+    async def _record_tool_snapshot(self, index: int | None, *, request=None, allow_terminal: bool = False):
         flow = self._flow
         mcp = getattr(self._mcp_tool, 'gateway', None)
         a2a = getattr(self._a2a_tool, 'gateway', None)
@@ -891,7 +893,7 @@ class AgentTaskRunner(TaskRunner):
                     'a2a': list(getattr(a2a, 'agent_cards', {}) or {})}
         async with self._uow:
             run = await self._uow.run.lock(self._run_id)
-            if run is None or run.status.terminal:
+            if run is None or (run.status.terminal and not allow_terminal):
                 raise _RunClosed()
             stored = run.config_snapshot or {}
             updated = {**stored, "external_services": external}

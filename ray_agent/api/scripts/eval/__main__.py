@@ -133,7 +133,8 @@ async def _local_sampling(model: str) -> dict:
     conn = load_model_connections()
     llm = LLMConfig(
         model_endpoints=conn.model_endpoints,
-        connections=conn.endpoints,
+        connections=conn.source,
+        resolved_endpoints=conn.endpoints,
         custom_models=conn.custom_models,
     )
     entry = next((item for item in active_models(llm) if item.id == model), None)

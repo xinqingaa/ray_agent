@@ -103,7 +103,7 @@ def test_batch_with_two_calls_and_update_plan_runs_in_order_and_pairs_by_id():
     assert [e.message for e in events if isinstance(e, MessageEvent)][0] == "先读两份资料并写计划"
     final = [e.message for e in events if isinstance(e, MessageEvent)][-1]
     assert "尚未完成：整理结论" in final and "尚未完成：交付" in final
-    assert events[-1].outcome == 'partial' and events[-1].missing == ['尚未交付：整理结论', '尚未完成：交付']
+    assert events[-1].outcome == 'partial' and events[-1].missing == ['尚未完成：整理结论', '尚未完成：交付']
     assert h.loop._completion_feedbacks == 1
     assert not any(isinstance(e, TitleEvent) for e in events)
 

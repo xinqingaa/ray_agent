@@ -32,7 +32,7 @@ def test_missing_registered_files_force_partial_and_one_feedback():
         h = make_loop([tool_call('update_plan', {'plan': [{'step': '制作', 'status': 'completed'}], 'artifacts': [{'name': '一', 'delivery': 'file', 'path': '/one.md'}, {'name': '二', 'delivery': 'file', 'path': '/two.md'}]}), text('完成'), text('部分成果')])
         events = [e async for e in h.loop.invoke(Message(message='制作'))]
         done = next((e for e in events if isinstance(e, DoneEvent)))
-        assert done.outcome == 'partial' and done.missing == ['一', '二'] and (h.llm.call_count == 3)
+        assert done.outcome == 'partial' and done.missing == ['尚未交付：一', '尚未交付：二'] and (h.llm.call_count == 3)
     run(check())
 
 def test_cache_requires_actual_version_conditions_and_explicit_pass():

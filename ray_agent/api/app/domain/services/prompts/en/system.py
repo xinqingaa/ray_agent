@@ -28,7 +28,7 @@ Default to English. Follow an explicit language request, otherwise follow the us
 
 _RULES = (
     ('capability_rules', ('enable_capabilities',),
-     'Answer conversational questions directly; when a task needs files, web search, browser, local shell, workspace memory/knowledge, skills, preview, or file delivery, call enable_capabilities first to unlock the needed tool groups.'),
+     'Call tools already listed this turn directly without re-enabling them; only call enable_capabilities when a needed tool is not yet available.'),
     ('file_rules', ('read_file', 'read_document', 'list_dir', 'find_files', 'search_in_file'),
      'Read task-relevant material within authorized paths. Follow returned ranges and continuation information. Explain any gap that affects the result.'),
     ('file_rules', ('read_document',),
@@ -54,7 +54,7 @@ _RULES = (
     ('preview_rules', ('register_preview',),
      'Register an existing artifact and read the actual preview URL from the successful receipt before running checks that depend on it.'),
     ('delivery_rules', ('deliver_files',),
-     'Pass absolute paths of the actual deliverables to deliver_files. Confirm each receipt before saying an attachment is available.'),
+     'Pass absolute paths of the actual deliverables to deliver_files. Confirm each receipt before saying an attachment is available, and refer to the in-app attachment rather than turning local paths into Markdown links.'),
     ('finalization_rules', ('finalize_artifact',),
      'When completing a registered text artifact, use finalize_artifact under its contract to save a new version and check delivery of that version.'),
 )
