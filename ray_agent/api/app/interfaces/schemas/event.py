@@ -91,6 +91,7 @@ class MessageEventData(BaseEventData):
     message: str = ""
     attachments: List[File] = Field(default_factory=list)
     skill: SkillSelection | None = None
+    preset_id: Optional[str] = None
     knowledge_references: list[KnowledgeReference] = Field(default_factory=list)
     image_mode: Literal['auto', 'files'] = 'auto'
     attempt: Optional[int] = None  # 助手正文对应的本轮模型请求序号
@@ -111,6 +112,7 @@ class MessageSSEEvent(BaseSSEEvent):
                 attachments=event.attachments,
                 image_mode=event.image_mode,
                 skill=event.skill,
+                preset_id=event.preset_id,
                 knowledge_references=event.knowledge_references,
                 attempt=event.attempt,
             )

@@ -25,8 +25,10 @@ function load(relative) {
 }
 const {projectSession} = load('src/lib/session-projection.ts');
 const {RunStatus} = load('src/components/run/run-status.tsx');
+const {RunEndBar} = load('src/components/run/run-end-bar.tsx');
 const {MarkdownContent} = load('src/components/markdown-content.tsx');
 const {PlanBar, PlanContent} = load('src/components/run/plan-bar.tsx');
+const {conversationTimeline} = load('src/lib/retry-display.ts');
 const markup = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 const ev = (seq, event, data) => ({event, data: {seq, run_id: 'r', created_at: 1000 + seq, ...data}});
 const running = [ev(1, 'run', {status: 'running'}), ev(2, 'message', {role: 'user', message: '执行'}),
@@ -78,7 +80,8 @@ for (const url of ['/home/ubuntu/missing.html', 'sandbox:/unknown/missing', 'fil
   assert.doesNotMatch(markup(MarkdownContent, {content: `[下载](${url})`, deliveredFiles: []}), /href=/);
 }
 assert.match(markup(MarkdownContent, {content: '[网页](https://example.com/docs)', deliveredFiles: []}), /href="https:\/\/example.com\/docs"/);
-assert.match(markup(MarkdownContent, {content: '[页面](/docs/index.html)', deliveredFiles: []}), /href="\/docs\/index.html"/);
+assert.match(markup(MarkdownContent, {content: '[页面](/docs/index.html)', deliveredFiles: []}), /<code[^>]*>页面<\/code>/);
+assert.doesNotMatch(markup(MarkdownContent, {content: '[页面](/docs/index.html)', deliveredFiles: []}), /href=|<button/);
 assert.doesNotMatch(markup(MarkdownContent, {content: '[危险](javascript:alert%281%29)', deliveredFiles: []}), /href="javascript:/);
 const ambiguous = projectSession({id: 's', events: [ev(1, 'run', {status: 'running'}),
   ev(2, 'message', {role: 'assistant', message: '附件', attachments: [rawFile('a'), rawFile('b')]}),
@@ -91,46 +94,85 @@ const plan = projectSession({id: 's', events: [ev(1, 'run', {status: 'running'})
   {id: 'b', kind: 'step', parent_id: 'stage', description: '交互', status: 'running'},
   {id: 'c', kind: 'step', parent_id: 'stage', description: '核验', status: 'pending'}]})]});
 const collapsed = markup(PlanBar, {plan: plan.plan, runStatus: 'running'});
-assert.match(collapsed, />制作<\/span>/);
-assert.match(collapsed, />交互<\/span>/);
-assert.match(collapsed, /已完成 0\/1 阶段/);
-assert.match(collapsed, /flex-nowrap/);
-assert.doesNotMatch(collapsed, /子步骤已完成|bg-state-running|bg-state-success|bg-signal/);
+const summary = collapsed.match(/<button\b[^>]*aria-expanded="false".*?<\/button>/)?.[0];
+assert.ok(summary, '折叠时存在计划摘要按钮');
+assert.match(summary, /<button[^>]*class="flex [^"]*min-w-0 flex-1 items-center/);
+assert.match(summary, /class="[^"]*shrink-0 whitespace-nowrap[^"]*">已完成 0\/1 阶段<\/span>/);
+assert.match(summary, /class="[^"]*overflow-hidden[^"]*" title="制作 › 交互"/);
+assert.match(summary, /class="[^"]*\btruncate\b[^"]*">制作<\/span>/);
+assert.match(summary, /class="[^"]*\btruncate\b[^"]*">交互<\/span>/);
+assert.doesNotMatch(summary, /flex-wrap|子步骤已完成|bg-state-running|bg-state-success|bg-signal/);
 const expanded = markup(PlanBar, {plan: plan.plan, runStatus: 'running', defaultOpen: true});
 assert.equal((expanded.match(/已完成 \d+\/\d+/g) || []).length, 1);
-// The expanded checklist sits above the fixed bottom trigger and is linked by aria-controls.
 const region = expanded.match(/id="([^"]+)" role="region" aria-label="当前计划"/);
-assert.ok(region && expanded.indexOf(region[0]) < expanded.indexOf('aria-expanded="true"'));
+assert.ok(region);
 assert.ok(expanded.includes(`aria-controls="${region[1]}"`));
+assert.match(expanded.slice(region.index), /class="plan-reveal absolute [^"]*bottom-\[/);
 assert.match(expanded, /class="sr-only">收起计划/);
 assert.match(expanded, /收起计划/);
-assert.match(expanded, /animate-spin/); assert.doesNotMatch(expanded, /text-signal|bg-signal/);
+assert.match(expanded, /animate-spin/);
+assert.doesNotMatch(expanded.slice(0, region.index), /text-signal|bg-signal/);
 assert.doesNotMatch(markup(PlanContent, {plan: plan.plan, active: false, ended: true}), /animate-spin/);
 const contentMarkup = markup(PlanContent, {plan: plan.plan, active: true, ended: false});
 assert.doesNotMatch(contentMarkup, /已完成 \d+\/\d+|子步骤已完成/);
-assert.equal((contentMarkup.match(/<li /g) || []).length, 4);
-assert.match(contentMarkup, /text-lg font-semibold/);
+assert.equal((contentMarkup.match(/<li\b/g) || []).length, 4);
+assert.match(contentMarkup, /<h3[^>]*>任务计划<\/h3>/);
 assert.match(contentMarkup, />进行中</); assert.match(contentMarkup, />已完成</); assert.match(contentMarkup, />未开始</);
 assert.doesNotMatch(markup(PlanBar, {plan: plan.plan, proposal: true}), /子步骤已完成/);
+const stopped = projectSession({id: 's', events: [
+  ev(1, 'run', {status: 'running'}),
+  ev(2, 'attempt', {turn: 1, attempt: 1, reason: 'cancelled', partial_text: '半截正文', partial_reasoning: '半截思考'}),
+  ev(3, 'run', {status: 'cancelled', reason: 'user_stop'}),
+  ev(4, 'run', {run_id: 'failed', status: 'running'}),
+  ev(5, 'attempt', {run_id: 'failed', turn: 1, attempt: 1, reason: 'provider_error', retried: true, partial_text: '失败草稿'}),
+  ev(6, 'run', {run_id: 'failed', status: 'failed'}),
+]});
+assert.equal(stopped.timeline.filter(item => item.kind === 'attempt').length, 2);
+const retry = {hiddenRunIds: [], hiddenUserIds: [], pending: null};
+const visible = conversationTimeline(stopped.timeline, stopped.runs, retry);
+assert.deepEqual(visible.items.filter(item => item.kind === 'attempt').map(item =>
+  [item.id, item.partialText, item.partialReasoning]), [['e2', '半截正文', '半截思考']]);
+const hidden = conversationTimeline(stopped.timeline, stopped.runs, {...retry, hiddenRunIds: ['r']});
+assert.ok(hidden.items.every(item => item.kind !== 'attempt'));
+
+for (const [status, hasUnconsumedInput, showContinue, hint] of [
+  ['cancelled', true, true, '上一条消息尚未开始处理，点击“继续任务”将直接续接该消息。'],
+  ['cancelled', false, true, '可以补充要求，或点击“继续任务”接着处理。'],
+  ['cancelled', true, false, '可在下方输入补充要求继续对话。'],
+  ['interrupted', true, true, '这次运行已中断，可以点击“继续任务”接着处理。'],
+  ['interrupted', true, false, '这次运行已中断，可在下方重新发起或补充要求。'],
+]) {
+  const bar = markup(RunEndBar, {status, reasonText: '', hasUnconsumedInput, onContinue: showContinue ? () => {} : undefined});
+  assert.ok(bar.includes(hint));
+  assert.equal(/<button[^>]*>继续任务<\/button>/.test(bar), showContinue);
+  if (!showContinue) assert.doesNotMatch(bar, /继续任务/);
+}
 console.log('PASS: 工具后的思考状态、状态切换与终态；实际 Markdown 文件链接、交付时序/版本/中文/协议与安全边界；当前子步骤、收起整体进度与展开不重复计数');
 
 // 实际展开组件配合延迟请求，防止首个响应被自己的 loading 更新取消。
 const {act, create} = req('react-test-renderer');
 const {RunReferences} = load('src/components/run/run-references.tsx');
 const {memoryApi} = load('src/lib/api/memory.ts');
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+require('./dom-env.cjs').setupDom();
 async function assertReferenceLoading() {
   const requests = [];
   memoryApi.contextManifest = id => new Promise((resolve, reject) => requests.push({id, resolve, reject}));
   const openedSources = [];
   const render = (runId, replyText = '') => React.createElement(RunReferences, {
     runId, replyText, onOpenSource: source => openedSources.push(source),
+    actions: React.createElement('span', null, '复制'),
+    memoryNotice: React.createElement('span', null, '记忆'),
+    trailingActions: React.createElement('time', null, '16:00'),
+    metrics: React.createElement('span', null, '统计'),
   });
   const manifest = instruction_body => ({instruction_body, resident_memories: [], retrieval_hits: [], omissions: []});
   let tree;
   const replyText = '已核对[来源](#rayagent-source-doc)，补充[旧版](#rayagent-source-old)，再次提及[来源](#rayagent-source-doc)。';
   await act(async () => { tree = create(render('one', replyText)); });
-  const toggle = () => tree.root.findAllByType('button')[0].props.onClick();
+  const toolbar = tree.root.findByProps({'data-run-reference-toolbar': true});
+  assert.deepEqual(toolbar.children.map(node => node.type === 'span' || node.type === 'time' ? node.children[0]
+    : node.findAllByType('button')[0]?.props['aria-label'] ?? node.findByType('span').children[0]), ['复制', '本次参考', '记忆', '16:00', '统计']);
+  const toggle = () => tree.root.findAllByType('button')[0].props.onClick({defaultPrevented: false});
   const reveal = () => tree.root.findByProps({className: 'run-reference-reveal'}).props;
   const context = () => tree.root.findByProps({className: 'run-context-reveal'});
   const toggleContext = () => tree.root.findByProps({className: 'run-context-trigger'}).props.onClick({});
@@ -192,4 +234,36 @@ async function assertReferenceLoading() {
   await act(async () => { tree.unmount(); });
   console.log('PASS: 本次参考的角标顺序、直接摘录、文件名预览、来源去重、详情开合、迟到响应与重试');
 }
-assertReferenceLoading().catch(error => { console.error(error); process.exitCode = 1; });
+async function assertWorkspaceLinks() {
+  const {rootApi} = load('src/lib/api/workspace.ts');
+  const requests = [];
+  const opened = [];
+  rootApi.entry = async (rootId, relativePath) => {
+    requests.push([rootId, relativePath]);
+    if (relativePath === 'docs/absent.md') throw new Error('404');
+    return {kind: relativePath === 'docs/directory' ? 'directory' : 'file'};
+  };
+  const props = {
+    content: '[原件](/workspace/demo/docs/report.md) [同一文件](docs/report.md) [缺失](docs/absent.md) [目录](docs/directory) [越界](../outside.md) [受管页面](http://127.0.0.1:3001/) [失效页面](http://127.0.0.1:3002/)',
+    workspaceRootPath: '/workspace/demo',
+    workspaceRootId: 'wave22',
+    onOpenWorkspaceFile: path => opened.push(path),
+    allowedLoopbackUrls: new Set(['http://127.0.0.1:3001/']),
+  };
+  let tree;
+  await act(async () => {tree = create(React.createElement(MarkdownContent, props));});
+  assert.deepEqual(requests, [['wave22', 'docs/report.md'], ['wave22', 'docs/absent.md'], ['wave22', 'docs/directory']]);
+  const chips = tree.root.findAllByType('button');
+  assert.equal(chips.length, 2);
+  chips[0].props.onClick();
+  assert.deepEqual(opened, ['docs/report.md']);
+  assert.deepEqual(tree.root.findAllByType('code').map(node => node.children[0]), ['缺失', '目录', '越界', '失效页面']);
+  assert.deepEqual(tree.root.findAllByType('a').map(node => node.props.href), ['http://127.0.0.1:3001/']);
+  await act(async () => {tree.unmount();});
+  await act(async () => {tree = create(React.createElement(MarkdownContent, props));});
+  assert.equal(requests.length, 3, '相同工作区和路径的核对结果在重新挂载时复用');
+  await act(async () => {tree.unmount();});
+  console.log('PASS: 工作区链接核对真实文件、拒绝目录和失效链接、命中缓存并调用打开');
+}
+
+assertReferenceLoading().then(assertWorkspaceLinks).catch(error => { console.error(error); process.exitCode = 1; });

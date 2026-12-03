@@ -2,12 +2,21 @@
 // 工作台宽度：纯函数（范围与读取）加上实际的外观控件与分隔条共用的 hook。
 // 检查预设与自定义、越界提示及保留已有数值、与分隔条即时同步、视口变窄时上限变化的行为。
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const React = require('react');
 const {setupDom} = require('./dom-env.cjs');
 const {createLoader} = require('./workspace-loader.cjs');
 
 const pure = createLoader({})('src/lib/workbench-width.ts');
 const {clampWorkbenchWidth, readWorkbenchWidth, workbenchBounds, WORKBENCH_DEFAULT_PX, WORKBENCH_WIDTH_KEY} = pure;
+
+const css = fs.readFileSync(path.join(__dirname, '../src/globals.css'), 'utf8');
+const taskLayout = fs.readFileSync(path.join(__dirname, '../src/components/task-layout.tsx'), 'utf8');
+const width = Number(taskLayout.match(/const INSPECTOR_FLOAT_BREAKPOINT = (\d+)/)?.[1]);
+assert.equal(width, 1160);
+assert.match(css, new RegExp(`@media \\(max-width: ${width - 1}px\\) \\{\\s+\\.task-layout[^}]+}\\s+\\.task-inspector \\{\\s+position: absolute;`));
+assert.doesNotMatch(css, /@media \(max-width: 1280px\) \{\s+\.task-layout/);
 
 // —— 纯函数：范围与读取
 assert.equal(WORKBENCH_DEFAULT_PX, 320);

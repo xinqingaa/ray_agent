@@ -5,6 +5,7 @@ import {workspaceBackgroundHref} from '@/lib/workspace-route'
 import {Bookmark, Sparkles} from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {ApiError} from '@/lib/api/fetch'
 import type {MemoryExtractionView, MemoryItem} from '@/lib/api/types'
 import {toast} from 'sonner'
@@ -46,10 +47,12 @@ export function RunMemoryNotice({workspaceId, sessionId, sequence, follow, readO
     return () => {cancelled = true; clearTimeout(timer)}
   }, [follow, visible, sequence, sessionId, workspaceId])
 
-  if (!follow && !visible) return <span ref={marker} className="inline-block size-px" aria-hidden/>
+  if (!follow && !visible) return <span ref={marker} className="pointer-events-none absolute left-0 top-0 size-px" aria-hidden/>
   if (result?.status !== 'committed' || !result.memories.length) return null
   const active = result.memories.filter(item => item.status === 'active')
   const candidates = result.memories.filter(item => item.status === 'candidate')
+  const activeLabel = active.length > 0 ? `记住了 ${active.length} 条` : '已撤回记忆'
+  const candidateLabel = `有 ${candidates.length} 条记忆待确认`
   const background = workspaceBackgroundHref(workspaceId)
   const replaceMemory = (next: MemoryItem) => setResult(current => current && ({
     ...current, memories: current.memories.map(item => item.id === next.id ? next : item),
@@ -77,9 +80,15 @@ export function RunMemoryNotice({workspaceId, sessionId, sequence, follow, readO
 
   return <>
     {(active.length > 0 || open) && <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild><button type="button" className="reply-foot-action">
-        <Bookmark aria-hidden/>{active.length > 0 ? `记住了 ${active.length} 条` : '已撤回记忆'}
-      </button></PopoverTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild><PopoverTrigger asChild>
+          <button type="button" aria-label={activeLabel} className="reply-foot-action h-7 min-h-7 gap-1 px-1.5 text-muted-foreground/85 hover:text-foreground">
+            <Bookmark className="size-3.5 shrink-0" aria-hidden/>
+            {active.length > 0 ? <span className="tabular-nums text-[11.5px]">{active.length}</span> : <span className="text-[11px]">已撤回</span>}
+          </button>
+        </PopoverTrigger></TooltipTrigger>
+        <TooltipContent>{active.length > 0 ? `本次记住了 ${active.length} 条工作区记忆` : '已撤回记忆'}</TooltipContent>
+      </Tooltip>
       <PopoverContent align="start" sideOffset={6} aria-label="这次记住了"
         className="w-[min(21.25rem,calc(100vw-1.5rem))] gap-0 rounded-xl p-3 shadow-(--float-shadow)">
         <h4 className="flex items-center gap-2 text-sm font-medium"><Bookmark className="size-4 text-muted-foreground" aria-hidden/>这次记住了</h4>
@@ -94,8 +103,13 @@ export function RunMemoryNotice({workspaceId, sessionId, sequence, follow, readO
         <Link href={active.length ? `${background}#memory-${active[0].id}` : `${background}?view=memory`} className="reply-foot-action mt-1">在背景中查看</Link>
       </PopoverContent>
     </Popover>}
-    {candidates.length > 0 && <Link href={`${background}#memory-${candidates[0].id}`} className="reply-foot-action text-state-waiting">
-      <Sparkles aria-hidden/>{candidates.length} 条记忆待确认
-    </Link>}
+    {candidates.length > 0 && <Tooltip>
+      <TooltipTrigger asChild><Link href={`${background}#memory-${candidates[0].id}`} aria-label={candidateLabel}
+        className="reply-foot-action h-7 min-h-7 gap-1 px-1.5 text-state-waiting">
+        <Sparkles className="size-3.5 shrink-0" aria-hidden/>
+        <span className="tabular-nums text-[11.5px]">{candidates.length}</span>
+      </Link></TooltipTrigger>
+      <TooltipContent>{candidateLabel}</TooltipContent>
+    </Tooltip>}
   </>
 }

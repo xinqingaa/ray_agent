@@ -1,15 +1,15 @@
-import {useRef, useState, type ReactNode} from 'react'
-import {ChevronRight, Copy, FileText, Pencil, Play, Quote, RotateCw} from '@/components/ui/icons'
+import {Fragment, useId, useRef, useState, type ReactNode} from 'react'
+import {ArrowUpRight, Check, ChevronRight, Copy, FileText, Loader2, Pencil, Play, Quote, RotateCw, Square, X} from '@/components/ui/icons'
 import {ContextMenuSurface} from '@/components/ui/context-menu'
 import {menuItem, selectedTextWithin, type MenuEntry} from '@/lib/context-menu-policy'
 import {copyText} from '@/lib/clipboard'
-import type {FileView, RunView, StreamProgressState, StreamingDraft, TimelineItem} from '@/lib/session-view'
-import {foldSettledRuns, foldSummary, groupProcessBlocks, processBlockOpen, processSettled, processSummary, type FoldedRow, type ProcessBlock, type RunFold, type TimelineRow} from '@/lib/process-blocks'
+import type {FileView, RunView, StreamProgressState, StreamingDraft, TimelineItem, ToolCallView, TurnView} from '@/lib/session-view'
+import {buildNormalMilestones, collectExecutionStats, formatDevToolTarget, formatExecutionHeader, groupProcessBlocks, hasTurnThinking, isInternalToolCall, normalToolVerb, processBlockOpen, type TimelineRow} from '@/lib/process-blocks'
 import {formatCostAmounts, formatExactCostAmounts, hasAnyCost, type CostAmounts} from '@/lib/api/usage'
 import {ApprovalCard} from './approval-card'
 import {AskCard} from './ask-card'
 import {DeliveryCard} from './delivery-card'
-import {PreviewCard} from './preview-card'
+import {PreviewCard, UnifiedHtmlArtifactCard} from './preview-card'
 import type {ManagedPreview} from '@/lib/api/managed-previews'
 import {FinalReply, NarrationBlock, UserMessage, CopyIconButton} from './messages'
 import {DocumentCitedReply} from './document-citations'
@@ -17,14 +17,20 @@ import type {KnowledgeReference} from '@/lib/api/types'
 import type {DraftReference} from '@/lib/drafts'
 import {AttemptNotice, CompactionNotice, ProtectionNotice} from './notices'
 import {ReasoningDisclosure} from './reasoning-disclosure'
-import {formatFullDateTime, formatMessageTime} from './format'
+import {formatDuration, formatFullDateTime, formatMessageTime, formatTokens} from './format'
 import {RunReferences} from './run-references'
 import {RunEndBar} from './run-end-bar'
 import {RunStatusBar} from './status-bar'
-import {ToolGroup} from './tool-group'
+import {ResultTagRow} from './run-result-tags'
+import {TOOL_STATUS, TONE_TEXT} from './status-meta'
 import {useDeveloperMode} from '@/hooks/use-developer-mode'
+import {cn} from '@/lib/utils'
+import type {MarkdownContentProps} from '@/components/markdown-content'
 
-export type TimelineHandlers = {
+type WorkspaceFileLinks = Pick<MarkdownContentProps, 'workspaceRootPath' | 'workspaceRootId' | 'onOpenWorkspaceFile' | 'allowedLoopbackUrls'>
+type PreviewItem = Extract<TimelineItem, {kind: 'preview'}>
+
+export type TimelineHandlers = WorkspaceFileLinks & {
   sessionId?: string
   selectedCallId?: string | null
   onOpenCall?: (callId: string) => void
@@ -34,6 +40,7 @@ export type TimelineHandlers = {
   onOpenPreview?: (previewId: string, item?: Extract<TimelineItem, {kind: 'preview'}>) => void
   onOpenPreviewFullscreen?: (previewId: string, item?: Extract<TimelineItem, {kind: 'preview'}>) => void
   onRestorePreview?: (previewId: string, item?: Extract<TimelineItem, {kind: 'preview'}>) => void
+  getPreviewMenuEntries?: (previewId: string, item?: Extract<TimelineItem, {kind: 'preview'}>, htmlFile?: FileView) => MenuEntry[] | undefined
   restoringPreviewId?: string | null
   managedPreviews?: ReadonlyMap<string, ManagedPreview>
   managedPreviewsLoaded?: boolean
@@ -72,6 +79,12 @@ export type TimelineHandlers = {
   quoteText?: (text: string) => void
   /** 把用户消息的文字填回输入框；没有输入框时不给出该项 */
   fillDraft?: (text: string) => void
+  highlightedRunId?: string | null
+}
+
+function workspaceFileLinks(handlers?: TimelineHandlers): WorkspaceFileLinks {
+  const {workspaceRootPath, workspaceRootId, onOpenWorkspaceFile, allowedLoopbackUrls} = handlers ?? {}
+  return {workspaceRootPath, workspaceRootId, onOpenWorkspaceFile, allowedLoopbackUrls}
 }
 
 /** 引用为 Markdown 块引用：每行加 `> `，便于在输入框里继续编辑。 */
@@ -102,33 +115,70 @@ function ReplyMenu({text, quote, children}: {text: string; quote?: (text: string
   return <ContextMenuSurface items={entries}><div ref={body} className="contents">{children}</div></ContextMenuSurface>
 }
 
-/** 总结本次交付的文件与项目预览，以单行极轻文字放在回复最顶部。 */
-function formatOutputsSummary(outputs: readonly TimelineItem[]): string | null {
-  if (!outputs.length) return null
-  const filenames: string[] = []
-  const previewNames: string[] = []
-  for (const item of outputs) {
-    if (item.kind === 'delivery') {
-      for (const file of item.files) filenames.push(file.filename)
-    } else if (item.kind === 'preview') {
-      previewNames.push(item.name)
-    }
-  }
-  const parts: string[] = []
-  if (filenames.length > 0) {
-    parts.push(filenames.length === 1 ? `交付 ${filenames[0]}` : `交付 ${filenames.length} 个文件`)
-  }
-  if (previewNames.length > 0) {
-    parts.push(previewNames.length === 1 ? `预览「${previewNames[0]}」` : `预览 ${previewNames.length} 项`)
-  }
-  return parts.length ? parts.join(' · ') : null
+function RunResultTags({topSummary}: {
+  topSummary?: ReactNode
+}) {
+  if (!topSummary) return null
+  return <ResultTagRow>{topSummary}</ResultTagRow>
 }
 
-const INTERACTIVE_BOUNDARIES = new Set<TimelineItem['kind']>(['user', 'ask', 'approval', 'protection'])
+function normalizedPath(path: string | undefined): string {
+  return path?.replaceAll('\\', '/').split('/').filter(part => part && part !== '.').join('/') ?? ''
+}
+
+function matchHtmlArtifacts(previews: PreviewItem[], deliveredFiles: FileView[]): Map<string, FileView> {
+  const files = new Map(deliveredFiles.filter(file => /\.html?$/i.test(file.filename)).map(file => [file.id, file]))
+  const matches = new Map<string, FileView>()
+  const matchBy = (predicate: (file: FileView, paths: string[]) => boolean) => {
+    for (const preview of previews) {
+      if (matches.has(preview.id)) continue
+      const paths = [normalizedPath(preview.relativePath), normalizedPath(preview.entryPath)].filter(Boolean)
+      const candidates = [...files.values()].filter(file => predicate(file, paths))
+      if (candidates.length !== 1) continue
+      matches.set(preview.id, candidates[0])
+      files.delete(candidates[0].id)
+    }
+  }
+  const staticPreviews = previews.filter(preview => preview.previewKind === 'static')
+  const soleHtml = files.size === 1 ? files.values().next().value : undefined
+  matchBy((file, paths) => paths.includes(normalizedPath(file.relativePath)))
+  matchBy((file, paths) => paths.some(path => path.split('/').at(-1)?.toLowerCase() === file.filename.toLowerCase()))
+  if (staticPreviews.length === 1 && soleHtml && files.has(soleHtml.id) && !matches.has(staticPreviews[0].id)) {
+    matches.set(staticPreviews[0].id, soleHtml)
+  }
+  return matches
+}
+
+function FinalRunOutputs({outputs, previews, deliveredFiles, handlers}: {
+  outputs: TimelineItem[]; previews: PreviewItem[]; deliveredFiles: FileView[]; handlers: TimelineHandlers
+}) {
+  const matched = matchHtmlArtifacts(previews, deliveredFiles)
+  const mergedIds = new Set([...matched.values()].map(file => file.id))
+  return <div className="space-y-2.5 pt-0.5">
+    {outputs.map(output => {
+      if (output.kind === 'delivery') {
+        const files = output.files.filter(file => !mergedIds.has(file.id))
+        return files.length ? <TimelineItemView key={output.id} item={{...output, files}} handlers={handlers}/> : null
+      }
+      const file = matched.get(output.id)
+      if (output.kind !== 'preview' || !file) return <TimelineItemView key={output.id} item={output} handlers={handlers}/>
+
+      const {previewId} = output
+      const live = handlers.managedPreviews?.get(previewId) ?? null
+      return <UnifiedHtmlArtifactCard key={output.id} file={file} name={output.name}
+        previewKind={output.previewKind} note={output.note} live={live}
+        missing={Boolean(handlers.managedPreviewsLoaded && !live)} restoring={handlers.restoringPreviewId === previewId}
+        menuEntries={handlers.getPreviewMenuEntries?.(previewId, output, file)}
+        onOpenPreview={handlers.onOpenPreview ? () => handlers.onOpenPreview?.(previewId, output) : undefined}
+        onOpenFullscreen={handlers.onOpenPreviewFullscreen ? () => handlers.onOpenPreviewFullscreen?.(previewId, output) : undefined}
+        onDownload={handlers.onDownloadFile ? () => handlers.onDownloadFile?.(file) : undefined}
+        onRestore={handlers.onRestorePreview ? () => handlers.onRestorePreview?.(previewId, output) : undefined}/>
+    })}
+  </div>
+}
 
 /**
- * 已产出最终回复的运行：将其最后一段执行过程中的 delivery/preview 提炼到最终回复下方展示，
- * 让上方的「执行过程」保持连贯一体，不再被中途的预览卡或交付卡劈成多段。
+ * 同一运行的预览和交付在最终回复集中展示。尚未产出最终回复的成果保留在事件发生位置。
  */
 function separateFinalRunOutputs(items: TimelineItem[]): {
   timeline: TimelineItem[]
@@ -143,38 +193,17 @@ function separateFinalRunOutputs(items: TimelineItem[]): {
   if (finalIndexByRun.size === 0) {
     return {timeline: items, outputsByFinalId: new Map()}
   }
-  const hoistedIndices = new Set<number>()
   const outputsByFinalId = new Map<string, TimelineItem[]>()
-  for (const [runId, {index: finalIdx, id: finalId}] of finalIndexByRun) {
-    let start = 0
-    for (let i = finalIdx - 1; i >= 0; i--) {
-      const cur = items[i]
-      if (cur.runId && cur.runId !== runId) {
-        start = i + 1
-        break
-      }
-      if (cur.runId === runId && INTERACTIVE_BOUNDARIES.has(cur.kind)) {
-        start = i + 1
-        break
-      }
-    }
-    const collected: TimelineItem[] = []
-    for (let i = start; i < finalIdx; i++) {
-      const cur = items[i]
-      if (cur.runId === runId && (cur.kind === 'delivery' || cur.kind === 'preview')) {
-        hoistedIndices.add(i)
-        collected.push(cur)
-      }
-    }
-    if (collected.length > 0) outputsByFinalId.set(finalId, collected)
-  }
-  if (hoistedIndices.size === 0) {
-    return {timeline: items, outputsByFinalId}
-  }
-  return {
-    timeline: items.filter((_, index) => !hoistedIndices.has(index)),
-    outputsByFinalId,
-  }
+  const timeline = items.filter((item, index) => {
+    if (!item.runId || (item.kind !== 'delivery' && item.kind !== 'preview')) return true
+    const final = finalIndexByRun.get(item.runId)
+    if (!final || index >= final.index) return true
+    const collected = outputsByFinalId.get(final.id)
+    if (collected) collected.push(item)
+    else outputsByFinalId.set(final.id, [item])
+    return false
+  })
+  return {timeline, outputsByFinalId}
 }
 
 /** 按条目类型分派到对应组件；会话页与组件状态目录共用 */
@@ -184,9 +213,8 @@ export function TimelineItemView({
   metrics,
   runActions,
   runTopSummary,
-  attachedOutputs,
+  attachedOutputs = [],
   run,
-  showTurnReasoning = false,
 }: {
   item: TimelineItem
   handlers?: TimelineHandlers
@@ -195,21 +223,22 @@ export function TimelineItemView({
   runTopSummary?: ReactNode
   attachedOutputs?: TimelineItem[]
   run?: RunView
-  showTurnReasoning?: boolean
 }) {
   const streaming = handlers.streamingItemId === item.id
+  const links = workspaceFileLinks(handlers)
   switch (item.kind) {
     case 'user': {
       const entries: MenuEntry[] = [
         ...(item.text ? [menuItem('复制', Copy, () => copyText(item.text))] : []),
         ...(item.text && handlers.fillDraft ? [menuItem('填回输入框', Pencil, () => handlers.fillDraft?.(item.text))] : []),
       ]
-      return <ContextMenuSurface items={entries}><div className="contents"><UserMessage text={item.text} at={item.at} skillName={item.skill?.id} skillVersion={item.skill?.version} runId={item.runId ?? undefined} workspaceId={handlers.workspaceId} attachments={item.attachments} injected={item.injected} onPreview={handlers.onPreviewFile} onDownload={handlers.onDownloadFile}/></div></ContextMenuSurface>
+      return <ContextMenuSurface items={entries}><div className="contents"><UserMessage text={item.text} at={item.at} skillName={item.skill?.id} skillVersion={item.skill?.version} runId={item.runId ?? undefined} workspaceId={handlers.workspaceId} attachments={item.attachments} injected={item.injected} onPreview={handlers.onPreviewFile}/></div></ContextMenuSurface>
     }
     case 'narration':
-      return <ReplyMenu text={item.text} quote={handlers.quoteText}><NarrationBlock text={item.text} streaming={streaming} deliveredFiles={item.deliveredFiles} onDownloadFile={handlers.onDownloadFile}/></ReplyMenu>
+      return <ReplyMenu text={item.text} quote={handlers.quoteText}><NarrationBlock text={item.text} streaming={streaming} deliveredFiles={item.deliveredFiles} onDownloadFile={handlers.onDownloadFile} {...links}/></ReplyMenu>
     case 'tools':
-      return <ToolGroup calls={item.calls} selectedCallId={handlers.selectedCallId} onOpen={handlers.onOpenCall}/>
+      return <ExecutionGroupView rows={[{type: 'item', item}]} run={run} handlers={handlers}
+        settled={!item.calls.some(call => call.status === 'running')}/>
     case 'ask':
       return <AskCard question={item.question} answered={item.answered}/>
     case 'approval': {
@@ -248,6 +277,7 @@ export function TimelineItemView({
           live={live}
           missing={missing}
           restoring={handlers.restoringPreviewId === item.previewId}
+          menuEntries={handlers.getPreviewMenuEntries?.(item.previewId, item)}
           onOpen={handlers.onOpenPreview ? () => handlers.onOpenPreview?.(item.previewId, item) : undefined}
           onOpenFullscreen={handlers.onOpenPreviewFullscreen ? () => handlers.onOpenPreviewFullscreen?.(item.previewId, item) : undefined}
           onRestore={handlers.onRestorePreview ? () => handlers.onRestorePreview?.(item.previewId, item) : undefined}
@@ -264,7 +294,7 @@ export function TimelineItemView({
         />
       )
     case 'attempt': {
-      const hasPartial = item.reason === 'cancelled' && Boolean(item.partialText || item.partialReasoning)
+      const hasPartial = Boolean(item.partialText || item.partialReasoning)
       if (!hasPartial) {
         return <AttemptNotice attempt={item.attempt} reason={item.reason} retried={item.retried} chars={item.chars}/>
       }
@@ -274,7 +304,7 @@ export function TimelineItemView({
           {item.partialText && (
             <ReplyMenu text={item.partialText} quote={handlers.quoteText}>
               <div className="opacity-75">
-                <FinalReply text={item.partialText}/>
+                <FinalReply text={item.partialText} {...links}/>
               </div>
             </ReplyMenu>
           )}
@@ -285,57 +315,42 @@ export function TimelineItemView({
     case 'protection':
       return <ProtectionNotice message={item.message} state={item.state}/>
     case 'final': {
-      const finalTurn = showTurnReasoning && run?.turns.length ? run.turns[run.turns.length - 1] : undefined
       const timeText = !streaming ? formatMessageTime(item.at) : ''
       const fullTime = formatFullDateTime(item.at)
-      const outputsNote = !streaming && attachedOutputs?.length ? formatOutputsSummary(attachedOutputs) : null
-      const replyMeta = !streaming && (timeText || item.text) ? (
-        <span className="inline-flex items-center gap-1.5 opacity-0 transition-opacity duration-(--motion-fast) group-hover/final:opacity-100 group-focus-within/final:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
-          {item.text && <CopyIconButton text={item.text} label="复制回复"/>}
-          {timeText && (
-            <time className="text-xs font-[400] text-faint tabular-nums" dateTime={item.at ? new Date(item.at).toISOString() : undefined} title={fullTime}>
-              {timeText}
-            </time>
-          )}
-        </span>
-      ) : null
+      const deliveredFiles = [...new Map(attachedOutputs.flatMap(output =>
+        output.kind === 'delivery' ? output.files.map(file => [file.id, file] as const) : [])).values()]
+      const previews = attachedOutputs.filter(output => output.kind === 'preview')
+      const copyAction = !streaming && item.text ? <CopyIconButton text={item.text} label="复制回复"/> : null
+      const timeNode = timeText && (
+        <time className="text-[11.5px] font-[400] text-faint tabular-nums" dateTime={item.at ? new Date(item.at).toISOString() : undefined} title={fullTime}>
+          {timeText}
+        </time>
+      )
       const hasRunRefs = Boolean(handlers.showRunReferences && item.runId && !streaming)
+      const isHighlighted = Boolean(item.runId && handlers.highlightedRunId === item.runId)
       return (
         <ReplyMenu text={item.text} quote={handlers.quoteText}>
-          <div className="group/final min-w-0 space-y-2.5">
+          <div className={cn('min-w-0 space-y-2.5 rounded-xl transition-colors', isHighlighted && 'citation-pulse-highlight px-2 -mx-2 py-1')}>
             <span id={item.runId ? `reply-${item.runId}` : undefined} className="block scroll-mt-3"/>
-            {finalTurn && (
-              <ReasoningDisclosure
-                content={finalTurn.reasoningContent}
-                reasoningTokens={finalTurn.usage?.reasoning}
-                modelMs={finalTurn.modelMs}
-              />
-            )}
-            {(runTopSummary || outputsNote) && (
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs font-[400] text-faint">
-                {runTopSummary}
-                {outputsNote && <span className="min-w-0 truncate py-0.5 text-faint">{outputsNote}</span>}
-              </div>
+            {!streaming && runTopSummary && (
+              <RunResultTags topSummary={runTopSummary}/>
             )}
             <DocumentCitedReply text={item.text} summary={item.summary} streaming={streaming} deliveredFiles={item.deliveredFiles}
               onDownloadFile={handlers.onDownloadFile} runId={item.runId} workspaceId={handlers.workspaceId}
-              onOpen={handlers.onOpenSource} onQuote={handlers.onQuoteSource} sourceRefresh={handlers.sourceRefresh}/>
-            {attachedOutputs && attachedOutputs.length > 0 && (
-              <div className="space-y-2.5 pt-0.5">
-                {attachedOutputs.map(output => (
-                  <TimelineItemView key={output.id} item={output} handlers={handlers} run={run}/>
-                ))}
-              </div>
+              onOpen={handlers.onOpenSource} onQuote={handlers.onQuoteSource} sourceRefresh={handlers.sourceRefresh} {...links}/>
+            {attachedOutputs.length > 0 && (
+              <FinalRunOutputs outputs={attachedOutputs} previews={previews} deliveredFiles={deliveredFiles} handlers={handlers}/>
             )}
             {hasRunRefs ? (
               <RunReferences runId={item.runId!} replyText={item.text} hideWhenEmpty
                 workspaceId={handlers.workspaceId} onOpenSource={handlers.onOpenSource} sourceRefresh={handlers.sourceRefresh}
                 onToggle={handlers.onToggleReferences}
                 memoryNotice={handlers.renderMemoryNotice?.(item.runId!)}
-                actions={<>{replyMeta}{runActions}</>} metrics={metrics}/>
-            ) : (replyMeta || runActions || metrics) ? (
+                actions={copyAction} trailingActions={<>{timeNode}{runActions}</>} metrics={metrics}/>
+            ) : (copyAction || timeNode || runActions || metrics) ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 pt-0.5">
-                {replyMeta}
+                {copyAction}
+                {timeNode}
                 {runActions}
                 {metrics && <div className="ml-auto min-w-0">{metrics}</div>}
               </div>
@@ -364,177 +379,315 @@ export function TimelineItemView({
   }
 }
 
-function ProcessBlockView({
-  block,
-  settled,
-  streaming,
-  handlers,
-  liveCost,
-  run,
-  insideFold = false,
-  liveReasoning,
-}: {
-  block: ProcessBlock
+function DeveloperThinkingRow({turn}: {turn: TurnView}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const content = turn.reasoningContent?.trim()
+  if (!content) return null
+  const hasDuration = turn.modelMs != null && turn.modelMs >= 500
+  const hasTokens = (turn.usage?.reasoning ?? 0) > 0
+  return <div className="min-w-0">
+    <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
+      className="ui-collapsible-trigger flex min-h-8 w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors duration-(--motion-fast) hover:bg-muted/55 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+      <ChevronRight className="ui-collapsible-chevron-side size-3 shrink-0 text-faint" aria-hidden/>
+      <span className="inline-flex h-4.5 items-center rounded bg-muted px-1.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+        Turn {turn.index}
+      </span>
+      <span className="text-[11.5px] font-medium text-muted-foreground">思考</span>
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-faint tabular-nums">
+        {hasDuration && <span>{formatDuration(turn.modelMs!)}</span>}
+        {hasDuration && hasTokens && <span aria-hidden>·</span>}
+        {hasTokens && <span>{formatTokens(turn.usage?.reasoning)} tok</span>}
+      </span>
+    </button>
+    <div id={id} hidden={!open} className="max-h-56 overflow-y-auto border-t border-border/45 bg-background/75 px-3 py-2 font-sans text-[12px] leading-[1.68] text-muted-foreground whitespace-pre-wrap wrap-anywhere">
+      {content}
+    </div>
+  </div>
+}
+
+function DeveloperToolRow({call, handlers}: {call: ToolCallView; handlers?: TimelineHandlers}) {
+  const status = TOOL_STATUS[call.status]
+  const StatusIcon = status.icon
+  const selected = handlers?.selectedCallId === call.callId
+  const duration = call.durationMs != null ? formatDuration(call.durationMs) : ''
+  const target = formatDevToolTarget(call.target, handlers?.workspaceRootPath)
+  const error = ['failed', 'denied', 'cancelled'].includes(call.status) ? call.result?.error : undefined
+  return <div className="min-w-0">
+    <button
+      type="button"
+      onClick={() => handlers?.onOpenCall?.(call.callId)}
+      className={cn(
+        'group/devtool flex min-h-8 w-full items-center gap-2 px-2.5 py-1.5 text-left font-mono text-[11.5px] outline-none transition-colors duration-(--motion-fast) hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        selected && 'bg-signal-soft/55 text-foreground shadow-[inset_2px_0_0_var(--signal)]',
+      )}
+    >
+      <StatusIcon className={cn('size-3 shrink-0', TONE_TEXT[status.tone])} strokeWidth={2.4} aria-hidden/>
+      <span className="shrink-0 font-medium text-foreground/90">{call.name}</span>
+      {target ? (
+        <span className="min-w-0 flex-1 truncate text-muted-foreground/90" title={call.argSummary || call.target}>{target}</span>
+      ) : (
+        <span className="flex-1"/>
+      )}
+      {call.result?.truncated && <span className="shrink-0 rounded bg-state-waiting-soft px-1 text-[10px] font-sans text-state-waiting">截断</span>}
+      {duration && <span className={cn('shrink-0 tabular-nums text-[11px]', call.status === 'running' ? 'text-state-running' : 'text-faint')}>{duration}</span>}
+      <ArrowUpRight className="size-3 shrink-0 text-faint opacity-45 transition-opacity group-hover/devtool:opacity-100" aria-hidden/>
+    </button>
+    {error && <div className="border-t border-state-failed/15 bg-state-failed-soft/35 px-7 py-1 text-[11px] font-sans text-state-failed truncate" title={error}>{error}</div>}
+  </div>
+}
+
+const MILESTONE_STATUS = {
+  succeeded: {icon: Check, tone: 'success', label: '已成功'},
+  failed: {icon: X, tone: 'failed', label: '未成功'},
+  stopped: {icon: X, tone: 'stopped', label: '未完成'},
+  running: {icon: Loader2, tone: 'running', label: '进行中'},
+} as const
+
+function NormalMilestone({milestone, handlers}: {
+  milestone: ReturnType<typeof buildNormalMilestones>[number]; handlers?: TimelineHandlers
+}) {
+  const {icon: StatusIcon, tone, label} = MILESTONE_STATUS[milestone.status]
+  const callId = milestone.inspectCallId
+  const rowClass = 'inline-flex items-center gap-2 py-0.5 text-[12.5px] leading-5 text-muted-foreground'
+  const contents = <>
+    <StatusIcon aria-hidden className={cn('size-3 shrink-0', TONE_TEXT[tone], tone === 'running' && 'motion-safe:animate-spin')}/>
+    <span className="sr-only">{label}：</span>
+    <span>{milestone.label}</span>
+  </>
+  return <div className="min-w-0">
+    {callId && handlers?.onOpenCall ? (
+      <button type="button" onClick={() => handlers.onOpenCall?.(callId)}
+        className={cn(rowClass, 'group/mile w-fit max-w-full rounded-sm pr-1 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring')}>
+        {contents}
+        <ChevronRight className="size-3 shrink-0 text-faint opacity-0 transition-opacity group-hover/mile:opacity-100" aria-hidden/>
+      </button>
+    ) : <div className={rowClass}>{contents}</div>}
+    {milestone.errorNote && <div className="truncate pl-5 text-[11px] text-state-failed" title={milestone.errorNote}>{milestone.errorNote}</div>}
+  </div>
+}
+
+function executionTurnIndex(row: TimelineRow): number | null {
+  return row.type === 'process' ? row.block.turnIndex : row.item.kind === 'tools' ? row.item.turnIndex : null
+}
+
+function ExecutionGroupView({rows, settled, revealSettled, handlers, liveCost, liveVerb, run, liveReasoning}: {
+  rows: readonly TimelineRow[]
   settled: boolean
-  streaming: boolean
+  revealSettled?: boolean
   handlers?: TimelineHandlers
   liveCost?: CostAmounts
+  liveVerb?: string
   run?: RunView
-  insideFold?: boolean
   liveReasoning?: ReactNode
 }) {
   const {visibility} = useDeveloperMode()
+  const developer = visibility.toolDetails
+  const panelId = useId()
   const [override, setOverride] = useState<boolean | null>(null)
-  const open = insideFold ? (override ?? true) : processBlockOpen(settled, override, streaming)
+  const items = rows.flatMap(row => row.type === 'process' ? row.block.items : [row.item])
+  const streamItem = items.find(item => item.kind === 'narration' && item.id === handlers?.streamingItemId)
+  const soloLiveStream = items.length === 1 && streamItem?.kind === 'narration'
+  const open = processBlockOpen(settled && !revealSettled, override, Boolean(streamItem))
   const [visited, setVisited] = useState(open)
   if (open && !visited) setVisited(true)
 
-  // 当前轮次尚未产生工具调用且正在流式输出：直接以正文样式流式呈现，结束切为 final 时零字号/颜色/容器跳变。
-  const soloLiveStream = block.items.length === 1
-    && block.items[0].kind === 'narration'
-    && block.items[0].id === handlers?.streamingItemId
   if (soloLiveStream) {
-    const streamItem = block.items[0] as Extract<TimelineItem, {kind: 'narration'}>
     return (
       <div className="min-w-0 space-y-2.5">
         {liveReasoning}
         <ReplyMenu text={streamItem.text} quote={handlers?.quoteText}>
-          <FinalReply
-            text={streamItem.text}
-            streaming
-            deliveredFiles={streamItem.deliveredFiles}
-            onDownloadFile={handlers?.onDownloadFile}
-          />
+          <FinalReply text={streamItem.text} streaming deliveredFiles={streamItem.deliveredFiles}
+            onDownloadFile={handlers?.onDownloadFile} {...workspaceFileLinks(handlers)}/>
         </ReplyMenu>
       </div>
     )
   }
 
-  const panelId = `process-${block.id}`
-  const turn = block.turnIndex != null ? run?.turns.find(t => t.index === block.turnIndex) : undefined
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOverride(!open)}
-        className="ui-collapsible-trigger flex min-h-8 w-full items-center gap-2 rounded-md px-1 text-left text-meta font-[400] text-muted-foreground outline-none transition-colors duration-(--motion-fast) hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ChevronRight className="ui-collapsible-chevron-side size-3.5 shrink-0 text-faint" aria-hidden/>
-        <span className="min-w-0 truncate">{processSummary(block, {counts: visibility.toolCounts, narration: !open})}</span>
-        {hasAnyCost(liveCost) && <span className="shrink-0 text-faint tabular-nums" title={`已完成模型请求的估算费用：${formatExactCostAmounts(liveCost)}`}>· ≈{formatCostAmounts(liveCost)}</span>}
-      </button>
-      <div id={panelId} data-state={open ? 'open' : 'closed'} aria-hidden={!open || undefined} inert={!open} className="ui-collapsible-body">
-        <div className="ui-collapsible-clip">
-          {visited && (
-            <div className="mt-2 flex flex-col gap-3">
-              {turn && (
-                <ReasoningDisclosure
-                  content={turn.reasoningContent}
-                  reasoningTokens={turn.usage?.reasoning}
-                  modelMs={turn.modelMs}
-                />
-              )}
-              {block.items.map(item => <TimelineItemView key={item.id} item={item} handlers={handlers} run={run}/>)}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+  const stats = collectExecutionStats(rows, run)
+  const calls = items.flatMap(item => item.kind === 'tools' ? item.calls : [])
+  const visibleCalls = calls.filter(call => !(isInternalToolCall(call) && call.status !== 'failed'))
+  const visibleNonToolItems = items.filter(item =>
+    item.kind !== 'tools' && !(item.kind === 'narration' && visibleCalls.length > 0 && item.id !== handlers?.streamingItemId),
   )
-}
+  const activeCall = visibleCalls.findLast(call => call.status === 'running') ?? calls.findLast(call => call.status === 'running')
+  const verb = liveVerb ?? (activeCall ? '正在' + normalToolVerb(activeCall) : undefined)
+  const turns = new Map(run?.turns.filter(hasTurnThinking).map(turn => [turn.index, turn]))
+  const collectThinking = () => {
+    const picked: TurnView[] = []
+    const seen = new Set<number>()
+    for (const row of rows) {
+      const idx = executionTurnIndex(row)
+      if (idx == null || seen.has(idx)) continue
+      const turn = turns.get(idx)
+      if (turn) { seen.add(idx); picked.push(turn) }
+    }
+    if (!picked.length) return null
+    const texts = picked.map(t => t.reasoningContent?.trim()).filter((t): t is string => Boolean(t))
+    const totalMs = picked.reduce((sum, t) => sum + (t.modelMs ?? 0), 0)
+    const totalTokens = picked.reduce((sum, t) => sum + (t.usage?.reasoning ?? 0), 0)
+    return {
+      content: texts.join('\n\n') || null,
+      modelMs: totalMs > 0 ? totalMs : null,
+      tokens: totalTokens > 0 ? totalTokens : null,
+    }
+  }
 
-function RowView({
-  row,
-  items,
-  handlers,
-  liveCost,
-  run,
-  showFinalReasoning,
-  insideFold = false,
-  liveReasoning,
-  runTopSummary,
-  attachedOutputs,
-}: {
-  row: TimelineRow
-  items: TimelineItem[]
-  handlers?: TimelineHandlers
-  liveCost?: CostAmounts
-  run?: RunView
-  showFinalReasoning?: boolean
-  insideFold?: boolean
-  liveReasoning?: ReactNode
-  runTopSummary?: ReactNode
-  attachedOutputs?: TimelineItem[]
-}) {
-  if (row.type === 'item') {
+  // 纯思考回合（无可见工具/旁白）严格单层呈现：一次点击直达思考正文，绝不再包一层折叠。
+  if (settled && visibleCalls.length === 0 && visibleNonToolItems.length === 0 && !liveReasoning) {
+    const pureThinking = collectThinking()
+    if (!pureThinking?.content) return null
     return (
-      <TimelineItemView
-        item={row.item}
-        handlers={handlers}
-        run={run}
-        showTurnReasoning={showFinalReasoning}
-        runTopSummary={runTopSummary}
-        attachedOutputs={attachedOutputs}
+      <ReasoningDisclosure
+        label="已思考"
+        content={pureThinking.content}
+        reasoningTokens={pureThinking.tokens}
+        modelMs={pureThinking.modelMs}
       />
     )
   }
-  return (
-    <ProcessBlockView
-      block={row.block}
-      settled={processSettled(items, row.block)}
-      streaming={row.block.items.some(item => item.id === handlers?.streamingItemId)}
-      handlers={handlers}
-      liveCost={liveCost}
-      run={run}
-      insideFold={insideFold}
-      liveReasoning={liveReasoning}
-    />
-  )
-}
 
-function RunFoldView({fold, items, handlers, runsById}: {fold: RunFold; items: TimelineItem[]; handlers?: TimelineHandlers; runsById: ReadonlyMap<string, RunView>}) {
-  const {visibility} = useDeveloperMode()
-  const [open, setOpen] = useState(false)
-  const [visited, setVisited] = useState(false)
-  const panelId = fold.id
+  const milestonesList = developer ? [] : buildNormalMilestones(rows)
+  const milestones = developer || !visited ? null : new Map(milestonesList.map(milestone => [milestone.id, milestone]))
+  const mergedNormalThinking = !developer && visited ? collectThinking() : null
+  const seenDevTurns = new Set<number>()
+  const visibleStats = visibleCalls.length !== stats.toolCount
+    ? {...stats, toolCount: visibleCalls.length}
+    : stats
+
   return (
     <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => {
-          if (!visited) setVisited(true)
-          setOpen(prev => !prev)
-        }}
-        className="ui-collapsible-trigger flex min-h-8 w-full items-center gap-2 rounded-md px-1 text-left text-meta font-[400] text-muted-foreground outline-none transition-colors duration-(--motion-fast) hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
-      >
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOverride(!open)}
+        className="ui-collapsible-trigger inline-flex min-h-7 w-fit max-w-full items-center gap-2 rounded-md px-1.5 text-left text-meta font-[400] text-muted-foreground outline-none transition-colors duration-(--motion-fast) hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRight className="ui-collapsible-chevron-side size-3.5 shrink-0 text-faint" aria-hidden/>
-        <span className="min-w-0 truncate">{foldSummary(fold, visibility.toolCounts)}</span>
+        {!settled && <span className="size-1.5 shrink-0 rounded-full bg-state-running" aria-hidden/>}
+        <span className={cn('min-w-0 truncate', !settled && 'text-shimmer', developer && 'font-mono text-[12px] tabular-nums')}>
+          {formatExecutionHeader(visibleStats, {developer, liveVerb: verb, settled, milestoneCount: developer ? undefined : milestonesList.length})}
+        </span>
+        {!settled && hasAnyCost(liveCost) && <span className="shrink-0 text-faint tabular-nums" title={'已完成模型请求的估算费用：' + formatExactCostAmounts(liveCost)}>· ≈{formatCostAmounts(liveCost)}</span>}
       </button>
       <div id={panelId} data-state={open ? 'open' : 'closed'} aria-hidden={!open || undefined} inert={!open} className="ui-collapsible-body">
         <div className="ui-collapsible-clip">
-          {visited && (
-            <ol className="mt-2 ml-[11px] flex flex-col gap-3 border-l border-border/70 pl-3">
-              {fold.rows.map(row => {
-                const rId = row.type === 'process' ? row.block.runId : row.item.runId
-                return (
-                  <li key={row.type === 'process' ? row.block.id : row.item.id}>
-                    <RowView row={row} items={items} handlers={handlers} run={rId ? runsById.get(rId) : undefined} insideFold/>
-                  </li>
-                )
+          {visited && (developer ? (
+            <div className="mt-1.5 overflow-hidden rounded-lg border border-border/75 bg-muted/20 divide-y divide-border/45">
+              {liveReasoning && <div className="px-2.5 py-1.5">{liveReasoning}</div>}
+              {rows.map(row => {
+                if (row.type === 'item' && row.item.kind !== 'tools') {
+                  return <div key={row.item.id} className="px-2.5 py-1.5"><TimelineItemView item={row.item} handlers={handlers}/></div>
+                }
+                const turnIndex = executionTurnIndex(row)
+                const turn = turnIndex == null || seenDevTurns.has(turnIndex) ? undefined : turns.get(turnIndex)
+                if (turn) seenDevTurns.add(turn.index)
+                const blockItems = row.type === 'process' ? row.block.items : [row.item]
+                return <Fragment key={row.type === 'process' ? row.block.id : row.item.id}>
+                  {turn && <DeveloperThinkingRow turn={turn}/>}
+                  {blockItems.map(item => {
+                    if (item.kind !== 'tools') {
+                      if (item.kind === 'narration' && visibleCalls.length > 0 && item.id !== handlers?.streamingItemId) return null
+                      return <div key={item.id} className="px-2.5 py-1.5"><TimelineItemView item={item} handlers={handlers}/></div>
+                    }
+                    return item.calls.map(call => isInternalToolCall(call) && call.status !== 'failed'
+                      ? null
+                      : <DeveloperToolRow key={call.callId} call={call} handlers={handlers}/>)
+                  })}
+                </Fragment>
               })}
-            </ol>
-          )}
+            </div>
+          ) : (
+            <div className="mt-1.5 ml-[7px] flex flex-col gap-1 border-l border-border/65 pl-3.5">
+              {mergedNormalThinking?.content && (
+                <ReasoningDisclosure
+                  content={mergedNormalThinking.content}
+                  reasoningTokens={mergedNormalThinking.tokens}
+                  modelMs={mergedNormalThinking.modelMs}
+                />
+              )}
+              {liveReasoning}
+              {rows.map(row => {
+                if (row.type === 'item' && row.item.kind !== 'tools') {
+                  if (row.item.kind === 'attempt' && row.item.reason === 'cancelled') {
+                    return <p key={row.item.id} role="note" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Square className="size-3 shrink-0" aria-hidden/>模型请求已停止
+                    </p>
+                  }
+                  return <TimelineItemView key={row.item.id} item={row.item} handlers={handlers}/>
+                }
+                const blockItems = row.type === 'process' ? row.block.items : [row.item]
+                return <Fragment key={row.type === 'process' ? row.block.id : row.item.id}>
+                  {blockItems.map(item => {
+                    if (item.kind !== 'tools') {
+                      // 已有明确里程碑时隐藏过渡性旁白正文，避免与步骤混成一团。
+                      if (item.kind === 'narration' && milestonesList.length > 0 && item.id !== handlers?.streamingItemId) return null
+                      return <TimelineItemView key={item.id} item={item} handlers={handlers}/>
+                    }
+                    return item.calls.map(call => {
+                      const milestone = milestones?.get(call.callId)
+                      return milestone ? <NormalMilestone key={milestone.id} milestone={milestone} handlers={handlers}/> : null
+                    })
+                  })}
+                </Fragment>
+              })}
+            </div>
+          ))}
         </div>
       </div>
     </div>
   )
 }
 
-/** 时间线：同一轮的旁白和工具组收成过程块，运行中逐轮展开；运行结束后按连续过程段默认收起，保留提问、用户补充与交付的先后顺序，最终回复始终可见 */
+type ExecutionRow = Extract<TimelineRow, {type: 'item'}> | {
+  type: 'execution'; id: string; runId: string | null; rows: TimelineRow[]; soloStream: boolean
+}
+
+function executionRows(items: TimelineItem[], runs: RunView[], streamingItemId?: string | null): ExecutionRow[] {
+  const grouped = groupProcessBlocks(items)
+  const represented = new Map<string, Set<number>>()
+  for (const row of grouped) {
+    if (row.type !== 'process' || !row.block.runId || row.block.turnIndex == null) continue
+    const {runId, turnIndex} = row.block
+    const indices = represented.get(runId) ?? new Set()
+    indices.add(turnIndex)
+    represented.set(runId, indices)
+  }
+  const thinkingByRun = new Map(runs.map(run => [run.id, run.turns.filter(turn =>
+    hasTurnThinking(turn) && !represented.get(run.id)?.has(turn.index))]))
+  const result: ExecutionRow[] = []
+  const append = (row: TimelineRow, soloStream = false) => {
+    const runId = row.type === 'process' ? row.block.runId : row.item.runId
+    const previous = result.at(-1)
+    if (!soloStream && previous?.type === 'execution' && !previous.soloStream && previous.runId === runId) {
+      previous.rows.push(row)
+    } else {
+      const firstId = row.type === 'process' ? row.block.id : row.item.id
+      result.push({type: 'execution', id: firstId, runId, rows: [row], soloStream})
+    }
+  }
+  for (const row of grouped) {
+    const runId = row.type === 'process' ? row.block.runId : row.item.runId
+    const pendingThinking = runId ? thinkingByRun.get(runId) : undefined
+    if (runId && pendingThinking?.length) {
+      const nextTurn = row.type === 'process' ? row.block.turnIndex
+        : row.item.kind === 'final' || row.item.kind === 'run_end' ? Infinity : null
+      if (nextTurn != null) {
+        while (pendingThinking.length && pendingThinking[0].index < nextTurn) {
+          const {index} = pendingThinking.shift()!
+          append({type: 'process', block: {id: 'thinking:' + runId + ':' + index, runId, turnIndex: index, items: []}})
+        }
+      }
+    }
+    if (row.type === 'process') {
+      const [first] = row.block.items
+      append(row, row.block.items.length === 1 && first.kind === 'narration' && first.id === streamingItemId)
+    } else if (runId && (row.item.kind === 'compaction' || (row.item.kind === 'attempt' && !row.item.partialText && !row.item.partialReasoning))) {
+      append(row)
+    } else {
+      result.push(row)
+    }
+  }
+  return result
+}
+
+/** 连续执行记录共享同一条轨，交互条目、增量正文和最终回复各有独立位置。 */
 export function Timeline({items, runs = [], streaming, liveProgress, activeStatus, handlers, className, showCost, sessionCost}: {
   items: TimelineItem[]
   runs?: RunView[]
@@ -548,10 +701,12 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
 }) {
   const [liveReasoningOverrides, setLiveReasoningOverrides] = useState<Record<string, boolean>>({})
   const {timeline: displayItems, outputsByFinalId} = separateFinalRunOutputs(items)
-  const rows = foldSettledRuns(groupProcessBlocks(displayItems))
+  const rows = executionRows(displayItems, runs, handlers?.streamingItemId)
+  const legacyFinal = rows.findLastIndex(row => row.type === 'item' && row.item.kind === 'final' && !row.item.runId)
+  const latestRunId = items.findLast(item => item.runId)?.runId
   const positions = new Map<string, {last: number; final?: number; end?: number}>()
   rows.forEach((row, index) => {
-    const runId = row.type === 'fold' ? row.fold.runId : row.type === 'process' ? row.block.runId : row.item.runId
+    const runId = row.type === 'execution' ? row.runId : row.item.runId
     if (!runId) return
     const position = positions.get(runId) ?? {last: index}
     position.last = index
@@ -589,20 +744,6 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
     </li>
   )
   const runsById = new Map(runs.map(r => [r.id, r]))
-  const processTurnKeys = new Set<string>()
-  const collectProcessTurns = (row: FoldedRow) => {
-    if (row.type === 'process' && row.block.runId && row.block.turnIndex != null) {
-      processTurnKeys.add(`${row.block.runId}:${row.block.turnIndex}`)
-    } else if (row.type === 'fold') {
-      row.fold.rows.forEach(collectProcessTurns)
-    }
-  }
-  rows.forEach(collectProcessTurns)
-  const shouldShowFinalReasoning = (rowRun: RunView | undefined, runId: string | null | undefined) => {
-    if (!runId || !rowRun?.turns.length) return false
-    const lastTurn = rowRun.turns[rowRun.turns.length - 1]
-    return !processTurnKeys.has(`${runId}:${lastTurn.index}`)
-  }
 
   // 实时思考区：有思考正文时固定渲染在当前回复上方，进入正文流式后原地过渡为已思考（不闪断消失）。
   const liveReasoningText = liveProgress?.reasoningText.trim() ?? ''
@@ -632,7 +773,7 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
     <ol className={className ?? 'flex min-w-0 flex-col gap-3.5'}>
       {rows.flatMap((row, index) => {
         const run = anchors.get(index)
-        const itemRunId = row.type === 'item' ? row.item.runId : row.type === 'process' ? row.block.runId : row.fold.runId
+        const itemRunId = row.type === 'item' ? row.item.runId : row.runId
         const itemRun = itemRunId ? runsById.get(itemRunId) : run
         const isCompletedFinal = run?.status === 'completed'
           && row.type === 'item'
@@ -647,7 +788,6 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
                 item={row.item}
                 handlers={handlers}
                 run={itemRun}
-                showTurnReasoning={shouldShowFinalReasoning(itemRun, row.item.runId)}
                 runTopSummary={topSummary}
                 attachedOutputs={outputsByFinalId.get(row.item.id)}
                 runActions={topSummary ? undefined : handlers?.renderRunActions?.(run.id)}
@@ -657,6 +797,7 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
                     streaming={streaming}
                     showCost={showCost}
                     sessionCost={sessionCost}
+                    className="final-reply-metrics"
                     onOpenDetails={handlers?.onOpenRunDetails}
                   />
                 }
@@ -667,8 +808,8 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
         const attachLiveReasoning = Boolean(
           liveReasoningNode
           && streamMatchesLiveReasoning
-          && row.type === 'process'
-          && row.block.items.some(item => item.id === handlers?.streamingItemId),
+          && row.type === 'execution'
+          && row.rows.some(part => part.type === 'process' && part.block.items.some(item => item.id === handlers?.streamingItemId)),
         )
         const standaloneLiveReasoning = Boolean(
           liveReasoningNode
@@ -677,20 +818,27 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
           && run.id === liveProgress?.runId
           && (run.status === 'running' || run.status === 'waiting'),
         )
-        const content = row.type === 'fold' ? (
-          <li key={row.fold.id}><RunFoldView fold={row.fold} items={displayItems} handlers={handlers} runsById={runsById}/></li>
+        const position = itemRunId ? positions.get(itemRunId) : undefined
+        const settled = position?.final != null || position?.end != null
+          || (!itemRunId && index < legacyFinal)
+          || Boolean(itemRun && itemRun.status !== 'running' && itemRun.status !== 'waiting')
+        const liveVerb = run?.id === liveProgress?.runId && liveProgress?.phase === 'reasoning' ? '正在思考'
+          : run?.activity.kind === 'model' && liveProgress?.phase !== 'tool_call' && !streaming?.text ? '正在思考' : undefined
+        const content = row.type === 'execution' ? (
+          <li key={row.id}>
+            <ExecutionGroupView rows={row.rows} settled={settled}
+              revealSettled={itemRunId === latestRunId && position?.final == null}
+              handlers={handlers} run={itemRun} liveCost={liveCost(run)} liveVerb={liveVerb}
+              liveReasoning={attachLiveReasoning ? liveReasoningNode : undefined}/>
+          </li>
         ) : (
-          <li key={row.type === 'process' ? row.block.id : row.item.id}>
-            <RowView
-              row={row}
-              items={displayItems}
+          <li key={row.item.id}>
+            <TimelineItemView
+              item={row.item}
               handlers={handlers}
-              liveCost={liveCost(run)}
               run={itemRun}
-              showFinalReasoning={row.type === 'item' && row.item.kind === 'final' ? shouldShowFinalReasoning(itemRun, row.item.runId) : false}
-              liveReasoning={attachLiveReasoning ? liveReasoningNode : undefined}
-              runTopSummary={row.type === 'item' && row.item.kind === 'final' && row.item.runId ? handlers?.renderRunTopSummary?.(row.item.runId) : undefined}
-              attachedOutputs={row.type === 'item' && row.item.kind === 'final' ? outputsByFinalId.get(row.item.id) : undefined}
+              runTopSummary={row.item.kind === 'final' && row.item.runId ? handlers?.renderRunTopSummary?.(row.item.runId) : undefined}
+              attachedOutputs={row.item.kind === 'final' ? outputsByFinalId.get(row.item.id) : undefined}
             />
           </li>
         )
@@ -699,7 +847,7 @@ export function Timeline({items, runs = [], streaming, liveProgress, activeStatu
           result.push(<li key={`live-reasoning-row:${liveReasoningKey}`}>{liveReasoningNode}</li>)
         }
         if (run) {
-          result.push(metrics(run, row.type === 'process'))
+          result.push(metrics(run, row.type === 'execution' && !row.soloStream))
         }
         return result
       })}

@@ -191,10 +191,18 @@ async function checkWebPreviewAndBridge() {
 
   // 桌面 / 手机视口切换
   const mobileBtn = $('[aria-label="手机视口"]');
-  assert.equal(mobileBtn.getAttribute('aria-pressed'), 'false');
-  act(() => {mobileBtn.click();});
+  if (mobileBtn) {
+    assert.equal(mobileBtn.getAttribute('aria-pressed'), 'false');
+    act(() => {mobileBtn.click();});
+  } else {
+    const moreBtn = $('[aria-label="更多预览操作"]');
+    assert.ok(moreBtn, '窄视口的视口切换位于更多预览操作菜单');
+    act(() => {moreBtn.click();});
+    const mobileItem = $$('[role="menuitem"]').find(item => item.textContent.includes('切换为手机视口'));
+    assert.ok(mobileItem, '更多菜单提供手机视口切换');
+    act(() => {mobileItem.click();});
+  }
   await flush();
-  assert.equal($('[aria-label="手机视口"]').getAttribute('aria-pressed'), 'true');
   assert.ok($('iframe').className.includes('w-[390px]'));
 
   // postMessage 下载桥安全校验：伪造 origin / 伪造 source / 错 token / 超限全部拒绝；合法消息写入 saveBytes
@@ -232,12 +240,16 @@ async function checkWebPreviewAndBridge() {
     JSON.stringify({data: {kind: 'text', content: '<!doctype html><p>源码内容</p>', revision: 'r1', filename: 'calendar.html', size: 32}}),
     {status: 200, headers: {'content-type': 'application/json'}},
   );
+  $('[aria-label="更多预览操作"]').click();
+  await flush();
   const viewSourceItem = $$('[role="menuitem"]').find(el => el.textContent.includes('查看源码'));
   assert.ok(viewSourceItem, 'HTML 预览菜单包含查看源码');
   act(() => {viewSourceItem.click();});
   await flush();
   assert.ok(!$('iframe'), '查看源码时卸载 iframe');
   assert.ok(document.body.textContent.includes('源码内容'), '显示 HTML 源码文本');
+  $('[aria-label="预览操作"]').click();
+  await flush();
   const runPreviewItem = $$('[role="menuitem"]').find(el => el.textContent.includes('运行预览'));
   assert.ok(runPreviewItem, '源码视图菜单包含运行预览');
   act(() => {runPreviewItem.click();});
@@ -252,6 +264,8 @@ async function checkWebPreviewAndBridge() {
   });
   await flush();
   assert.ok(calls.deleted.some(url => url.includes('tok-2')), '切换来源后清理旧挂载');
+  $('[aria-label="更多预览操作"]').click();
+  await flush();
   const exportZipItem = $$('[role="menuitem"]').find(el => el.textContent.includes('打包导出 ZIP'));
   assert.ok(exportZipItem, '静态目录预览菜单包含打包导出 ZIP');
   act(() => {exportZipItem.click();});
@@ -355,7 +369,8 @@ async function checkDeliveriesR2Tolerance() {
 
   const alert = $('[role="alert"]');
   assert.ok(alert && alert.textContent.includes('后台刷新成果失败：网络超时'), 'R2：后台刷新失败就地提示原因');
-  assert.ok(document.body.textContent.includes('结果报告.html'), 'R2：保留已有成果列表不被清空');
+  assert.ok(document.body.textContent.includes('结果报告') && $('[title="结果报告.html"]'), 'R2：保留已有成果列表不被清空且 HTML 不重复渲染两份');
+  assert.ok(!document.body.textContent.includes('本次交付'), 'HTML 成品已收口至可运行预览，不再重复显示本次交付标题');
   const retryBtn = $$('button').find(b => b.textContent === '重试');
   assert.ok(retryBtn, 'R2：就地提供重试按钮');
   act(() => {retryBtn.click();});

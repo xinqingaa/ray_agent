@@ -113,6 +113,7 @@ type FilePreviewProps = {
   onBack?: () => void
   backLabel?: string
   onDownload?: () => void
+  allowDownload?: boolean
   onClose?: () => void
   canExpand?: boolean
   onReveal?: () => void
@@ -137,7 +138,7 @@ export function FilePreview(props: FilePreviewProps) {
 
 function FilePreviewInner(props: FilePreviewProps) {
   const {
-    source, onBack, backLabel, onDownload, onClose, canExpand = true, onReveal, onOpenAsSite,
+    source, onBack, backLabel, onDownload, onClose, allowDownload = true, canExpand = true, onReveal, onOpenAsSite,
     onPreviewChange, onPreviewDeleted, onAskAgentFix, onRevealManaged,
   } = props
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview')
@@ -156,26 +157,29 @@ function FilePreviewInner(props: FilePreviewProps) {
       />
     )
   }
-  const webSource = source.kind === 'root_dir' || isWebPage(source.filename)
+  // 上传附件的 HTML 在只读文本查看器中预览，静态网页查看器的独立菜单面向可下载的附件。
+  const webSource = source.kind === 'root_dir' || ((source.kind === 'root' || allowDownload) && isWebPage(source.filename))
   if (source.kind === 'root_dir' || (webSource && viewMode === 'preview')) {
     return <WebPreview source={source} onBack={onBack} backLabel={backLabel} onDownload={onDownload} onClose={onClose}
       canExpand={canExpand} onReveal={onReveal} onOpenAsSite={source.kind === 'root' ? onOpenAsSite : undefined}
       onViewSource={source.kind !== 'root_dir' ? () => setViewMode('source') : undefined}/>
   }
   return <FilePreviewContent source={source} onBack={onBack} backLabel={backLabel} onDownload={onDownload} onClose={onClose}
-    canExpand={canExpand} onReveal={onReveal} onOpenWebPreview={webSource ? () => setViewMode('preview') : undefined}/>
+    allowDownload={allowDownload} canExpand={canExpand} onReveal={onReveal} onOpenWebPreview={webSource ? () => setViewMode('preview') : undefined}/>
 }
 
-function FilePreviewContent({source, onBack, backLabel, onDownload, onClose, canExpand = true, onReveal, onOpenWebPreview}: {
+function FilePreviewContent({source, onBack, backLabel, onDownload, onClose, allowDownload, canExpand = true, onReveal, onOpenWebPreview}: {
   source: FilePreviewSource
   onBack?: () => void
   backLabel?: string
   onDownload?: () => void
+  allowDownload: boolean
   onClose?: () => void
   canExpand?: boolean
   onReveal?: () => void
   onOpenWebPreview?: () => void
 }) {
+  const downloadable = allowDownload && canDownload(source)
   const location = source.kind === 'root' ? source.location : undefined
   const expectedRevision = source.kind === 'root' ? source.expectedRevision : undefined
   const firstPage = {sheet:0,row:0,column:0,offset:0,...location}
@@ -237,10 +241,10 @@ function FilePreviewContent({source, onBack, backLabel, onDownload, onClose, can
       <div className="flex flex-wrap items-center justify-center gap-2">
         {preview.reason?.startsWith('预览处理') && <Button variant="outline" size="sm" onClick={refresh}>重试</Button>}
         {reveal && <Button variant="outline" size="sm" onClick={reveal}><Finder/>在 {fileManagerName()} 中显示</Button>}
-        {canDownload(source) && <Button variant="outline" size="sm" onClick={download}><Download/>下载</Button>}
+        {downloadable && <Button variant="outline" size="sm" onClick={download}><Download/>下载</Button>}
       </div></div>
     if(preview.kind==='image' && !preview.thumbnail && !contentUrl)return <p className="p-4 text-xs text-muted-foreground" role="status">正在读取</p>
-    if(preview.kind==='image')return <ImagePreview src={preview.thumbnail || contentUrl!} originalSrc={contentUrl ?? undefined} title={filename} onDownload={canDownload(source) ? download : undefined} mode={full || !canExpand ? 'canvas' : 'thumbnail'} onExpand={() => setExpanded(true)}
+    if(preview.kind==='image')return <ImagePreview src={preview.thumbnail || contentUrl!} originalSrc={contentUrl ?? undefined} title={filename} onDownload={downloadable ? download : undefined} mode={full || !canExpand ? 'canvas' : 'thumbnail'} onExpand={() => setExpanded(true)}
       dimensions={preview.width && preview.height ? `${preview.width} × ${preview.height}` : undefined}/>
     if(preview.kind==='pdf')return <div className="h-full overflow-auto bg-muted p-2.5">
       {preview.thumbnail ? <img alt={`${filename} 第 ${preview.page} 页`} src={preview.thumbnail}
@@ -284,7 +288,7 @@ function FilePreviewContent({source, onBack, backLabel, onDownload, onClose, can
       {isWebPage(source.filename) && <DropdownMenuItem onSelect={() => void openPreviewTab(source).catch(error => toast.error(error instanceof Error ? error.message : '打开失败'))}><ExternalLink/>在系统浏览器中打开</DropdownMenuItem>}
       <DropdownMenuItem disabled={loading} onSelect={refresh}><RefreshCw/>刷新预览</DropdownMenuItem>
       {reveal && <DropdownMenuItem onSelect={reveal}><Finder/>在 {fileManagerName()} 中显示</DropdownMenuItem>}
-      {canDownload(source) && <DropdownMenuItem disabled={errorCode === 'gone'} onSelect={download}><Download/>下载</DropdownMenuItem>}
+      {downloadable && <DropdownMenuItem disabled={errorCode === 'gone'} onSelect={download}><Download/>下载</DropdownMenuItem>}
     </DropdownMenuContent>
   </DropdownMenu>
   const notes = [
@@ -307,7 +311,7 @@ function FilePreviewContent({source, onBack, backLabel, onDownload, onClose, can
       此表包含未保存计算结果的公式（已用等宽灰字标出），请用外部表格软件打开重算后再保存。
     </span>
     {reveal && <Button type="button" variant="outline" size="xs" onClick={reveal}><Finder/>在 {fileManagerName()} 中显示</Button>}
-    {canDownload(source) && <Button type="button" variant="outline" size="xs" onClick={download}><Download/>下载原件</Button>}
+    {downloadable && <Button type="button" variant="outline" size="xs" onClick={download}><Download/>下载原件</Button>}
   </div>
   const reader = (full = false) => <>
     {sheetTabs}

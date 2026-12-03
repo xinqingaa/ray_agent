@@ -106,7 +106,8 @@ async function checkDocMetadata() {
   assert.equal(previewUnavailableReason('.doc'), null);
   assert.equal(categoryForPath('申报材料/立项.doc'), 'documents');
   const badgeRoot = await mountNode(React.createElement(FileTypeBadge, {extension: '.doc', compact: true}));
-  assert.ok(document.body.textContent.includes('DOC'));
+  const badge = $('.file-type-badge[data-file-kind="docx"][data-compact="true"]');
+  assert.ok(badge?.querySelector('svg'), '传统 .doc 渲染紧凑 Word SVG');
   act(() => {badgeRoot.unmount();});
 }
 
@@ -148,6 +149,14 @@ async function checkUnavailableWithFinderAndDownload() {
   assert.ok($$('button').find(b => b.textContent.includes('下载') && b.getAttribute('role') !== 'menuitem'));
   assert.equal($$('button').find(b => b.textContent.includes('在 Finder 中显示')), undefined);
   act(() => {attRoot.unmount();});
+
+  const uploadRoot = await mountNode(React.createElement(FilePreview, {
+    source: {kind: 'attachment', id: 'upload-bin', filename: 'archive.dat', size: 1024},
+    allowDownload: false,
+  }));
+  assert.ok(document.body.textContent.includes('传统 .doc 文件无法解析'));
+  assert.ok($$('button').every(button => !button.textContent.includes('下载')), '上传文件的占位和更多菜单都无下载');
+  act(() => {uploadRoot.unmount();});
 }
 
 async function checkExcelUncachedFormulaPreview() {
@@ -218,6 +227,16 @@ async function checkExcelUncachedFormulaPreview() {
   await act(async () => {attDownload.click(); await flush();});
   assert.deepEqual(calls.downloaded, ['汇总.xlsx']);
   act(() => {attExcel.unmount();});
+
+  const {FilePreviewDialog} = load('src/components/preview/file-preview-dialog.tsx');
+  const uploadExcel = await mountNode(React.createElement(FilePreviewDialog, {
+    file: {id: 'upload-xls', filename: '上传.xlsx', source: 'upload', size: 2048},
+    onClose: () => {},
+    onDownload: () => assert.fail('上传附件不可下载'),
+  }));
+  assert.ok($('[data-uncached-formula-banner="true"]'), '上传全屏保留公式提示');
+  assert.ok($$('button').every(button => !button.textContent.includes('下载')), '上传全屏的公式提示和更多菜单都无下载');
+  act(() => {uploadExcel.unmount();});
 }
 
 async function main() {

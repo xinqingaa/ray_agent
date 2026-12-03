@@ -79,6 +79,7 @@ class MessageEvent(BaseEvent):
     attachments: List[File] = Field(default_factory=list)  # 附件列表信息
     image_mode: Literal['auto', 'files'] = 'auto'
     skill: SkillSelection | None = None
+    preset_id: Optional[str] = None
     knowledge_references: list[KnowledgeReference] = Field(default_factory=list)
     image_inputs: List[dict] = Field(default_factory=list)  # 用户图片的确定性输入规格
     image_input_note: Optional[str] = None  # 自动文件处理的事实说明，只用于模型上下文

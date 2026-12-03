@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import re
+import shlex
 import socket
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,13 +46,13 @@ from app.domain.models.workspace_preview import (
 )
 from app.domain.repositories.uow import IUnitOfWork
 from app.domain.services.file_io import run_file_io
-from app.domain.services.tools.preview import REGISTER_PREVIEW_TOOL
+from app.domain.services.tools.preview import REGISTER_PREVIEW_TOOL, RegisterPreviewResult
 from app.domain.services.workspace_shell_guard import (
     has_project_manifest,
     inspect_external_write_shell,
     inspect_workspace_shell,
 )
-from app.infrastructure.external.execution.env import detect_posix_shell
+from app.infrastructure.external.execution.env import detect_posix_shell, scrub_env
 from app.interfaces.schemas.managed_preview import ManagedPreviewLogsResponse, ManagedPreviewView
 from app.interfaces.schemas.static_preview import StaticPreviewMountRequest
 from core.config import Settings, get_settings
@@ -630,40 +634,50 @@ class PreviewRuntimeService:
                     )
                 self._runtime[preview.id] = running
 
-            executor = await self._executor_provider()
-            executor.register_root(binding.root_id, binding.path)
-            port = allocate_loopback_port()
-            env = self._build_service_env(port, scratch_path)
-            spec = ProcessSpec(
-                shell_command=command,
-                cwd=RootedPath(root_id=preview.root_id, relative_path=preview.relative_path),
-                env=env,
-                owner=ProcessOwner(kind="preview", session_id=preview.session_id, preview_id=preview.id),
-                interactive=False,
-            )
             try:
-                proc_status = await executor.start(spec)
-                running.process_id = proc_status.process_id
-                running.port = port
+                executor = await self._executor_provider()
+                executor.register_root(binding.root_id, binding.path)
+                port = allocate_loopback_port()
+                env = self._build_service_env(port, scratch_path)
+                with tempfile.TemporaryDirectory(prefix="rayagent-preview-") as pid_dir:
+                    # Supervisor 返回的 process_id 是不透明身份，Shell PID 是它为本次启动建立的进程组 ID。
+                    pid_file = Path(pid_dir) / "pid"
+                    spec = ProcessSpec(
+                        shell_command=f"printf '%s\\n' \"$$\" > {shlex.quote(str(pid_file))} || exit 1\n{command}",
+                        cwd=RootedPath(root_id=preview.root_id, relative_path=preview.relative_path),
+                        env=env,
+                        owner=ProcessOwner(kind="preview", session_id=preview.session_id, preview_id=preview.id),
+                        interactive=False,
+                    )
+                    proc_status = await executor.start(spec)
+                    running.process_id = proc_status.process_id
+                    running.port = port
+                    await self._wait_for_health(
+                        executor,
+                        running,
+                        pid_file=pid_file,
+                        health_path=health_path,
+                        timeout_seconds=settings.managed_preview_start_timeout_seconds,
+                        interval_seconds=settings.managed_preview_health_interval_seconds,
+                        log_tail_chars=settings.managed_preview_log_tail_chars,
+                    )
+            except asyncio.CancelledError:
+                running.state = "failed"
+                running.port = None
+                running.error = "预览服务启动已取消"
+                if running.process_id is not None:
+                    try:
+                        running.exit_code = await self._terminate_tree(executor, running.process_id)
+                    except Exception:
+                        logger.exception("回收已取消的预览 %s 失败", preview_id)
+                raise
             except Exception as exc:
                 running.state = "failed"
                 running.port = None
-                running.error = f"启动预览进程失败：{exc}"
-                raise AppException(ErrorCode.UNAVAILABLE, running.error) from exc
-
-            try:
-                await self._wait_for_health(
-                    executor,
-                    running,
-                    health_path=health_path,
-                    timeout_seconds=settings.managed_preview_start_timeout_seconds,
-                    interval_seconds=settings.managed_preview_health_interval_seconds,
-                    log_tail_chars=settings.managed_preview_log_tail_chars,
+                running.error = (
+                    f"启动预览服务失败：{exc}" if running.process_id is None
+                    else str(exc) or "预览服务启动健康检查未通过"
                 )
-            except Exception as exc:
-                running.state = "failed"
-                running.port = None
-                running.error = str(exc) or "预览服务启动健康检查未通过"
                 raise AppException(ErrorCode.UNAVAILABLE, running.error) from exc
 
             running.state = "running"
@@ -706,11 +720,48 @@ class PreviewRuntimeService:
             return ""
         return _clean_logs(output.text, limit_chars).strip()
 
+    @staticmethod
+    def _verify_loopback_listener(pid: int, port: int) -> str | None:
+        try:
+            result = subprocess.run(
+                ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpn"],
+                env=scrub_env(), capture_output=True, text=True, timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+        listener_pid = None
+        for line in result.stdout.splitlines():
+            if line.startswith("p"):
+                listener_pid = int(line[1:]) if line[1:].isdigit() else None
+            elif line.startswith("n"):
+                host, _, found_port = line[1:].rpartition(":")
+                if found_port != str(port):
+                    continue
+                try:
+                    address = ipaddress.ip_address(host.strip("[]"))
+                except ValueError:
+                    if host == "*":
+                        return f"预览服务端口 {port} 监听于非回环地址 {host}"
+                else:
+                    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+                    if not (mapped or address).is_loopback:
+                        return f"预览服务端口 {port} 监听于非回环地址 {host}"
+                if listener_pid is not None:
+                    try:
+                        group = os.getpgid(listener_pid)
+                    except OSError:
+                        continue
+                    if group != pid:
+                        return f"预览服务端口 {port} 的监听进程不属于本次预览"
+        return None
+
     async def _wait_for_health(
         self,
         executor,
         running: RunningPreview,
         *,
+        pid_file: Path,
         health_path: str,
         timeout_seconds: float,
         interval_seconds: float,
@@ -736,6 +787,15 @@ class PreviewRuntimeService:
 
                 try:
                     resp = await client.get(url, timeout=1.0)
+                    try:
+                        pid = int(pid_file.read_text())
+                    except (OSError, ValueError):
+                        listener_error = "无法确认预览服务的启动进程"
+                    else:
+                        listener_error = await asyncio.to_thread(self._verify_loopback_listener, pid, running.port)
+                    if listener_error:
+                        running.exit_code = await self._terminate_tree(executor, running.process_id)
+                        raise RuntimeError(listener_error)
                     if 200 <= resp.status_code < 400:
                         return
                     last_probe_error = f"HTTP {resp.status_code}"
@@ -889,44 +949,63 @@ class PreviewRuntimeService:
         cls,
         tool_events: list[ToolEvent],
         preview_event: PreviewEvent,
+        *,
+        root_path: Optional[str] = None,
     ) -> tuple[Optional[str], Optional[str]]:
-        candidates = [
-            ev for ev in tool_events
-            if ev.function_name == REGISTER_PREVIEW_TOOL and isinstance(ev.function_args, dict)
-        ]
+        exact, fallback = [], []
+        for ev in tool_events:
+            if (
+                ev.function_name != REGISTER_PREVIEW_TOOL
+                or ev.status is not ToolEventStatus.CALLED
+                or ev.denied_by is not None
+                or ev.function_result is None
+                or ev.function_result.success is not True
+                or ev.run_id != preview_event.run_id
+                or ev.function_args.get("kind") != "service"
+            ):
+                continue
+            earlier = ev.seq is not None and preview_event.seq is not None and ev.seq < preview_event.seq
+            if ev.seq is not None and preview_event.seq is not None and not earlier:
+                continue
+            result_id = cls._extract_tool_result_preview_id(ev)
+            if result_id is not None and result_id != preview_event.preview_id:
+                continue
+            receipt = ev.function_result.data
+            if isinstance(receipt, RegisterPreviewResult):
+                receipt = receipt.model_dump()
+            if isinstance(receipt, dict):
+                if isinstance(receipt.get("preview"), dict):
+                    receipt = receipt["preview"]
+                if (
+                    receipt.get("root_id", preview_event.root_id) != preview_event.root_id
+                    or receipt.get("relative_path", preview_event.relative_path) != preview_event.relative_path
+                    or receipt.get("kind", "service") != "service"
+                ):
+                    continue
+            path = ev.function_args.get("path")
+            if not isinstance(path, str) or not path.strip() or "\x00" in path:
+                continue
+            path = os.path.normpath(path.strip())
+            if os.path.isabs(path):
+                if root_path is None:
+                    continue
+                path = os.path.relpath(os.path.realpath(path), os.path.realpath(root_path))
+            if ("" if path == "." else path) != preview_event.relative_path:
+                continue
 
-        def _read_args(ev: ToolEvent) -> tuple[Optional[str], Optional[str]]:
-            raw_cmd = ev.function_args.get("start_command")
-            raw_health = ev.function_args.get("health_path")
-            cmd = raw_cmd.strip() if isinstance(raw_cmd, str) and raw_cmd.strip() else None
-            health = raw_health if isinstance(raw_health, str) and raw_health.strip() else None
-            return cmd, health
+            cmd = ev.function_args.get("start_command")
+            health = ev.function_args.get("health_path")
+            args = (
+                cmd.strip() if isinstance(cmd, str) and cmd.strip() else None,
+                health if isinstance(health, str) and health.strip() else None,
+            )
+            if result_id == preview_event.preview_id:
+                exact.append(args)
+            elif earlier and preview_event.run_id and ev.function_args.get("name") == preview_event.name:
+                fallback.append(args)
 
-        # 1. 优先按工具回执中的 preview_id 精确匹配
-        for ev in reversed(candidates):
-            if ev.status is ToolEventStatus.CALLED and cls._extract_tool_result_preview_id(ev) == preview_event.preview_id:
-                cmd, health = _read_args(ev)
-                if cmd:
-                    return cmd, health
-
-        # 2. 回退到同一次运行、序号在前的 register_preview(kind="service") 调用
-        preview_seq = preview_event.seq
-        earlier = [
-            ev for ev in candidates
-            if (preview_seq is None or ev.seq is None or ev.seq < preview_seq)
-            and ev.function_args.get("kind") == "service"
-        ]
-        for same_run in (True, False):
-            for same_name in (True, False):
-                for ev in reversed(earlier):
-                    if same_run and preview_event.run_id and ev.run_id != preview_event.run_id:
-                        continue
-                    if same_name and ev.function_args.get("name") != preview_event.name:
-                        continue
-                    cmd, health = _read_args(ev)
-                    if cmd:
-                        return cmd, health
-        return None, None
+        matches = exact or fallback
+        return matches[0] if len(matches) == 1 and matches[0][0] else (None, None)
 
     async def restore(self, preview_id: str, *, session_id: str) -> ManagedPreviewView:
         """从会话历史事件还原已移除的项目预览登记（不修改磁盘文件，重新校验路径与启动命令）。"""
@@ -961,7 +1040,8 @@ class PreviewRuntimeService:
                 clean_command = None
                 clean_health = "/"
             else:
-                raw_command, raw_health = self._recover_service_args(tool_events, preview_event)
+                binding = await self._resolve_binding(preview_event.root_id)
+                raw_command, raw_health = self._recover_service_args(tool_events, preview_event, root_path=binding.path)
                 if not raw_command:
                     raise BadRequestError("历史记录缺少启动命令，无法自动还原，请让 Agent 重新登记预览")
                 target_entry = await self._stat(RootedPath(root_id=preview_event.root_id, relative_path=rel_clean))

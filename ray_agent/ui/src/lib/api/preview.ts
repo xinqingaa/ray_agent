@@ -22,6 +22,7 @@ export type ManagedPreviewSource = {
   initial?: ManagedPreview
   fallbackName?: string
   fallbackStatic?: RootSource | RootDirSource
+  initialShowLogs?: boolean
 }
 export type StaticPreviewSource = AttachmentSource | EvalArtifactSource | RootSource | RootDirSource
 export type FilePreviewSource = AttachmentSource | EvalArtifactSource | RootSource

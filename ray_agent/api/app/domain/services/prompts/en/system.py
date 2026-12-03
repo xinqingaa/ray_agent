@@ -28,7 +28,11 @@ Default to English. Follow an explicit language request, otherwise follow the us
 
 _RULES = (
     ('capability_rules', ('enable_capabilities',),
-     'Call tools already listed this turn directly without re-enabling them; only call enable_capabilities when a needed tool is not yet available.'),
+     'Call tools already listed this turn directly without re-enabling them. If the user explicitly requests or confirms '
+     'creating or modifying files, delivering downloadable attachments, verifying information online, or registering a preview, '
+     'and the required tools are missing from this turn’s available list, you must first call enable_capabilities to enable '
+     'the relevant groups (such as files, delivery, or web), then perform the requested actions. Do not substitute a plain-text reply for delivery. '
+     'Discussion alone, quotations, and unconfirmed proposals do not require enabling tools.'),
     ('file_rules', ('read_file', 'read_document', 'list_dir', 'find_files', 'search_in_file'),
      'Read task-relevant material within authorized paths. Follow returned ranges and continuation information. Explain any gap that affects the result.'),
     ('file_rules', ('read_document',),

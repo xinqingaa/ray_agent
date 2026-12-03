@@ -465,7 +465,7 @@ function ManagedWebPreview({
   const [exporting, setExporting] = useState(false)
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
-  const [showLogs, setShowLogs] = useState(false)
+  const [showLogs, setShowLogs] = useState(Boolean(source.initialShowLogs))
   const [logs, setLogs] = useState<{text: string; offset: number; truncated: boolean; error: string | null}>({
     text: '', offset: 0, truncated: false, error: null,
   })

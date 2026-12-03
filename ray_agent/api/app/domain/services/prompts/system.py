@@ -57,7 +57,9 @@ _LANGUAGE = """<language_settings>
 
 _RULES = (
     ('capability_rules', ('enable_capabilities',),
-     '本轮已列出的工具可直接调用，不要重复展开；仅当所需工具不在本轮可用列表中时，才调用 enable_capabilities 展开对应工具组。'),
+     '本轮已列出的工具可直接调用，不要重复展开；当用户明确要求或确认创建/修改文件、交付可下载附件、联网查证或登记预览，'
+     '而所需工具不在本轮可用列表中时，必须先调用 enable_capabilities 展开对应工具组（如 files、delivery、web）'
+     '再实际执行，不要只用纯文本回复代替交付；纯讨论、引语或未确认提案无需展开。'),
     ('file_rules', ('read_file', 'read_document', 'list_dir', 'find_files', 'search_in_file'),
      '只读取任务涉及的授权路径。按实际返回的范围和续读信息取齐相关内容；有缺页或截断时说明影响。'),
     ('file_rules', ('read_document',),

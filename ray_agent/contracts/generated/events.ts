@@ -88,6 +88,7 @@ export interface MessageEventData {
   message: string;
   attachments: File[];
   skill: SkillSelection | null;
+  preset_id: string | null;
   knowledge_references: KnowledgeReference[];
   image_mode: "auto" | "files";
   attempt: number | null;

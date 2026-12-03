@@ -31,11 +31,13 @@ const load = createLoader({
   '@/providers/sessions-provider': {useCompactingSessionId: () => null, useSessionWaitKind: () => null},
   '@/components/run/run-status': {RunStatus: () => null, sidebarTitle: title => title},
   '@/components/run/file-icon': {fileExtension: () => '', FileTypeBadge: () => null, previewBodyKind: () => 'text', previewUnavailableReason: () => null},
-  '@/components/run/format': {formatBytes: () => '3 B', formatCount: n => String(n)},
   '@/components/run/clock': {useNow: () => null},
   '@/lib/api/preview': {downloadFile: async () => {}, isWebPage: () => false, downloadPreviewSource: async () => null, openPreviewTab: async () => {}},
   '@/lib/api/usage': {formatEstimatedCost: n => String(n)},
-  '@/hooks/use-developer-mode': {useDeveloperMode: () => ({visibility: {...devVisibility, canShowCommand: () => true}})},
+  '@/hooks/use-developer-mode': {
+    createDeveloperVisibility: () => ({canInspectTool: family => family === 'file'}),
+    useDeveloperMode: () => ({visibility: {...devVisibility, canShowCommand: () => true}}),
+  },
   '@/lib/api/skills': {SKILLS_CHANGED: 'skills-changed', skillsApi: {list: async () => []}},
   '@/lib/api/fetch': {ApiError: class ApiError extends Error {}, errorFromBody: () => null},
   '@/lib/api/file': {fileApi: {}},
@@ -51,7 +53,7 @@ const load = createLoader({
   './entry-name-input': {EntryNameInput: () => null},
   './approval-card': {ApprovalCard: () => null},
   './ask-card': {AskCard: () => null},
-  './delivery-card': {DeliveryCard: () => null},
+  './delivery-card': {DeliveryCard: ({files, onPreview}) => React.createElement('div', {'data-delivered': files.map(file => file.filename).join(',')}, files.map(file => React.createElement('button', {key: file.id, type: 'button', onClick: () => onPreview?.(file)}, file.filename)))},
   './run-references': {RunReferences: () => null},
   './status-bar': {RunStatusBar: () => null},
   './tool-group': {ToolGroup: () => null},
@@ -67,7 +69,7 @@ const {ContextMenuProvider} = load('src/components/ui/context-menu.tsx');
 const {SessionItem} = load('src/components/session-item.tsx');
 const {ChatInput} = load('src/components/chat-input.tsx');
 const {FolderTree} = load('src/components/workspace/folder-tree.tsx');
-const {TimelineItemView} = load('src/components/run/timeline-item.tsx');
+const {Timeline, TimelineItemView} = load('src/components/run/timeline-item.tsx');
 
 const menuLabels = () => Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).map(node => node.textContent);
 const menuItem = label => Array.from(document.querySelectorAll('[role="menuitem"]')).find(node => node.textContent === label);
@@ -297,6 +299,76 @@ async function main() {
   assert.deepEqual(calls.fill.at(-1), '帮我整理这份计划', '填回输入框交给会话的输入框');
   act(() => {root.unmount();});
 
+  const upload = {id: 'upload', source: 'upload', filename: '草稿.md', extension: '.md', size: 3};
+  root = await mount(React.createElement(TimelineItemView, {
+    item: {kind: 'user', id: 'upload-user', runId: 'r1', text: '请预览', attachments: [upload]},
+    handlers: {onPreviewFile: file => calls.preview.push(file.id), onDownloadFile: file => calls.download.push(file.id)},
+  }));
+  const chip = [...document.querySelectorAll('button')].find(button => button.textContent === '草稿.md');
+  act(() => chip.click());
+  rightClick(chip);
+  assert.deepEqual(menuLabels(), ['预览', '复制文件名']);
+  await clickItem('预览');
+  assert.deepEqual(calls.preview.slice(-2), ['upload', 'upload']);
+  assert.deepEqual(calls.download, []);
+  act(() => {root.unmount();});
+
+  const call = (callId, name, startedAt) => ({callId, name, family: 'file', verb: '读取文件', target: 'private-path',
+    status: 'succeeded', startedAt, durationMs: 500, raw: {args: {private: true}, content: 'private-result'}});
+  const html = {id: 'html', filename: '演示.html', relativePath: 'site/index.html', extension: '.html'};
+  const items = [
+    {kind: 'tools', id: 'tools1', runId: 'track', turnIndex: 1, calls: [call('c1', 'read_file', 1)]},
+    {kind: 'tools', id: 'tools2', runId: 'track', turnIndex: 2, calls: [call('c2', 'read_document', 2)]},
+    {kind: 'preview', id: 'p1', runId: 'track', previewId: 'web', name: '报告网页', previewKind: 'static', relativePath: './site//index.html'},
+    {kind: 'delivery', id: 'd1', runId: 'track', files: [html, {id: 'pdf', filename: '原文.pdf', extension: '.pdf'}]},
+    {kind: 'final', id: 'f1', runId: 'track', at: 1000, text: '完成稿件'},
+  ];
+  const run = {id: 'track', status: 'completed', outcome: 'partial', turns: [
+    {index: 1, reasoningContent: '读取前的思考', modelMs: 800, usage: {reasoning: 15}, toolCallIds: ['c1']},
+    {index: 2, modelMs: 500, toolCallIds: ['c2']},
+  ]};
+  const timeline = React.createElement(Timeline, {items, runs: [run], handlers: {
+    onOpenCall: id => calls.onClick.push(id),
+    onPreviewFile: file => calls.preview.push(file.id),
+    onOpenPreview: id => calls.preview.push(id),
+    managedPreviews: new Map([['web', {state: 'ready'}]]),
+  }});
+  root = await mount(timeline);
+  const header = () => $('.ui-collapsible-trigger');
+  assert.equal(header().getAttribute('aria-expanded'), 'false');
+  assert.equal(header().textContent, '已完成 · 思考 800 ms · 1 步');
+  act(() => header().click());
+  assert.equal(document.querySelectorAll('.ui-collapsible-trigger').length, 2, '执行标题及合并思考行，各只有一个展开入口');
+  assert.match(document.body.textContent, /读取了 2 个文件/);
+  assert.doesNotMatch(document.body.textContent, /read_file|read_document|private-path|private-result/);
+  assert.ok($('[aria-label="复制回复"]') && $('time').className.includes('text-[11.5px]'));
+  assert.ok($('[aria-label="HTML 成品：报告网页"]'));
+  assert.equal($('[data-delivered]').dataset.delivered, '原文.pdf');
+  const button = label => [...document.querySelectorAll('button')].find(node => node.textContent.includes(label));
+  assert.equal(button('交付 1 个文件'), undefined, '不重复展示顶部交付 Tag');
+  assert.equal(button('互动预览'), undefined, '不重复展示顶部预览 Tag');
+  act(() => {button('原文.pdf').click(); button('报告网页').click();});
+  assert.deepEqual(calls.preview.slice(-2), ['pdf', 'web']);
+  act(() => {root.unmount();});
+
+  devVisibility.toolDetails = true;
+  root = await mount(timeline);
+  assert.equal(header().textContent, '已完成 · 2 轮模型 · 2 次工具 · 思考 800 ms');
+  act(() => header().click());
+  assert.equal(document.querySelectorAll('.ui-collapsible-trigger').length, 2, '开发者轨仅包含外层标题与轮次思考行，无嵌套工具组');
+  assert.ok($('[aria-label="HTML 成品：报告网页"]'));
+  const devButtons = [...document.querySelectorAll('button')].filter(node => node.className.includes('group/devtool'));
+  assert.equal(devButtons.length, 2);
+  act(() => devButtons[1].click());
+  assert.equal(calls.onClick.at(-1), 'c2');
+  assert.doesNotMatch(document.body.textContent, /private-result/);
+  const thinking = [...document.querySelectorAll('button')].find(node => node.textContent.includes('Turn 1') && node.textContent.includes('思考'));
+  assert.ok(thinking && thinking.textContent.includes('15 tok'), '开发者思考行明确显示轮次与 tok 单位');
+  act(() => thinking.click());
+  assert.equal(document.getElementById(thinking.getAttribute('aria-controls')).hidden, false);
+  act(() => {root.unmount();});
+  devVisibility.toolDetails = false;
+
   // —— 失败回合：重试与终态条的按钮是同一动作
   root = await mount(React.createElement(TimelineItemView, {
     item: {kind: 'run_end', id: 'e1', runId: 'r1', status: 'failed', reasonText: '模型请求失败。', retryText: '重新发送这段话'},
@@ -318,6 +390,26 @@ async function main() {
   const cancelled = rightClick($('[role="status"], div'));
   assert.equal(cancelled.defaultPrevented, true, '无菜单的回合仍阻止原生菜单');
   assert.deepEqual(menuLabels(), [], '无菜单的回合没有菜单');
+  act(() => {root.unmount();});
+
+  // 纯思考回合只渲染单层折叠，绝不套娃两层
+  root = await mount(React.createElement(Timeline, {
+    items: [
+      {kind: 'user', id: 'u-pure', runId: 'pure', at: 1, text: '聊聊', attachments: []},
+      {kind: 'final', id: 'f-pure', runId: 'pure', at: 2, text: '我在这里。'},
+    ],
+    runs: [{
+      id: 'pure',
+      status: 'completed',
+      turns: [{index: 1, reasoningContent: '简短直接的思考内容', modelMs: 2300, usage: {reasoning: 40}, toolCallIds: []}],
+    }],
+  }));
+  const pureTriggers = [...document.querySelectorAll('.ui-collapsible-trigger')];
+  assert.equal(pureTriggers.length, 1, '纯思考回合只能有一层折叠按钮');
+  assert.ok(pureTriggers[0].textContent.includes('已思考'));
+  act(() => pureTriggers[0].click());
+  assert.ok(document.body.textContent.includes('简短直接的思考内容'), '点一次直接展开思考正文');
+  assert.equal(document.querySelectorAll('.ui-collapsible-trigger').length, 1, '展开后不再出现内层思考过程折叠');
   act(() => {root.unmount();});
 
   console.log('check-surface-actions: 通过');

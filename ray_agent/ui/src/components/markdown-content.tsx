@@ -6,11 +6,13 @@ import {openExternal} from '@/lib/platform'
 import ReactMarkdown, {defaultUrlTransform} from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import {Check, Copy, ExternalLink, Link2} from '@/components/ui/icons'
+import {remarkCjkStrong} from '@/lib/markdown-cjk'
+import {Check, Copy, ExternalLink, FileText, Link2} from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 import type {FileView} from '@/lib/session-view'
-import {resolveMessageFileLink} from '@/lib/message-file-links'
+import {isLoopbackUrl, resolveMessageFileLink, resolveWorkspaceFileLink} from '@/lib/message-file-links'
 import {downloadFile} from '@/lib/api/preview'
+import {rootApi} from '@/lib/api/workspace'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {toast} from 'sonner'
 
@@ -20,7 +22,54 @@ export interface MarkdownContentProps {
   components?: React.ComponentProps<typeof ReactMarkdown>['components']
   deliveredFiles?: readonly FileView[]
   onDownloadFile?: (file: FileView) => void
+  workspaceRootPath?: string | null
+  workspaceRootId?: string | null
+  onOpenWorkspaceFile?: (relativePath: string) => void
+  allowedLoopbackUrls?: ReadonlySet<string>
   renderCitation?: (sourceId: string, label: React.ReactNode) => React.ReactNode
+}
+
+const FILE_CHIP = 'inline-flex max-w-full items-center gap-1 rounded-[5px] border border-border/75 bg-muted/55 px-1.5 py-px align-baseline font-mono text-[0.84em] leading-snug text-foreground/90 outline-none transition-colors duration-(--motion-fast) hover:border-signal/40 hover:bg-signal-soft/50 hover:text-signal focus-visible:ring-2 focus-visible:ring-ring cursor-pointer'
+const UNAVAILABLE_LINK = 'inline rounded-[0.3rem] border border-border/70 bg-muted px-[0.35em] py-px text-[0.85em] font-mono text-muted-foreground'
+const EXTERNAL_LINK = /^(?:https?:\/\/|mailto:)/i
+const OUTSIDE_WORKSPACE = /(?:^|[\\/]|%2f|%5c)(?:\.|%2e){2}(?:$|[\\/?#]|%2f|%5c)/i
+
+const workspaceFileStatus = new Map<string, 'file' | 'invalid'>()
+const workspaceFileRequests = new Map<string, Promise<'file' | 'invalid'>>()
+
+function WorkspaceFileChip({rootId, relativePath, onOpen, className, children}: {
+  rootId?: string | null
+  relativePath: string
+  onOpen: (relativePath: string) => void
+  className?: string
+  children: React.ReactNode
+}) {
+  const key = JSON.stringify([rootId, relativePath])
+  const [checked, setChecked] = useState<{key: string; status: 'file' | 'invalid'}>()
+  const status = workspaceFileStatus.get(key) ?? (checked?.key === key ? checked.status : undefined)
+
+  useEffect(() => {
+    if (!rootId || status) return
+    let active = true
+    let request = workspaceFileRequests.get(key)
+    if (!request) {
+      request = rootApi.entry(rootId, relativePath)
+        .then(entry => entry.kind === 'file' ? 'file' as const : 'invalid' as const, () => 'invalid' as const)
+        .then(result => {
+          workspaceFileStatus.set(key, result)
+          workspaceFileRequests.delete(key)
+          return result
+        })
+      workspaceFileRequests.set(key, request)
+    }
+    void request.then(result => {if (active) setChecked({key, status: result})})
+    return () => {active = false}
+  }, [key, relativePath, rootId, status])
+
+  if (rootId && status !== 'file') return <code className={UNAVAILABLE_LINK}>{children}</code>
+  return <button type="button" title={`打开 ${relativePath}`} className={cn(FILE_CHIP, className)} onClick={() => onOpen(relativePath)}>
+    <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden/>{children}
+  </button>
 }
 
 /**
@@ -104,7 +153,7 @@ function MarkdownLink({node, className, href, children, ...props}: React.Compone
   // CJK autolink 兜底。已交付文件在调用方先匹配，因此中文文件名不受此限制。
   if (href && /[\u4E00-\u9FFF\u3000-\u303F\uFF00-\uFFEF]/.test(href)) return <span>{children}</span>
   // 外部链接：与点击一样只交给系统浏览器的 http、https 与 mailto
-  const external = !!href && /^(https?|mailto):/.test(href)
+  const external = !!href && EXTERNAL_LINK.test(href)
   const entries: MenuEntry[] = external && href ? [
     menuItem('在浏览器中打开', ExternalLink, () => openExternal(href)),
     menuItem('复制链接', Link2, () => copyText(href)),
@@ -206,20 +255,34 @@ const components: React.ComponentProps<typeof ReactMarkdown>['components'] = {
   a: MarkdownLink,
 }
 
-export function MarkdownContent({ content, className, deliveredFiles, onDownloadFile, renderCitation, components: overrides }: MarkdownContentProps) {
+export function MarkdownContent({
+  content, className, deliveredFiles = [], onDownloadFile, workspaceRootPath, workspaceRootId, onOpenWorkspaceFile,
+  allowedLoopbackUrls, renderCitation, components: overrides,
+}: MarkdownContentProps) {
   const normalized = useMemo(() => normalizeAutolinks(content), [content])
 
   return (
     <div className={cn('markdown-content break-words text-sm leading-[1.75]', className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={REHYPE_PLUGINS}
-        urlTransform={(url, key) => key === 'href' && deliveredFiles && resolveMessageFileLink(url, deliveredFiles) !== null ? url : defaultUrlTransform(url)}
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkCjkStrong]} rehypePlugins={REHYPE_PLUGINS}
+        urlTransform={(url, key) => key === 'href' && (
+          resolveMessageFileLink(url, deliveredFiles) !== null || resolveWorkspaceFileLink(url, workspaceRootPath)
+        ) ? url : defaultUrlTransform(url)}
         components={{...components, a: ({node, className, href, children, ...props}) => {
           const citation = href?.match(/^#rayagent-source-([a-zA-Z0-9_-]{1,128})$/)
           if (citation) return <>{renderCitation ? renderCitation(citation[1], children) : children}</>
-          const file = href && deliveredFiles ? resolveMessageFileLink(href, deliveredFiles) : null
-          if (file === 'unavailable') return <span title="此路径没有可用的交付附件">{children}</span>
-          if (file) return <button type="button" title={`下载 ${file.filename}`} className={cn('text-signal underline decoration-signal/30 underline-offset-[3px] hover:decoration-signal', className)}
-            onClick={() => onDownloadFile ? onDownloadFile(file) : void downloadFile(file.id, file.filename).catch(error => toast.error(error instanceof Error ? error.message : '下载失败'))}>{children}</button>
+          const file = href ? resolveMessageFileLink(href, deliveredFiles) : null
+          if (file && file !== 'unavailable') return <button type="button" title={`下载 ${file.filename}`} className={cn(FILE_CHIP, className)}
+            onClick={() => onDownloadFile ? onDownloadFile(file) : void downloadFile(file.id, file.filename).catch(error => toast.error(error instanceof Error ? error.message : '下载失败'))}>
+            <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden/>{children}
+          </button>
+          const workspaceFile = href ? resolveWorkspaceFileLink(href, workspaceRootPath) : null
+          if (workspaceFile && onOpenWorkspaceFile) return <WorkspaceFileChip rootId={workspaceRootId}
+            relativePath={workspaceFile.relativePath} onOpen={onOpenWorkspaceFile} className={className}>{children}</WorkspaceFileChip>
+          const outsideWorkspace = href && onOpenWorkspaceFile && !EXTERNAL_LINK.test(href) && OUTSIDE_WORKSPACE.test(href)
+          if (file === 'unavailable' || workspaceFile || outsideWorkspace || href?.startsWith('/') || (href && isLoopbackUrl(href) && !allowedLoopbackUrls?.has(href))) {
+            return <code className={UNAVAILABLE_LINK}>{children}</code>
+          }
+          if (!href || !EXTERNAL_LINK.test(href)) return <span>{children}</span>
           return <MarkdownLink node={node} className={className} href={href} {...props}>{children}</MarkdownLink>
         }, ...overrides}}>
         {normalized}

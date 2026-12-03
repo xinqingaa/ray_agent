@@ -2,10 +2,12 @@
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
 from app.infrastructure.external.execution.env import scrub_env
+from app.infrastructure.external.execution import tool_runtimes
 from app.infrastructure.external.execution.tool_runtimes import digest, install
 from core.paths import RESOURCE_ROOT
 
@@ -42,3 +44,49 @@ def test_corrupt_archive_never_publishes_runtime(tmp_path):
         install(source, spec, tmp_path / 'data', 'target')
     assert not (tmp_path / 'data/target').exists()
     assert not list((tmp_path / 'data').glob('.prepare-*'))
+
+
+def test_development_runtime_checks_revision_and_imports(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(tool_runtimes, 'RESOURCE_ROOT', tmp_path)
+    assert tool_runtimes.runtime_bin_dirs() == []
+    root = tmp_path / 'build/tool-runtimes'
+    python_bin, node_bin = root / 'python/bin', root / 'node/bin'
+    python_bin.mkdir(parents=True)
+    node_bin.mkdir(parents=True)
+    (python_bin / 'python3').symlink_to(sys.executable)
+    (node_bin / 'node').touch()
+    manifest = tmp_path / 'resources/tool_runtime_manifest.json'
+    manifest.parent.mkdir()
+    expected = {'python': {'version': sys.version.split()[0], 'bundle_revision': 'office-1', 'verify_imports': ['json']}}
+    manifest.write_text(json.dumps(expected))
+    prepared = root / 'manifest.json'
+    prepared.write_text(json.dumps({'python': {'bundle_revision': 'old'}}))
+
+    probes = []
+    real_check_output = subprocess.check_output
+
+    def check_output(argv, **kwargs):
+        probes.append(argv)
+        return real_check_output(argv, **kwargs)
+
+    monkeypatch.setattr(tool_runtimes.subprocess, 'check_output', check_output)
+    assert tool_runtimes.runtime_bin_dirs() == [node_bin]
+    assert 'bundle_revision 为 old，预期 office-1' in caplog.text
+    assert probes[0][:4] == [str(python_bin / 'python3'), '-I', '-B', '-c']
+    assert tool_runtimes.runtime_bin_dirs() == [node_bin]
+    assert len(probes) == 1
+
+    prepared.write_text(json.dumps(expected))
+    assert tool_runtimes.runtime_bin_dirs() == [python_bin, node_bin]
+    expected['python']['verify_imports'].append('missing_office_module_for_test')
+    manifest.write_text(json.dumps(expected))
+    error = tool_runtimes.development_python_runtime_error()
+    assert error and '无法导入 missing_office_module_for_test' in error
+    assert 'uv run --locked python scripts/prepare_tool_runtimes.py' in caplog.text
+    assert tool_runtimes.runtime_bin_dirs() == [node_bin]
+    assert len(probes) == 3
+
+    stat = python_bin.stat()
+    os.utime(python_bin, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert tool_runtimes.runtime_bin_dirs() == [node_bin]
+    assert len(probes) == 4

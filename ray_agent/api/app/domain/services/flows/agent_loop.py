@@ -1139,6 +1139,8 @@ class AgentLoop(BaseFlow):
             gaps = []
             if not calls and self.mode != RunMode.PLAN:
                 if active_scope and plan:
+                    if await self._outcomes.refresh_artifacts():
+                        yield self._outcomes.event()
                     gaps.extend("尚未交付：" + item.name for item in plan.missing_artifacts())
                     gaps.extend("尚未完成：" + step.description + (f"（{step.reason}）" if step.reason else "")
                                 for step in plan.stages if step.open)

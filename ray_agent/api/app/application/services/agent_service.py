@@ -524,25 +524,25 @@ class AgentService:
             started_run = await uow.run.get(run_id)
         snapshot = (started_run.config_snapshot or {}) if started_run is not None else {}
         if self._skills:
-            if "preset_preload_ids" in snapshot:
-                preset_preload_ids = list(snapshot.get("preset_preload_ids") or [])
-            elif session.active_preset_id:
-                entries = await self._skills.list(workspace_id=session.workspace_id, refresh=False)
-                config = await self._skills._config()
-                if self._skills.preset_preload_entries(entries, config, session.active_preset_id):
-                    configured = BUILTIN_SKILLS[session.active_preset_id].preset
-                    preset_preload_ids = [configured.id, *configured.depends_on]
             preset_id_for_run = snapshot.get("active_preset_id") if "active_preset_id" in snapshot else session.active_preset_id
             if preset_id_for_run:
-                if snapshot.get("skills_frozen") and "preset_preload_ids" in snapshot:
-                    if preset_id_for_run in preset_preload_ids:
-                        preset_instruction, execution_profile = await self._skills.preset_system_instruction(
-                            preset_id_for_run, run_id=run_id, workspace_id=session.workspace_id)
-                else:
+                frozen = bool(snapshot.get("skills_frozen"))
+                if frozen and "preset_preload_ids" in snapshot:
+                    preset_preload_ids = list(snapshot.get("preset_preload_ids") or [])
+                elif not frozen:
+                    preset_preload_ids = await self._skills.preset_preload_ids(preset_id_for_run)
+                if frozen and ("preset_preload_ids" not in snapshot or preset_id_for_run in preset_preload_ids):
+                    preset_instruction, execution_profile = await self._skills.preset_system_instruction(
+                        preset_id_for_run, run_id=run_id, workspace_id=session.workspace_id)
+                elif not frozen and preset_id_for_run in preset_preload_ids:
                     preset_instruction, execution_profile = await self._skills.preset_system_instruction(preset_id_for_run)
                 if execution_profile != "default":
                     system_preset_id = preset_id_for_run
                     preset = BUILTIN_SKILLS[preset_id_for_run].preset
+                    if frozen and "preset_preload_ids" not in snapshot:
+                        preset_preload_ids = list(dict.fromkeys([preset.id, *preset.depends_on]))
+                else:
+                    preset_preload_ids = []
         if os.environ.get("RAYAGENT_EVAL_MASK_PRESET_BODY") == "1":
             preset_instruction = None
         llm = await self._llm_for_run(session, prior_status, run_id, preset)
@@ -802,14 +802,6 @@ class AgentService:
             raise BadRequestError("附件已失效，请移除并重新上传后发送")
         if any(attachment.session_id not in (None, session_id) for attachment in db_attachments):
             raise BadRequestError("附件属于其他对话，请重新上传后发送")
-        message_event = MessageEvent(
-            role="user",
-            message=message,
-            image_mode=image_mode,
-            skill=skill,
-            knowledge_references=references,
-            attachments=[attachment for attachment in db_attachments if attachment is not None],
-        )
         sent_at = timestamp or utc_now()
         provisional_title: Optional[TitleEvent] = None
         route_box = {"route": "started"}
@@ -846,6 +838,15 @@ class AgentService:
                 active = await self._uow.run.get_active(session_id) if session else None
             if not session:
                 raise NotFoundError("任务会话不存在, 请核实后重试")
+            message_event = MessageEvent(
+                role="user",
+                message=message,
+                image_mode=image_mode,
+                skill=skill,
+                preset_id=session.active_preset_id,
+                knowledge_references=references,
+                attachments=[attachment for attachment in db_attachments if attachment is not None],
+            )
             frozen = active is not None and active.status.active and (active.config_snapshot or {}).get("skills_frozen")
             if self._skills is not None:
                 if not frozen:

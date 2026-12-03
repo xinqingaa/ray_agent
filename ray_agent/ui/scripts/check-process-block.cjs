@@ -1,13 +1,41 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..'),ts=require(root+'/node_modules/typescript');
-const cache={};
-function load(file){
- if(cache[file])return cache[file];const exports={};cache[file]=exports;
- const code=ts.transpileModule(fs.readFileSync(root+'/src/'+file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- new Function('require','exports',code)(name=>{throw Error(name)},exports);return exports;
-}
-const {groupProcessBlocks,processSettled,processBlockOpen,processSummary}=load('lib/process-blocks.ts');
+const assert=require('node:assert/strict');
+const {createLoader}=require('./workspace-loader.cjs');
+const {groupProcessBlocks,processSettled,processBlockOpen,processSummary,foldSettledRuns,
+  collectExecutionStats,formatExecutionHeader,formatDevToolTarget,isInternalToolCall,buildNormalMilestones}=createLoader()('src/lib/process-blocks.ts');
+
+assert.equal(formatDevToolTarget('/Users/demo/ws/docs-to-edit/a.md', '/Users/demo/ws'), 'docs-to-edit/a.md');
+assert.equal(formatDevToolTarget('http://127.0.0.1:43210/s/tok/index.html', '/Users/demo/ws'), 'preview:/index.html');
+assert.equal(isInternalToolCall({name: 'enable_capabilities'}), true);
+assert.equal(isInternalToolCall({name: 'read_file'}), false);
+
+const call = (callId, name, family, startedAt, status = 'succeeded', error) => ({
+  callId, name, family, startedAt, status, verb: `调用 ${name}`, result: error ? {error} : null,
+});
+const toolRow = (turnIndex, calls) => ({kind: 'tools', id: `tools-${turnIndex}`, runId: 'stats', turnIndex, calls});
+const execution = groupProcessBlocks([
+  toolRow(1, [call('r1', 'read_file', 'file', 1), call('r2', 'read_document', 'file', 2, 'failed', '文件无法读取')]),
+  toolRow(2, [call('s1', 'shell_execute', 'shell', 3, 'running'), call('r3', 'read_file', 'file', 4),
+    call('m1', 'secret_tool_name', 'mcp', 5, 'denied', '{"command":"secret"}')]),
+]);
+const stats = collectExecutionStats(execution, {turns: [
+  {index: 1, modelMs: 800, reasoningContent: '有思考文本', toolCallIds: ['r1', 'r2']},
+  {index: 2, modelMs: 700, usage: {reasoning: 30}, toolCallIds: ['s1', 'r3', 'm1']},
+  {index: 3, modelMs: 9000, reasoningContent: '不属于此过程段', toolCallIds: []},
+]});
+assert.deepEqual(stats, {turnsCount: 2, toolCount: 5, thinkingMs: 1500, hasRunning: true, hasFailed: true});
+assert.equal(formatExecutionHeader(stats, {developer: false, settled: true}), '已完成 · 思考 1.5 秒 · 5 步');
+assert.equal(formatExecutionHeader(stats, {developer: false, settled: true, milestoneCount: 4}), '已完成 · 思考 1.5 秒 · 4 步');
+assert.equal(formatExecutionHeader(stats, {developer: true, settled: true}), '已完成 · 2 轮模型 · 5 次工具 · 思考 1.5 秒');
+assert.equal(formatExecutionHeader(stats, {developer: true, settled: false}), '进行中 · 第 2 轮 · 5 次工具');
+assert.equal(formatExecutionHeader(stats, {developer: false, settled: false, liveVerb: '正在读取文件'}), '正在读取文件');
+assert.equal(formatExecutionHeader(collectExecutionStats([]), {developer: false, settled: true}), '执行过程');
+assert.deepEqual(buildNormalMilestones(execution).map(({label, status, errorNote, inspectCallId}) => [label, status, errorNote, inspectCallId]), [
+  ['读取了 2 个文件', 'failed', '文件无法读取', 'r1'],
+  ['运行了本机处理', 'running', undefined, undefined],
+  ['读取了文件', 'succeeded', undefined, 'r3'],
+  ['调用扩展工具', 'stopped', '操作被拒绝', undefined],
+]);
 const live=[
  {id:'n',kind:'narration',runId:'r',at:1,text:'先看文件',turnIndex:1},
  {id:'t',kind:'tools',runId:'r',at:2,turnIndex:1,calls:[{verb:'读取文件',callId:'c'}]},
@@ -37,7 +65,6 @@ assert.deepEqual(grouped[0].block.items.map(item=>item.id),['n1','t1']);
 assert.deepEqual(grouped[1].block.items.map(item=>item.id),['n2','t2']);
 const ended=[...live,{id:'end',kind:'run_end',runId:'r',at:4,status:'failed',reason:null,reasonText:'失败',retryText:null}];
 assert.equal(processSettled(ended,groupProcessBlocks(ended)[0].block),false,'最新无 final 失败运行保持展开');
-const {foldSettledRuns}=load('lib/process-blocks.ts');
 assert.equal(foldSettledRuns(groupProcessBlocks(ended))[0].type,'process');
 for (const status of ['cancelled', 'interrupted', 'failed']) {
   const twoBlocks = [

@@ -31,7 +31,7 @@ export function retryEchoUserId(items: TimelineItem[], pending: NonNullable<Retr
     && item.text === pending.text && !pending.knownUserIds.includes(item.id))?.id
 }
 
-/** 聊天只显示当前的自动重试状态，终态统一由结束条承接。原始事件仍可在日志查看。 */
+/** 聊天保留当前自动重试状态和停止时保存的内容。原始事件仍可在日志查看。 */
 export function conversationTimeline(items: TimelineItem[], runs: RunView[], retry: Pick<RetryDisplay, 'hiddenRunIds' | 'hiddenUserIds' | 'pending'>) {
   const echoId = retry.pending ? retryEchoUserId(items, retry.pending) : undefined
   const hiddenRuns = new Set(retry.hiddenRunIds)
@@ -58,6 +58,8 @@ export function conversationTimeline(items: TimelineItem[], runs: RunView[], ret
       if (item.kind === 'user') return !hiddenUsers.has(item.id) && item.id !== echoId
       if (item.kind === 'run_end') return !item.runId || !hiddenRuns.has(item.runId)
       if (item.kind !== 'attempt') return true
+      if (item.reason === 'cancelled' && Boolean(item.partialText || item.partialReasoning)
+        && (!item.runId || !hiddenRuns.has(item.runId))) return true
       return visibleAttempts.has(item.id)
     }),
     runs: runs.filter(run => !hiddenRuns.has(run.id)),

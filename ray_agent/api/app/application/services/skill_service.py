@@ -12,6 +12,7 @@ from typing import Callable
 
 from app.builtin_skills.registry import BUILTIN_SKILLS, load_builtin_bundles, preset_specs
 from app.domain.models.app_config import SkillConfig
+from app.domain.models.skill_preset import PresetDefinition
 from app.domain.repositories.skills import SkillRepository
 from app.domain.services.skill_context import catalog_message, body_message
 from app.domain.services.skill_discovery import (
@@ -340,43 +341,37 @@ class SkillService:
             raise SkillError('本运行 Skill 目录容量不足', 409)
         return [e for e in members if e.get('builtin') or e is selection or e['id'] in required_ids]
 
+    def _preset_inactive_reason(self, preset: PresetDefinition, entries: dict[str, dict], config: SkillConfig) -> str | None:
+        entry = entries.get(preset.id)
+        if not entry or not entry.get('builtin'):
+            return '该场景预设已不存在'
+        if not self._selectable(entry, config):
+            return '该场景预设已在设置中停用'
+        for dep_id in preset.depends_on:
+            dependency = entries.get(dep_id)
+            if not dependency or not dependency.get('builtin') or not self._selectable(dependency, config):
+                return f'场景预设所需的基础 Skill（{dep_id}）缺失或已停用'
+        return None
+
     def preset_preload_entries(self, entries: list[dict], config: SkillConfig, preset_id: str | None) -> list[dict]:
-        """解析内置场景预设及其 depends_on 基础 Skill；预设停用或非内置则返回空。"""
+        """仅在预设及其全部依赖可用时装配。"""
         if not preset_id:
             return []
         spec = BUILTIN_SKILLS.get(preset_id)
         if spec is None or spec.category != 'preset' or spec.preset is None:
             return []
         by_id = {e['id']: e for e in entries}
-        preset_entry = by_id.get(preset_id)
-        if not preset_entry or not preset_entry.get('builtin') or not self._selectable(preset_entry, config):
+        if self._preset_inactive_reason(spec.preset, by_id, config):
             return []
-        result = [preset_entry]
-        seen = {preset_id}
-        for dep_id in spec.preset.depends_on:
-            if dep_id in seen:
-                continue
-            dep_entry = by_id.get(dep_id)
-            if dep_entry and dep_entry.get('builtin') and self._selectable(dep_entry, config):
-                result.append(dep_entry)
-                seen.add(dep_id)
-        return result
+        return [by_id[skill_id] for skill_id in dict.fromkeys([preset_id, *spec.preset.depends_on])]
 
     async def list_presets(self, *, workspace_id: str | None = None) -> list[dict]:
         """返回当前启用的内置场景预设清单（供首页卡片展示）。"""
         config = await self._config()
         async with self.repository.transaction() as tx:
             entries = {e['id']: e for e in await tx.all('skills')}
-        items = []
-        for preset in preset_specs():
-            entry = entries.get(preset.id)
-            if entry is not None:
-                if not entry.get('builtin') or not self._selectable(entry, config):
-                    continue
-            elif preset.id in config.disabled_skills:
-                continue
-            items.append(preset.model_dump(exclude={'order'}))
-        return items
+        return [preset.model_dump(exclude={'order'}) for preset in preset_specs()
+                if not self._preset_inactive_reason(preset, entries, config)]
 
     async def session_preset_state(self, preset_id: str | None) -> dict | None:
         """读取会话锁定场景预设的当前有效性，停用或缺失时返回失效原因。"""
@@ -388,21 +383,13 @@ class SkillService:
                     'inactive_reason': '该场景预设已不存在'}
         config = await self._config()
         async with self.repository.transaction() as tx:
-            entry = await tx.get('skills', preset_id)
-        active = True
-        inactive_reason = None
-        if entry is not None:
-            if not self._selectable(entry, config):
-                active = False
-                inactive_reason = '该场景预设已在设置中停用'
-        elif preset_id in config.disabled_skills:
-            active = False
-            inactive_reason = '该场景预设已在设置中停用'
+            entries = {e['id']: e for e in await tx.all('skills')}
+        inactive_reason = self._preset_inactive_reason(spec.preset, entries, config)
         return {
             'id': spec.preset.id,
             'title': spec.preset.title,
             'icon': spec.preset.icon,
-            'active': active,
+            'active': inactive_reason is None,
             'inactive_reason': inactive_reason,
         }
 
@@ -417,12 +404,11 @@ class SkillService:
         config = await self._config() if run_id is None else None
         async with self.repository.transaction() as tx:
             if run_id is not None:
-                entry = next((entry for entry in await self._scoped_bindings(tx, run_id, workspace_id)
-                              if entry["id"] == preset_id and entry.get("builtin")), None)
+                bound = {e["id"]: e for e in await self._scoped_bindings(tx, run_id, workspace_id) if e.get("builtin")}
+                entry = bound.get(preset_id) if all(dep in bound for dep in spec.preset.depends_on) else None
             else:
-                entry = await tx.get("skills", preset_id)
-                if entry is not None and (not entry.get("builtin") or not self._selectable(entry, config)):
-                    entry = None
+                entries = self.preset_preload_entries(await tx.all('skills'), config, preset_id)
+                entry = entries[0] if entries else None
             version = await tx.get("versions", entry["version"]) if entry else None
         if not version:
             return None, 'default'
@@ -433,6 +419,11 @@ class SkillService:
         if extra_files:
             body += f"\n\n（如需更细的配套指引，可按需调用 read_skill_resource(name=\"{preset_id}\", path=\"...\") 读取：{', '.join(extra_files)}。）"
         return body or None, spec.preset.execution_profile
+
+    async def preset_preload_ids(self, preset_id: str) -> list[str]:
+        config = await self._config()
+        async with self.repository.transaction() as tx:
+            return [e['id'] for e in self.preset_preload_entries(await tx.all('skills'), config, preset_id)]
 
     async def _check_budget(self, tx, replacement: dict, config: SkillConfig):
         entries = {e['id']: e for e in await tx.all('skills')}
@@ -874,7 +865,7 @@ class SkillService:
                 'skills_frozen': True,
                 'skill_workspace_id': workspace_id,
                 'active_preset_id': preset_id,
-                'preset_preload_ids': ([preset_id, *BUILTIN_SKILLS[preset_id].preset.depends_on] if required_entries else []),
+                'preset_preload_ids': [entry['id'] for entry in required_entries],
             })
         if selection and not any(e['id'] == selection.id and e['version'] == selection.version for e in bound):
             raise SkillError('本运行目录已经固定，请在新运行选择此 Skill 版本', 409)

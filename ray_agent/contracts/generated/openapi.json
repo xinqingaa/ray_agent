@@ -18232,6 +18232,17 @@
               }
             ]
           },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
+          },
           "knowledge_references": {
             "items": {
               "$ref": "#/components/schemas/KnowledgeReference"
@@ -18271,6 +18282,7 @@
           "message",
           "attachments",
           "skill",
+          "preset_id",
           "knowledge_references",
           "image_mode",
           "attempt"

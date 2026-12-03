@@ -322,13 +322,13 @@ class FileHistoryService:
             current is not None and sha is not None and sha == before.sha256)
         if restored:
             return _Judgement("restored", current, entry=entry)
-        if item.gap:
+        if matches_last and item.gap:
             # 即使当前版本仍是运行最后写入的，撤销也会丢掉运行期间的外部修改：不自动进行，看到当前版本后可仍要恢复
             return _Judgement("conflict", current, "modified_during_run", True, entry)
         if matches_last:
             return _Judgement("undoable", current, entry=entry)
         reason: ConflictReason = "missing" if current is None else "appeared" if after is None else "modified"
-        return _Judgement("conflict", current, reason, before is not None, entry)
+        return _Judgement("conflict", current, reason, before is not None or item.gap, entry)
 
     async def _judge_directory(self, item: _Folded) -> _Judgement:
         """文件夹只比较存在性：运行删除了的文件夹需要在且为空时才重新建立；运行新建的文件夹仍为空时才移除。"""
@@ -389,26 +389,31 @@ class FileHistoryService:
         await self._folder(workspace_id)
         item, _ = await self._find(workspace_id, run_id, relative_path)
         objects = await self._objects_of(workspace_id, [item])
-        result = await self._preview_item(item, objects)
-        if item.gap:
-            result.warning = GAP_WARNING
+        before = objects.get(item.before_object_id) if item.before_object_id else None
+        try:
+            judgement = await self._judge(item, before)
+        except WorkspaceFileError as error:
+            raise app_error(error)
+        result = await self._preview_item(item, before, judgement.entry)
+        warnings = [GAP_WARNING] if item.gap else []
+        if judgement.status == "conflict":
+            if judgement.reason != "modified_during_run":
+                warnings.append(self._conflict_message(item, judgement))
+            if judgement.can_force and judgement.entry is not None:
+                warnings.append("强制撤销会删除当前文件" if item.operation is ChangeOperation.CREATE
+                                else "强制撤销会覆盖当前内容")
+        result.warning = "。".join(warnings)
         return result
 
-    async def _preview_item(self, item: _Folded, objects: dict[str, WorkspaceObject]) -> ChangePreview:
+    async def _preview_item(self, item: _Folded, before: Optional[WorkspaceObject],
+                            entry: Optional[FileEntry]) -> ChangePreview:
         if item.is_directory:
             # 文件夹没有内容可比较：撤销只会移除空文件夹或重新建立空文件夹
             return ChangePreview("directory", removes_file=item.operation is ChangeOperation.CREATE)
-        before = objects.get(item.before_object_id) if item.before_object_id else None
         path = RootedPath(root_id=item.root_id, relative_path=item.path)
         try:
-            try:
-                entry = await self._files.stat(path)
-            except WorkspaceFileError as error:
-                if error.code is not ErrorCode.NOT_FOUND:
-                    raise
-                entry = None
             if entry is not None and entry.kind is not FileKind.FILE:
-                raise BadRequestError("目标现在不是普通文件，无法预览")
+                return ChangePreview("unchanged")
             current_size = entry.version.size if entry is not None else None
             restore_size = before.size if before is not None else None
             removes = before is None

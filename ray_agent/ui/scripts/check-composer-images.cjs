@@ -42,12 +42,13 @@ function load(relative) {
     if(name==='@/lib/api/project')return {projectApi};
     if(name.startsWith('@/')){
       const base=path.join(root,'src',name.slice(2));
-      const found=['.ts','.tsx'].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate));
+      const found=['','.tsx','.ts','/index.tsx','/index.ts'].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate));
       return load(path.relative(root,found));
     }
     if(name.startsWith('.')){
       const base=path.resolve(path.dirname(filename),name);
-      return load(path.relative(root,base+'.ts'));
+      const found=['','.tsx','.ts','/index.tsx','/index.ts'].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate));
+      return load(path.relative(root,found));
     }
     return require(name);
   },m,m.exports);

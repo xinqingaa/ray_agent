@@ -21,12 +21,17 @@ from app.application.services.skill_service import SkillService
 from app.builtin_skills.registry import BUILTIN_SKILLS
 from app.domain.models.app_config import A2AConfig, AgentConfig, AppConfig, LLMConfig, MCPConfig, SkillConfig
 from app.domain.models.event import ErrorEvent
+from app.domain.models.llm_endpoints import LlmEndpoint
 from app.domain.models.message import Message, SkillSelection
 from app.domain.models.run import RunMode, RunStatus
+from app.domain.models.session import Session
 from app.domain.models.workspace import Workspace
 from app.domain.services.context.compactor import Compactor
+from app.domain.services.prompts.en.system import build_system_prompt as build_english_prompt
+from app.domain.services.prompts.system import build_system_prompt
 from app.domain.services.run_ledger import RunLedger
 from app.domain.services.skill_context import catalog_message
+from app.domain.services.tools.capabilities import CapabilityTool
 from app.domain.services.tools.skill import SkillTool
 from app.infrastructure.external.search import bing_search as bing_module
 from app.infrastructure.external.search.bing_search import BingSearchEngine
@@ -53,6 +58,50 @@ def _build_skill_service(database, tmp_path, *, settings: Settings | None = None
         cfg,
         config_loader=config_loader or (lambda: SkillConfig(discover_user=False, discover_workspace=False)),
     )
+
+
+@pytest.mark.parametrize(("explicit", "expected", "source"), [(None, "medium", "preset"), ("high", "high", "explicit")])
+def test_interview_reasoning_prefers_explicit_session_choice(explicit, expected, source):
+    from types import SimpleNamespace
+
+    preset = BUILTIN_SKILLS["preset-interview"].preset
+    assert preset.preferred_reasoning_effort == "medium"
+
+    service = AgentService.__new__(AgentService)
+    service._llm_config = LLMConfig(resolved_endpoints={"gpt": LlmEndpoint(base_url="https://model.example.test")})
+    service._open_llm = lambda profile: SimpleNamespace(profile=profile)
+    session = Session(model_id="gpt-6.2-sol", reasoning=explicit)
+    llm = service._llm_for_session(session, preset)
+
+    assert llm.profile.reasoning_id == expected
+    assert llm.reasoning_source == source
+
+
+def test_progressive_capability_description_and_bilingual_prompt_rules():
+    schema, = CapabilityTool(None).get_tools()
+    function = schema["function"]
+    groups = {
+        "files": "读写与查找文件", "delivery": "交付可下载附件", "web": "联网搜索与抓取",
+        "shell": "执行本机命令", "preview": "注册应用内预览", "browser": "浏览器自检",
+    }
+    assert function["name"] == "enable_capabilities"
+    assert "下一轮请求生效" in function["description"]
+    assert "先调用一次本工具展开所需分组" in function["description"]
+    for group, purpose in groups.items():
+        assert f"{group} {purpose}" in function["description"]
+
+    for build, required in [
+        (build_system_prompt, ("不要重复展开", "明确要求或确认", "创建/修改文件", "交付可下载附件", "联网查证", "登记预览",
+                               "必须先调用 enable_capabilities", "再实际执行", "纯文本回复代替交付", "纯讨论、引语或未确认提案")),
+        (build_english_prompt, ("without re-enabling them", "explicitly requests or confirms", "creating or modifying files",
+                                "delivering downloadable attachments", "verifying information online", "registering a preview",
+                                "first call enable_capabilities", "then perform the requested actions", "plain-text reply for delivery",
+                                "Discussion alone, quotations, and unconfirmed proposals")),
+    ]:
+        with_tool = build(exposed_tools={function["name"], "read_file"})
+        assert "<capability_rules>" not in build(exposed_tools={"read_file"})
+        rule = with_tool.split("<capability_rules>\n", 1)[1].split("\n</capability_rules>", 1)[0]
+        assert all(phrase in rule for phrase in required)
 
 
 def test_builtin_registry_initializes_10_skills_with_denoising_and_presets_api(tmp_path):
@@ -191,12 +240,19 @@ def test_session_preset_lifecycle_memory_exclusion_and_disabled_state(tmp_path):
             r_bad = await client.post("/api/sessions", json={"active_preset_id": "research-grounding"})
             assert r_bad.status_code == 400
 
-            # 3. 停用 preset-ppt 后，GET /sessions/{id} 反映失效状态
-            disabled.add("preset-ppt")
+            # 停用基础 Skill 同时影响首页、已有会话状态和预设提交。
+            disabled.add("verification-critique")
+            presets = (await client.get("/api/skills/presets")).json()["data"]["items"]
+            assert {p["id"] for p in presets} == {"preset-doc-brief", "preset-interview", "preset-emotional-support"}
             detail_disabled = (await client.get(f"/api/sessions/{sid_ppt}")).json()["data"]
             assert detail_disabled["active_preset_id"] == "preset-ppt"
             assert detail_disabled["active_preset"]["active"] is False
-            assert detail_disabled["active_preset"]["inactive_reason"]
+            assert "verification-critique" in detail_disabled["active_preset"]["inactive_reason"]
+            for rejected in (
+                await client.post("/api/sessions", json={"active_preset_id": "preset-ppt"}),
+                await client.put(f"/api/sessions/{sid_emo}/preset", json={"active_preset_id": "preset-ppt"}),
+            ):
+                assert rejected.status_code == 409 and "verification-critique" in rejected.text
 
             # 4. 退出预设回自由模式
             cleared = await client.put(f"/api/sessions/{sid_ppt}/preset", json={"active_preset_id": None})
@@ -304,12 +360,16 @@ def test_preset_sticky_preload_coexists_with_slash_skill_budget_plan_and_compact
         s.settings.skill_active_chars = 100000
         await ledger.transition(session.id, run_budget.id, RunStatus.FAILED)
 
-        # 停用 preset-ppt 后，新运行不再预加载
-        disabled.add("preset-ppt")
+        # 停用依赖后沿用已有运行快照，新运行按当前可用性装配。
+        disabled.add("verification-critique")
+        assert await s.preset_preload_ids("preset-ppt") == []
+        assert await s.preset_system_instruction("preset-ppt") == (None, "default")
+        assert (await s.preset_system_instruction("preset-ppt", run_id=run2.id))[1] == "workspace_task"
         run3 = await ledger.start(session.id, apply=accept_run2)
         async with read_factory() as uow:
             stored_run3 = await uow.run.get(run3.id)
         assert stored_run3.config_snapshot["preset_preload_ids"] == []
+        assert await s.preset_system_instruction("preset-ppt", run_id=run3.id) == (None, "default")
         rt3 = SkillRuntime(s, run3.id, session_id=session.id, preset_preload_ids=[])
         await rt3.initialize(frozen=True)
         h3 = make_loop([text("自由回答")], extra_tools=[SkillTool(rt3)])
@@ -541,24 +601,39 @@ def test_execution_profile_pruning_two_tier_catalog_and_reasoning_event(tmp_path
     with_database(tmp_path, scenario)
 
 
-def test_dialogue_profile_skips_shell_and_browser_initialization(tmp_path, monkeypatch):
+@pytest.mark.parametrize("preset_mode", ["dialogue", "missing_dependency", "legacy_frozen"])
+def test_runner_assembly_resolves_preset_before_opening_resources(tmp_path, monkeypatch, preset_mode):
     from types import SimpleNamespace
     from app.domain.models.capability import Capability, CapabilityStatus
     from app.domain.services.prompts.system import RuntimeEnvironment
     from app.infrastructure.external.execution import runtime as exec_runtime
 
     async def scenario(uow_factory, read_factory, database):
-        s = _build_skill_service(database, tmp_path)
+        disabled: list[str] = []
+        s = _build_skill_service(database, tmp_path, config_loader=lambda: SkillConfig(
+            discover_user=False, discover_workspace=False, disabled_skills=disabled))
+        dialogue = preset_mode == "dialogue"
         await s.initialize()
         async with uow_factory() as uow:
             await uow.workspace.add(Workspace(id="ws-dlg", name="工作区"))
         sessions = SessionService(uow_factory, read_uow_factory=read_factory, skills=s)
         session_obj = await sessions.create_session(
             workspace_id="ws-dlg",
-            active_preset_id="preset-emotional-support",
+            active_preset_id="preset-emotional-support" if dialogue else "preset-ppt",
         )
+        if not dialogue:
+            disabled.append("verification-critique")
         ledger = RunLedger(uow_factory, MemoryNotifier())
-        started = await ledger.start(session_obj.id)
+
+        async def freeze_legacy_snapshot(uow):
+            await s.accept(uow, session_obj.id, None)
+            run = await uow.run.get_active(session_obj.id)
+            await uow.run.save_snapshot(run.id, {
+                **run.config_snapshot,
+                "preset_preload_ids": ["preset-ppt", "presentation-design", "verification-critique"],
+            })
+
+        started = await ledger.start(session_obj.id, apply=freeze_legacy_snapshot if preset_mode == "legacy_frozen" else None)
 
         svc = AgentService.__new__(AgentService)
         svc._uow_factory = uow_factory
@@ -574,15 +649,15 @@ def test_dialogue_profile_skips_shell_and_browser_initialization(tmp_path, monke
         wd = SimpleNamespace(tmp=tmp_path, path=tmp_path, outputs=tmp_path / "outputs")
         svc._workdir = AsyncMock(return_value=wd)
         svc._run_files = AsyncMock(return_value=SimpleNamespace(workdir=wd, scope=object()))
+        capabilities = {Capability.FILE_ACCESS: CapabilityStatus.available(Capability.FILE_ACCESS)}
+        if dialogue:
+            capabilities.update({cap: CapabilityStatus.available(cap) for cap in
+                                 (Capability.LOCAL_COMMAND, Capability.BROWSER)})
         svc._environment = AsyncMock(return_value=RuntimeEnvironment(
             platform="macOS",
             workdir=str(tmp_path),
             uploads=str(tmp_path / "uploads"),
-            capabilities={
-                Capability.FILE_ACCESS: CapabilityStatus.available(Capability.FILE_ACCESS),
-                Capability.LOCAL_COMMAND: CapabilityStatus.available(Capability.LOCAL_COMMAND),
-                Capability.BROWSER: CapabilityStatus.available(Capability.BROWSER),
-            },
+            capabilities=capabilities,
         ))
         svc._llm_for_run = AsyncMock(return_value=ScriptedLLM([text("ok")]))
         svc._task_cls = SimpleNamespace(create=lambda task_runner: task_runner)
@@ -607,7 +682,8 @@ def test_dialogue_profile_skips_shell_and_browser_initialization(tmp_path, monke
 
         runner = await svc._create_task(session_obj, started.id, None)
         assert not shell_calls and not browser_calls
-        assert runner._flow._execution_profile == "dialogue"
+        assert runner._flow._execution_profile == ("dialogue" if dialogue else "default")
+        assert runner._skill_runtime.preset_preload_ids == (["preset-emotional-support"] if dialogue else [])
 
     with_database(tmp_path, scenario)
 

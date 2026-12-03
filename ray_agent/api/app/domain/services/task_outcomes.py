@@ -73,6 +73,27 @@ class TaskOutcomes:
     def event(self):
         return PlanEvent(plan=self.plan_tool.latest_plan.model_copy(deep=True), review_only=True)
 
+    async def _refresh_artifact(self, artifact) -> bool:
+        version = await self.fingerprint(artifact.path)
+        if artifact.version == version:
+            return False
+        artifact.version = version
+        artifact.state = 'generated' if version else 'pending'
+        for check in self.plan_tool.latest_plan.verifications:
+            if check.artifact_id == artifact.id and check.version != version:
+                check.state = 'stale'
+        return True
+
+    async def refresh_artifacts(self) -> bool:
+        plan = self.plan_tool.latest_plan
+        if not plan or self.files is None:
+            return False
+        changed = False
+        for artifact in plan.artifacts:
+            if artifact.delivery == 'file' and artifact.path:
+                changed |= await self._refresh_artifact(artifact)
+        return changed
+
     async def before(self, invocation):
         meta = invocation.verification
         if not meta: return None
@@ -85,14 +106,10 @@ class TaskOutcomes:
         if invocation.function_name in ('write_file','replace_in_file') and meta['purpose'] == 'verify':
             return ToolResult(success=False, message='写操作只能登记 repair；核验需实际读取或执行检查')
         if not artifact: return ToolResult(success=False, message="verification 引用不存在的成果 id")
-        version = await self.fingerprint(artifact.path)
-        invocation.verified_version = version
-        if artifact.version != version:
-            artifact.version = version
-            artifact.state = 'generated' if version else 'pending'
-            for c in self.plan_tool.latest_plan.verifications:
-                if c.artifact_id == artifact.id and c.version != version: c.state = 'stale'
+        if await self._refresh_artifact(artifact):
             invocation.events.append(self.event())
+        version = artifact.version
+        invocation.verified_version = version
         # 未取得实际版本时执行，但不复用或声明版本一致。
         records = self.plan_tool.latest_plan.verifications
         prior = next((c for c in reversed(records) if c.key == meta['key'] and c.artifact_id == artifact.id), None)
@@ -157,7 +174,9 @@ class TaskOutcomes:
                         artifact.state, artifact.error = 'delivered', None
                         changed = True
         repairing = invocation.verification and invocation.verification.get('purpose') == 'repair'
-        if invocation.function_name in ('write_file','replace_in_file','finalize_artifact') or repairing:
+        if invocation.function_name == 'shell_execute' and result.success:
+            changed |= await self.refresh_artifacts()
+        elif invocation.function_name in ('write_file','replace_in_file','finalize_artifact') or repairing:
             path = invocation.arguments.get('filepath')
             if repairing:
                 target = self.artifact(invocation.verification['artifact_id'])
@@ -181,6 +200,8 @@ class TaskOutcomes:
                 prior = next((c for c in reversed(plan.verifications) if c.key == meta['key'] and c.artifact_id == artifact.id), None)
                 passed = self.passed(result) if meta['purpose'] == 'verify' else None
                 state = 'passed' if passed is True else 'failed' if passed is False else 'executed'
+                if meta['purpose'] == 'verify' and artifact.version != invocation.verified_version:
+                    state = 'stale'
                 attempts = (prior.attempts if prior else 0) + 1 if state == 'failed' else (prior.attempts if prior and meta['purpose'] == 'repair' else 0)
                 record = Verification(key=meta['key'], artifact_id=artifact.id, condition=meta['condition'],
                     version=invocation.verified_version, call_id=invocation.call_id, state=state,

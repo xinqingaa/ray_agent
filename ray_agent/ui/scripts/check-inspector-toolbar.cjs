@@ -110,6 +110,11 @@ async function main() {
   const bar = host.querySelector('.task-inspector-tabs');
   const actionsWrap = host.querySelector('[data-toolbar-overflow]') || host.querySelector('.task-inspector-tabs > div:nth-child(2) > div');
   assert.ok(bar && actionsWrap, '顶栏与操作容器已挂载');
+  assert.deepEqual(
+    Array.from(bar.querySelectorAll('[role="tab"]')).map(tab => tab.getAttribute('aria-label')),
+    ['文件夹', '成果', '查看', '变更'],
+    '工作区右侧工作台保留统一且分工明确的 4 个页签',
+  );
 
   // 宽裕空间（96px）：全部 3 个图标直接可见，没有 >> 溢出入口
   setClientWidth(bar, 320);

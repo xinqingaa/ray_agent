@@ -451,7 +451,7 @@ function kinds(view) {
     id: 's',
     events: [
       ev(1, 'run', {status: 'running'}),
-      ev(2, 'message', {role: 'user', message: '交给我', attachments: [{id: 'up-1', filename: 'source.csv', size: 27, extension: '.csv', mime_type: 'text/csv'}]}),
+      ev(2, 'message', {role: 'user', message: '交给我', preset_id: 'sample-preset', attachments: [{id: 'up-1', filename: 'source.csv', size: 27, extension: '.csv', mime_type: 'text/csv'}]}),
       ev(3, 'message', {role: 'user', message: '再补一句'}),
       ev(4, 'message', {role: 'assistant', message: '结果在这里', attachments: [{id: 'out-1', filename: 'summary.json', size: 12, extension: 'json', filepath: '/home/ubuntu/summary.json'}]}),
       ev(5, 'message', {role: 'assistant', message: '已经交付。'}),
@@ -467,6 +467,7 @@ function kinds(view) {
   assert.equal(delivered.files.find((file) => file.id === 'out-1').source, 'delivery');
   assert.equal(delivered.files.find((file) => file.id === 'out-1').extension, '.json');
   assert.equal(delivered.timeline.filter((item) => item.kind === 'user')[1].injected, true);
+  assert.deepEqual(delivered.timeline.filter(item => item.kind === 'user').map(item => item.presetId), ['sample-preset', null]);
   console.log('PASS: 交付与最终回复分开；运行中的后一条用户消息标为注入');
 
   const compact = projectSession({
@@ -641,16 +642,23 @@ function kinds(view) {
   assert.equal(stoppedStream.timeline.some((item) => item.text === '停'), false);
   console.log('PASS: 轮次结束且没有同 attempt 助手消息、失败尝试或运行终态后没有临时条目');
 
-  const noUsage = resolveOutputRate({text: '你好', elapsedMs: 1000, turnEnded: true, completionTokens: null, modelMs: 1000, ttftMs: 200});
-  assert.equal(noUsage.estimated, true);
-  assert.ok(Math.abs(noUsage.tokensPerSecond - 1.4) < 1e-9);
+  const noUsage = resolveOutputRate({turnEnded: true, completionTokens: null, modelMs: 1000, ttftMs: 200});
+  assert.equal(noUsage, null);
+  const estimated = resolveOutputRate({text: '你好，这是足够长的中文回答内容，用于验证无 usage 时的估算分支。', elapsedMs: 1000, turnEnded: true, completionTokens: null, modelMs: 1000, ttftMs: 200});
+  assert.ok(estimated);
+  assert.equal(estimated.estimated, true);
+  assert.ok(estimated.tokensPerSecond > 0);
   const measured = resolveOutputRate({turnEnded: true, modelMs: 840, ttftMs: 210, completionTokens: 40});
+  assert.ok(measured);
   assert.equal(measured.estimated, false);
   assert.ok(Math.abs(measured.tokensPerSecond - (40 / ((840 - 210) / 1000))) < 1e-9);
-  const reasoned = resolveOutputRate({turnEnded: true, modelMs: 840, ttftMs: 210, completionTokens: 26, reasoningTokens: 24});
+  const reasoned = resolveOutputRate({turnEnded: true, modelMs: 840, ttftMs: 210, completionTokens: 34, reasoningTokens: 24});
+  assert.ok(reasoned);
+  assert.ok(reasoned);
   assert.equal(reasoned.estimated, false);
-  assert.ok(Math.abs(reasoned.tokensPerSecond - (2 / ((840 - 210) / 1000))) < 1e-9);
-  const liveOnly = resolveOutputRate({text: 'ab', elapsedMs: 1000, turnEnded: false, modelMs: 840, ttftMs: 210, completionTokens: 40});
+  assert.ok(Math.abs(reasoned.tokensPerSecond - (10 / ((840 - 210) / 1000))) < 1e-9);
+  const liveOnly = resolveOutputRate({text: '这是一段足够长的实时回答内容，用来验证运行中的字符估算分支。', elapsedMs: 1000, turnEnded: false, modelMs: 840, ttftMs: 210, completionTokens: 40});
+  assert.ok(liveOnly);
   assert.equal(liveOnly.estimated, true);
   console.log('PASS: 无 usage 或仍在生成时速度标为估算；有 usage 时按交接公式，推理 token 从分子扣除');
 

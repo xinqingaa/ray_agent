@@ -808,6 +808,7 @@ export function projectSession(input: ProjectSessionInput): SessionView {
         if (track) track.sawUser = true
         timeline.push({
           kind: 'user',
+          presetId: str(data.preset_id) ?? null,
           imageMode: data.image_mode === 'files' ? 'files' : 'auto',
           ...(Array.isArray(data.knowledge_references) && data.knowledge_references.length
             ? {references: data.knowledge_references as KnowledgeReference[]} : {}),

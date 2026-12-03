@@ -109,7 +109,7 @@ assert.match(html, />按计划执行</);
 assert.match(markup(PlanBar, {plan: proposalView.plan, proposal: true, execute: {onClick() {}, disabled: true}}), /disabled=""/);
 html = markup(RunEndBar, {status: 'cancelled', reasonText: '已停止生成'});
 assert.equal((html.match(/已停止生成/g) || []).length, 1);
-assert.doesNotMatch(html, /沙箱|你停止了|新的运行/); assert.match(html, /接着处理/);
+assert.doesNotMatch(html, /沙箱|你停止了|新的运行|继续任务/); assert.match(html, /可在下方输入补充要求继续对话/);
 assert.doesNotMatch(markup(RunEndBar, {status: 'failed', reasonText: '请求失败'}), /沙箱中/);
 for (const status of ['cancelled', 'interrupted', 'failed']) {
   const endWithContinue = markup(RunEndBar, {status, reasonText: '已结束', onContinue() {}});

@@ -59,7 +59,7 @@ def test_default_menu_is_small_and_expansion_applies_to_next_request():
         first, next_request, _ = h.llm.requests
         assert first.tool_names == ["enable_capabilities"]
         for menu in (first.tools, response_tools(first.tools)):
-            assert schemas_size(menu[0]) < 400 and schemas_size(menu) < 1200
+            assert schemas_size(menu[0]) < 500 and schemas_size(menu) < 1200
         results = tool_results(memory_messages(h.session))
         assert results["guessed"]["data"] == results["question"]["data"] == {"executed": False}
         assert fx.get("bad.txt") is None and fx.get("good.txt") == b"ok"

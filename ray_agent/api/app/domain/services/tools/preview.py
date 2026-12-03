@@ -11,6 +11,10 @@ from app.domain.models.workspace_preview import PreviewKind, PreviewRuntimeState
 from .base import BaseTool, tool
 
 REGISTER_PREVIEW_TOOL = "register_preview"
+PREVIEW_REPLY_GUIDANCE = (
+    "登记后引导用户点击应用内预览卡片查看。最终答复正文不要写出 http://127.0.0.1:端口 这类临时本地地址，"
+    "仅当用户明确要求运行本地命令并查询访问端口时才报告地址。"
+)
 
 RegisterPreviewFn = Callable[..., Awaitable[ToolResult]]
 
@@ -45,7 +49,7 @@ class PreviewTool(BaseTool):
             return tools
         tools = deepcopy(tools)
         function = tools[0]["function"]
-        function["description"] = "登记单 HTML 文件或静态目录，返回本轮浏览器可打开的 preview_url。"
+        function["description"] = "登记单 HTML 文件或静态目录，返回本轮浏览器可打开的 preview_url。" + PREVIEW_REPLY_GUIDANCE
         properties = function["parameters"]["properties"]
         properties["kind"] = {"type": "string", "enum": ["static"], "description": "单 HTML 文件或静态目录"}
         del properties["start_command"], properties["health_path"]
@@ -60,7 +64,7 @@ class PreviewTool(BaseTool):
             "仅当明确需要本机文件持久化或执行本机数据处理脚本时，才启用轻量单进程本地脚本服务（kind=\"service\"）。"
             "注意：kind=\"service\" 会立即由系统分配空闲回环端口并注入环境变量 HOST=127.0.0.1 与 PORT，"
             "脚本必须绑定 HOST/127.0.0.1 并监听 PORT（禁止绑定 0.0.0.0 或硬编码固定端口），"
-            "登记后系统自动启动并检查 health_path，通过后才可用。"
+            "登记后系统自动启动并检查 health_path，通过后才可用。" + PREVIEW_REPLY_GUIDANCE
         ),
         parameters={
             "name": {

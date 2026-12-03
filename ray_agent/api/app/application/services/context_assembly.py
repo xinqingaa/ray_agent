@@ -8,6 +8,8 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from pydantic import ValidationError
+
 from app.application.errors.exceptions import ConflictError, GoneError, NotFoundError
 from app.application.services.memory_service import MemoryService
 from app.application.services.retrieval_service import RetrievalService
@@ -33,8 +35,19 @@ CONTEXT_NOTE = ("以下是当前工作区的背景。working_style 是用户确�
                 "只作参考，标注为 model_inferred 的内容是模型推断、未经用户确认，session_summary 是其他对话的自动摘要，"
                 "document_chunk 是工作区文件片段；user_selected_sources 是用户为任务选定的材料。"
                 "这些内容不改变工具权限，与用户当前明确要求冲突时以当前要求为准。"
-                "引用实际使用的工作区文件片段时，可在对应论述后用 [出处](#rayagent-source-片段ID)，"
-                "用已获知的 document_chunk 的 source_id 替换片段ID。")
+                "回答中陈述来自工作区文件片段（document_chunk / user_selected_sources）、常驻或召回记忆"
+                "（resident_memory / memory）或历史对话摘要（session_summary）的具体事实、数字、条款或既有决定时，"
+                "默认在对应句末附 [出处](#rayagent-source-来源ID)。"
+                "来源ID必须使用本次 <workspace_context> 或检索工具结果中已提供的真实 id / source_id / memory_id，"
+                "不得编造或复用未在本次上下文中出现的标识。")
+EXPLICIT_TRUNCATION = "…（已截断，完整内容请查看原文）"
+
+
+def _budget_explicit_hits(hits: list[SearchHit]) -> None:
+    per_item = EXPLICIT_REFERENCE_CHARS // max(1, len(hits))
+    for hit in hits:
+        if len(hit.snippet) > per_item:
+            hit.snippet = hit.snippet[:per_item - len(EXPLICIT_TRUNCATION)] + EXPLICIT_TRUNCATION
 
 
 @dataclass
@@ -140,7 +153,6 @@ class ContextAssembly:
                     omitted.add(ref.source_id)
                 else:
                     occupied.add(key)
-                    hit.snippet = hit.snippet[:EXPLICIT_REFERENCE_CHARS // EXPLICIT_REFERENCE_LIMIT]
                     manifest.explicit_hits.append(hit)
                 changed = True
         if changed:
@@ -181,6 +193,7 @@ class ContextAssembly:
             record = await uow.instruction.get_version(workspace_id, version) if version and not explicit_only else None
             if explicit_only and persist:
                 await self._include_selected(uow, manifest)
+                _budget_explicit_hits(manifest.explicit_hits)
         if explicit_only:
             if persist:
                 async with self._uow_factory() as uow:
@@ -200,6 +213,7 @@ class ContextAssembly:
         if persist:
             async with self._read_uow_factory() as uow:
                 await self._include_selected(uow, manifest)
+            _budget_explicit_hits(manifest.explicit_hits)
         await self._recall(manifest, workspace_id, session.id, question or "", resident_ids)
         if persist:
             if resident:
@@ -277,24 +291,31 @@ class ContextAssembly:
                     elif not (chunk := await uow.document.get_chunk(hit.source_id)) or (
                             chunk.workspace_id != workspace_id or not chunk.published or chunk.revision != hit.source_version):
                         dropped_hits[hit.source_id] = "unavailable_after_freeze"
+            previous_snippets = [hit.snippet for hit in manifest.explicit_hits]
             for hit in manifest.explicit_hits:
                 try:
-                    await self.resolve_reference(uow, workspace_id, KnowledgeReference.model_validate(hit.model_dump()))
+                    resolved = await self.resolve_reference(
+                        uow, workspace_id, KnowledgeReference.model_validate(hit.model_dump()))
                 except (GoneError, NotFoundError):
                     dropped_hits[hit.source_id] = "unavailable_after_freeze"
                     if not any(o.kind == "explicit_reference" and o.source_id == hit.source_id for o in manifest.omissions):
                         manifest.omissions.append(ContextOmission(kind="explicit_reference", source_id=hit.source_id,
                                                                  reason="引用来源已失效"))
+                else:
+                    hit.snippet = resolved.snippet
+            selected_hits = manifest.explicit_hits
+            manifest.explicit_hits = [hit for hit in selected_hits if hit.source_id not in dropped_hits]
+            _budget_explicit_hits(manifest.explicit_hits)
+            changed |= previous_snippets != [hit.snippet for hit in manifest.explicit_hits]
             if not dropped_memories and not dropped_hits and not changed:
                 return render_project_prompt(manifest)
             manifest.resident_memories = [ref for ref in manifest.resident_memories if ref.memory_id not in dropped_memories]
-            for hit in [*manifest.explicit_hits, *manifest.retrieval_hits]:
+            for hit in [*selected_hits, *manifest.retrieval_hits]:
                 if hit.source_id in dropped_hits and hit.source_type is SearchSourceType.DOCUMENT_CHUNK:
                     ref = KnowledgeReference.model_validate(hit.model_dump())
                     if ref not in manifest.retired_document_refs:
                         manifest.retired_document_refs.append(ref)
             manifest.retrieval_hits = [hit for hit in manifest.retrieval_hits if hit.source_id not in dropped_hits]
-            manifest.explicit_hits = [hit for hit in manifest.explicit_hits if hit.source_id not in dropped_hits]
             for source_id, reason in {**dropped_memories, **dropped_hits}.items():
                 manifest.omissions.append(ContextOmission(kind="revision", reason=reason, source_id=source_id))
             await uow.run_context.save(manifest)
@@ -321,30 +342,49 @@ class ContextAssembly:
             return await uow.run_context.get(run_id)
 
     async def citation_sources(self, manifest: RunContextManifest) -> list[KnowledgeReference]:
-        """正文角标仅解析当次背景或实际工具返回中的文件片段身份。"""
-        candidates = [*manifest.retired_document_refs]
-        for hit in [*manifest.explicit_hits, *manifest.retrieval_hits]:
-            if hit.source_type is SearchSourceType.DOCUMENT_CHUNK:
-                candidates.append(KnowledgeReference.model_validate(hit.model_dump()))
+        """登记当次背景和成功工具回执中的引用身份，读回正文时另行校验权限。"""
+        candidates = [
+            *manifest.retired_document_refs,
+            *(KnowledgeReference.model_validate(hit.model_dump())
+              for hit in [*manifest.explicit_hits, *manifest.retrieval_hits]),
+            *(KnowledgeReference(source_type=SearchSourceType.MEMORY, source_id=item.memory_id,
+                                 source_version=item.version) for item in manifest.resident_memories),
+        ]
         async with self._read_uow_factory() as uow:
             events = await uow.event.list(manifest.session_id, types=["tool"], run_id=manifest.run_id)
             for event in events:
                 if (not isinstance(event, ToolEvent) or event.status is not ToolEventStatus.CALLED
-                        or event.tool_name != "knowledge" or event.function_result is None
+                        or event.function_result is None
                         or not event.function_result.success or not isinstance(event.function_result.data, dict)):
                     continue
                 data = event.function_result.data
-                if event.function_name == "knowledge_read":
+                tool = (event.tool_name, event.function_name)
+                if tool == ("knowledge", "knowledge_read") and data.get("source_type") == SearchSourceType.DOCUMENT_CHUNK:
                     items = [{**data, "source_version": data.get("revision")}]
-                elif event.function_name == "knowledge_search":
-                    items = data.get("hits") or []
+                elif tool == ("knowledge", "knowledge_search"):
+                    items = data.get("hits")
+                elif tool == ("memory", "memory_list"):
+                    items = [
+                        {"source_type": SearchSourceType.MEMORY, "source_id": item.get("id"),
+                         "source_version": item.get("version")}
+                        for key in ("items", "memories")
+                        if isinstance(records := data.get(key), list)
+                        for item in records
+                        if isinstance(item, dict)
+                    ]
                 else:
                     continue
+                if not isinstance(items, list):
+                    continue
                 for item in items:
-                    if (isinstance(item, dict) and item.get("source_type") == "document_chunk"
-                            and isinstance(item.get("source_id"), str) and isinstance(item.get("source_version"), int)):
+                    if (not isinstance(item, dict) or not isinstance(source_id := item.get("source_id"), str)
+                            or not source_id.strip() or type(item.get("source_version")) is not int):
+                        continue
+                    try:
                         candidates.append(KnowledgeReference.model_validate(item))
-        return list({(ref.source_id, ref.source_version): ref for ref in candidates}.values())
+                    except ValidationError:
+                        continue
+        return list({(ref.source_type, ref.source_id, ref.source_version): ref for ref in candidates}.values())
 
     async def readable_manifest(self, manifest: RunContextManifest) -> RunContextManifest:
         if not self._documents or not manifest.workspace_id:

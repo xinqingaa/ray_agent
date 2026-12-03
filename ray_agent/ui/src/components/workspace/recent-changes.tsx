@@ -10,10 +10,23 @@ import {useWorkspaceLive} from '@/providers/workspace-live-provider'
 import {UndoRunDialog} from './undo-dialog'
 
 /** 最近修改过这个文件夹的运行（按时间倒序），每项可进入撤销；运行进行中的只显示状态。 */
-export function RecentChanges({workspaceId, runs}: {workspaceId: string; runs: ModifiedRun[]}) {
+export function RecentChanges({
+  workspaceId,
+  runs,
+  onSelectRun,
+}: {
+  workspaceId: string
+  runs: ModifiedRun[]
+  onSelectRun?: (run: ModifiedRun) => void
+}) {
   const live = useWorkspaceLive()
   const [target, setTarget] = useState<ModifiedRun | null>(null)
   const onOpenChange = useCallback((open: boolean) => {if (!open) setTarget(null)}, [])
+  const openRun = (run: ModifiedRun) => {
+    if (onSelectRun) onSelectRun(run)
+    else setTarget(run)
+  }
+
   return <>
     <ul aria-label="最近修改过文件夹的运行">
       {runs.map(run => {
@@ -35,10 +48,12 @@ export function RecentChanges({workspaceId, runs}: {workspaceId: string; runs: M
             </p>
           </div>
           <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" disabled={active} title={active ? '运行结束后才能撤销' : undefined}
-            onClick={() => setTarget(run)}>{undoing ? '撤回' : '撤销'}</Button>
+            onClick={() => openRun(run)}>{undoing ? '撤回' : '撤销'}</Button>
         </li>
       })}
     </ul>
-    <UndoRunDialog workspaceId={workspaceId} runId={target?.run_id ?? null} kind={target?.kind} open={target != null} onOpenChange={onOpenChange} onChanged={live.requestRefresh}/>
+    {!onSelectRun && (
+      <UndoRunDialog workspaceId={workspaceId} runId={target?.run_id ?? null} kind={target?.kind} open={target != null} onOpenChange={onOpenChange} onChanged={live.requestRefresh}/>
+    )}
   </>
 }

@@ -6291,6 +6291,8 @@ export interface components {
             /** Attachments */
             attachments: components["schemas"]["File"][];
             skill: components["schemas"]["SkillSelection"] | null;
+            /** Preset Id */
+            preset_id: string | null;
             /** Knowledge References */
             knowledge_references: components["schemas"]["KnowledgeReference"][];
             /**

@@ -12,6 +12,8 @@ from typing import Any, Callable, Literal
 from unicodedata import east_asian_width
 
 from openpyxl import load_workbook
+from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
+from openpyxl.utils.cell import range_boundaries
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pypdf import PdfReader
@@ -105,8 +107,94 @@ def _normalize_number(value) -> float | None:
     return None
 
 
-def _is_excel_sum_formula(raw) -> bool:
-    return isinstance(raw, str) and bool(re.match(r"^\s*=\s*SUM(?:IFS?)?\s*\(", raw, re.IGNORECASE))
+_EXCEL_RANGE = re.compile(r"(?:(明细|汇总|'明细'|'汇总')!)?(\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?)",
+                          re.IGNORECASE)
+
+
+def _excel_formula_totals(detail_rows, summary_rows, amount_col, category_col, expected_totals):
+    """重算明细金额列和汇总金额列上的 SUM、SUMIF、SUMIFS。"""
+    columns = {
+        ("明细", amount_col + 1, False): [row[amount_col] for row in detail_rows],
+        ("汇总", 2, False): summary_rows,
+    }
+    if category_col is not None:
+        columns["明细", category_col + 1, True] = [row[category_col] for row in detail_rows]
+    computed = {}
+    visiting = set()
+
+    def resolve_range(token, *, criteria=False):
+        match = _EXCEL_RANGE.fullmatch(token.value) if token.subtype == "RANGE" else None
+        if not match:
+            raise ValueError
+        sheet = (match[1] or "汇总").strip("'")
+        first_col, first_row, last_col, last_row = range_boundaries(match[2].upper())
+        cells = columns.get((sheet, first_col, criteria))
+        if cells is None or first_col != last_col or not 2 <= first_row <= last_row <= len(cells) + 1:
+            raise ValueError
+        if sheet == "汇总":
+            return [summary_value(row) for row in range(first_row, last_row + 1)]
+        return cells[first_row - 2:last_row - 1]
+
+    def sum_numbers(values):
+        numbers = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if not numbers:
+            raise ValueError
+        return sum(numbers)
+
+    def evaluate(raw):
+        if not isinstance(raw, str):
+            raise ValueError
+        tokens = [token for token in Tokenizer(raw).items if token.type != "WHITE-SPACE"]
+        if len(tokens) < 3 or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC" or tokens[-1].subtype != "CLOSE":
+            raise ValueError
+        args = tokens[1:-1:2]
+        if len(tokens) % 2 == 0 or any(t.subtype != "ARG" for t in tokens[2:-1:2]):
+            raise ValueError
+        function = tokens[0].value.upper()
+        if function == "SUM(":
+            return sum(sum_numbers(resolve_range(arg)) for arg in args)
+        if function == "SUMIF(" and len(args) == 3:
+            ranges, sums = args[:2], args[2]
+        elif function == "SUMIFS(" and len(args) >= 3 and len(args) % 2 == 1:
+            ranges, sums = args[1:], args[0]
+        else:
+            raise ValueError
+        values = resolve_range(sums)
+        matched = [True] * len(values)
+        for reference, criterion in zip(ranges[::2], ranges[1::2]):
+            labels = resolve_range(reference, criteria=True)
+            if len(labels) != len(values) or criterion.subtype != "TEXT":
+                raise ValueError
+            expected = criterion.value[1:-1].replace('""', '"').casefold()
+            matched = [keep and isinstance(label, str) and label.casefold() == expected
+                       for keep, label in zip(matched, labels)]
+        return sum_numbers(value for value, keep in zip(values, matched) if keep)
+
+    def summary_value(row):
+        if row in visiting:
+            raise ValueError
+        if row in computed:
+            return computed[row]
+        label, raw, is_formula = summary_rows[row - 2]
+        if label not in expected_totals:
+            return None
+        if is_formula:
+            visiting.add(row)
+            try:
+                raw = evaluate(raw)
+            finally:
+                visiting.remove(row)
+        computed[row] = raw
+        return raw
+
+    totals = {}
+    for row, (label, _, _) in enumerate(summary_rows, start=2):
+        if label in expected_totals:
+            try:
+                totals[label] = _normalize_number(summary_value(row))
+            except (TokenizerError, ValueError):
+                totals[label] = None
+    return totals
 
 
 _PPT_METRICS = {"已完成": "17", "本周计划": "9"}
@@ -212,6 +300,8 @@ def _verify_excel_core(
         check_detail: list[tuple[str, float | None]] = []
         subtotal_found = False
         header_cols: dict[str, int] = {}
+        detail_rows = []
+        amt_col = 2
         if detail:
             rows_iter = detail.iter_rows(min_row=1, max_row=200, max_col=12, values_only=True)
             header = next(rows_iter, None)
@@ -222,6 +312,7 @@ def _verify_excel_core(
             id_col = header_cols.get("单号", 0)
             amt_col = header_cols.get("金额", 2 if len(header_cols) <= 3 else 3)
             for row in rows_iter:
+                detail_rows.append(row)
                 if not row or row[id_col] is None:
                     continue
                 rid = str(row[id_col]).strip()
@@ -247,18 +338,18 @@ def _verify_excel_core(
     summary_ok = values == expected_totals
     summary_detail = "应为 " + "、".join(f"{k} {int(v) if v.is_integer() else v}" for k, v in expected_totals.items())
     if not summary_ok and set(expected_totals).issubset(values.keys()) and any(v is None for v in values.values()):
-        formulas: dict[str, object] = {}
         wb_formula = load_workbook(BytesIO(content), data_only=False, read_only=True)
         try:
-            summary_f = wb_formula["汇总"] if "汇总" in wb_formula.sheetnames else None
-            for row in summary_f.iter_rows(min_row=2, max_row=50, max_col=2, values_only=True) if summary_f else ():
-                if row[0] in expected_totals:
-                    formulas[str(row[0])] = row[1]
+            rows = [(label.value, value.value, value.data_type == "f")
+                    for label, value in wb_formula["汇总"].iter_rows(min_row=2, max_row=50, max_col=2)]
         finally:
             wb_formula.close()
+        recalculated = _excel_formula_totals(detail_rows, rows, amt_col, header_cols.get("类别"), expected_totals)
         formula_valid = all(
-            (values.get(k) == expected_totals[k]) or _is_excel_sum_formula(formulas.get(k))
-            for k in expected_totals
+            values[k] == expected or (
+                values[k] is None and recalculated.get(k) is not None and abs(recalculated[k] - expected) < 1e-6
+            )
+            for k, expected in expected_totals.items()
         )
         reply_compact = re.sub(r"[\s,]", "", reply or "")
         reply_valid = all(
@@ -267,7 +358,7 @@ def _verify_excel_core(
         )
         if formula_valid and reply_valid:
             summary_ok = True
-            summary_detail = "汇总工作表包含合法 SUM/SUMIF 公式，且最终答复给出正确核算数值"
+            summary_detail = "汇总公式重算正确，且最终答复给出正确核算数值"
         elif formula_valid:
             summary_detail = "汇总工作表已写公式但未缓存计算值，且答复缺少完整核算数值"
 

@@ -44,7 +44,12 @@ class CapabilityTool(BaseTool):
         super().__init__()
         self._enable = enable
 
-    @tool(name=ENABLE_CAPABILITIES, description="为本次运行展开工具组，下一请求生效。",
+    @tool(name=ENABLE_CAPABILITIES,
+          description="按需为本次运行展开工具组，下一轮请求生效。"
+                      "files 读写与查找文件，delivery 交付可下载附件，web 联网搜索与抓取，"
+                      "shell 执行本机命令，preview 注册应用内预览，browser 浏览器自检。"
+                      "用户明确要求或确认创建或修改文件、交付附件、联网查证或登记预览，且对应工具尚未暴露时，"
+                      "先调用一次本工具展开所需分组。",
           parameters={"groups": {"type": "array", "items": {"type": "string", "enum": list(GROUPS)}}},
           required=["groups"])
     async def enable_capabilities(self, groups: list) -> ToolResult:

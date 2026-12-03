@@ -370,6 +370,6 @@ export function WorkspaceSessionPage() {
   const inspector = useTaskInspector(true)
   useCanonicalSessionRoute(sid, workspace.id)
   return <SessionDetailView key={sid} sessionId={sid} workspace={workspace} inspector={inspector} sourceRefresh={change.signal}
-    renderRunTopSummary={runId => <RunChangesBar key={`top:${runId}`} workspace={workspace} runId={runId} placement="top"/>}
-    renderRunActions={runId => <RunChangesBar key={`foot:${runId}`} workspace={workspace} runId={runId} placement="footer"/>}/>
+    renderRunTopSummary={(runId, onOpenChange) => <RunChangesBar key={`top:${runId}`} workspace={workspace} runId={runId} placement="top" onOpenChange={onOpenChange}/>}
+    renderRunActions={(runId, onOpenChange) => <RunChangesBar key={`foot:${runId}`} workspace={workspace} runId={runId} placement="footer" onOpenChange={onOpenChange}/>}/>
 }

@@ -9,7 +9,8 @@ const ui=new Proxy({}, {get:(_,name)=>props=>React.createElement(name==='Button'
 function load(file){
  if(cache[file])return cache[file];const exports={};cache[file]=exports;
  const code=ts.transpileModule(fs.readFileSync(root+'/src/'+file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- new Function('require','exports',code)(name=>{
+ try {new Function('require','exports',code)(name=>{
+  if(name.endsWith('.css'))return {};
   if(name==='react')return React;if(name==='react/jsx-runtime')return require(name);
   if(name==='@/components/ui/icons')return new Proxy({}, {get:()=>()=>null});
   if(name==='sonner')return {toast:{error(){}}};
@@ -19,14 +20,18 @@ function load(file){
   if(name==='@/components/ui/level-slider')return load('components/ui/level-slider.tsx');
   if(name.startsWith('@/components/ui/'))return ui;
   if(name.startsWith('@tauri-apps/'))return require(name);
-  if(name.startsWith('@/'))return load(name.slice(2)+'.'+(name.includes('components/')?'tsx':'ts'));
+  if(name.startsWith('@/')){
+   const base=path.join(root,'src',name.slice(2)).replace(/\.(?:tsx?|jsx?)$/,'');
+   const hit=['','.tsx','.ts','/index.tsx','/index.ts'].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate)&&fs.statSync(candidate).isFile());
+   if(hit)return load(path.relative(path.join(root,'src'),hit));
+  }
   if(name.startsWith('.')){
-   const base=path.resolve(root,'src',path.dirname(file),name);
+   const base=path.resolve(root,'src',path.dirname(file),name).replace(/\.(?:tsx?|jsx?)$/,'');
    const hit=['.tsx','.ts',''].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate)&&fs.statSync(candidate).isFile());
    if(hit)return load(path.relative(path.join(root,'src'),hit));
   }
   throw Error(name+' from '+file);
- },exports);return exports;
+ },exports);} catch(error) {throw new Error(`${file}: ${error.message}`,{cause:error})}return exports;
 }
 const model=(id,levels,ordered)=>({id,vendor:'fixture',vendor_label:'Fixture',context_window:1000000,max_output:393216,choices:['disabled',...levels],default_choice:levels[0],
  reasoning_options:[{id:'disabled',enabled:false},...levels.map(id=>({id,enabled:true}))],reasoning_ordered:ordered,reasoning_family:'one',temperature_when:'disabled',temperature_max:2});

@@ -192,6 +192,7 @@ def test_undo_restores_the_pre_run_versions_and_removes_only_files_the_run_creat
         assert all(entry.status == "undoable" for entry in entries.values())
         preview = await service.preview(ws, "run-1", "a.txt")
         assert preview.kind == "diff" and "-第二次" in preview.diff and "+原始" in preview.diff
+        assert preview.warning == ""
         wire = RunChangesResponse.of(listing).model_dump(mode="json")  # 接口投影能序列化
         assert {entry["relative_path"]: entry["status"] for entry in wire["entries"]}["a.txt"] == "undoable"
         assert ChangePreviewResponse.of(preview).model_dump(mode="json")["kind"] == "diff"
@@ -282,6 +283,10 @@ def test_undo_does_not_silently_drop_an_external_edit_made_between_two_writes_of
         assert [outcome.status for outcome in forced] == ["restored", "restored"]
         assert (folder / "a.txt").read_text(encoding="utf-8") == "原始A"
         assert (folder / "n.txt").read_text(encoding="utf-8") == "用户改写的新文件，也比较长"
+        (folder / "a.txt").write_text("运行结束后用户再次修改", encoding="utf-8")
+        warning = (await service.preview(ws, "run-1", "a.txt")).warning
+        assert "运行期间这个文件被外部修改过" in warning
+        assert "运行之后又被修改过" in warning and "强制撤销会覆盖当前内容" in warning
     scenario(tmp_path, body)
 
 
@@ -299,6 +304,9 @@ def test_undo_conflicts_after_external_edits_and_only_an_explicit_force_overwrit
         entries = {entry.relative_path: entry for entry in (await service.changes(ws, "run-1")).entries}
         assert entries["c.txt"].status == entries["d.txt"].status == "conflict"
         assert entries["c.txt"].can_force and not entries["d.txt"].can_force
+        warning = (await service.preview(ws, "run-1", "c.txt")).warning
+        assert "运行之后又被修改过" in warning and "强制撤销会覆盖当前内容" in warning
+        assert "不会自动删除" in (await service.preview(ws, "run-1", "d.txt")).warning
 
         first = (await service.undo(ws, "run-1", [UndoItem("c.txt"), UndoItem("d.txt")]))
         assert [outcome.status for outcome in first] == ["conflict", "conflict"]
@@ -318,6 +326,9 @@ def test_undo_conflicts_after_external_edits_and_only_an_explicit_force_overwrit
         # 新建的文件即使带 force 也不删除
         forced_new = await service.undo(ws, "run-1", [UndoItem("d.txt", force=ForceCurrent(exists=True))])
         assert forced_new[0].status == "conflict" and (folder / "d.txt").exists()
+        (folder / "c.txt").unlink()
+        (folder / "c.txt").mkdir()
+        assert "目标现在不是普通文件" in (await service.preview(ws, "run-1", "c.txt")).warning
     scenario(tmp_path, body)
 
 

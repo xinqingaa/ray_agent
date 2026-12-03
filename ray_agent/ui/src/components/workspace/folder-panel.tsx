@@ -13,7 +13,8 @@ import {ScrollArea} from '@/components/ui/scroll-area'
 import {SegmentedControl} from '@/components/ui/segmented-control'
 import {FilePreview} from '@/components/preview/file-preview'
 import {FileRow} from '@/components/preview/file-row'
-import {ManagedPreviewList} from '@/components/preview/managed-preview-list'
+import {filterDeliveriesExcludingPreviews, ManagedPreviewList} from '@/components/preview/managed-preview-list'
+import {isHtmlFilename} from '@/components/preview/preview-menu'
 import {useFolderTree} from '@/hooks/use-folder-tree'
 import {ApiError} from '@/lib/api/fetch'
 import {documentsApi, type IndexSummary} from '@/lib/api/documents'
@@ -40,6 +41,8 @@ import {FolderTree} from './folder-tree'
 import {FolderToolbarActions} from './folder-toolbar-actions'
 import {DeleteEntryDialog} from './delete-entry-dialog'
 import {RecentChanges} from './recent-changes'
+import {ShellChangesPanel, type WorkspaceChangeTarget} from './run-changes-bar'
+import {UndoRunPanel} from './undo-dialog'
 
 function remainingIndexStatus(summary: IndexSummary) {
   const parts: string[] = []
@@ -89,14 +92,22 @@ function describeUpload(names: Array<{asked: string; saved: string}>, failed: Ar
  * 文件夹随外部变更（工作区页的变更订阅）按受影响的目录刷新；正在预览的文件被改动时提示重新载入。
  * 有运行修改过文件夹时多一个“最近修改”页，列出这些运行并可进入撤销。
  */
-export type FolderPanelRef = {addFiles: (files: File[], directory?: string) => void; closePreview: () => void; target: string}
+export type FolderPanelRef = {
+  addFiles: (files: File[], directory?: string) => void
+  closePreview: () => void
+  openFile: (relativePath: string) => void
+  openChange: (target: WorkspaceChangeTarget) => void
+  closeChange: () => void
+  target: string
+}
 
-export function FolderPanel({workspace, deliveries, previews, onOpenManagedPreview, onPreviewUpdated, onPreviewDeleted, onAskAgentFix, onOpenDelivery, deliveryStatus, deliveryLabel = '本次交付', deliveryEmpty = '这个对话还没有交付文件。', onClose, embedded = false, onOpenWorkingStyle, className, selectedTab, toolbarTarget, readPaths, initialPreview, onBackToKnowledge, visible = true, ref}: {
+export function FolderPanel({workspace, deliveries, previews, onOpenManagedPreview, onOpenFullscreenManagedPreview, onPreviewUpdated, onPreviewDeleted, onAskAgentFix, onOpenDelivery, onOpenFullscreenDelivery, deliveryStatus, deliveryLabel = '本次交付', deliveryEmpty = '这个对话还没有交付文件。', onClose, embedded = false, onOpenWorkingStyle, className, selectedTab, toolbarTarget, readPaths, initialPreview, onBackToKnowledge, visible = true, ref}: {
   workspace: WorkspaceItem
   /** 会话里的交付文件；工作区首页没有会话，传空则不显示“本次成果” */
   deliveries?: FileView[]
   previews?: ManagedPreview[]
   onOpenManagedPreview?: (preview: ManagedPreview) => void
+  onOpenFullscreenManagedPreview?: (preview: ManagedPreview) => void
   onPreviewUpdated?: (preview: ManagedPreview) => void
   onPreviewDeleted?: (previewId: string) => void
   onAskAgentFix?: (prompt: string) => void
@@ -104,6 +115,7 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   deliveryEmpty?: string
   deliveryStatus?: {loading: boolean; refreshing?: boolean; error?: string | null; retry: () => void}
   onOpenDelivery?: (file: FileView) => void
+  onOpenFullscreenDelivery?: (file: FileView) => void
   onClose?: () => void
   /** 嵌在带切换栏的面板里时用更矮的标题行 */
   embedded?: boolean
@@ -147,6 +159,7 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   const editRef = useRef<EntryEdit | null>(null)
   const busyRef = useRef(false)
   const [removing, setRemoving] = useState<{path: string; entry: RootEntry} | null>(null)
+  const [activeChange, setActiveChange] = useState<WorkspaceChangeTarget | null>(null)
   const showDelivered = deliveries != null || (previews != null && previews.length > 0)
   const showRecent = condition.writable && runs.length > 0
   const standaloneTab = tab === 'delivered' && showDelivered ? 'delivered' : tab === 'recent' && showRecent ? 'recent' : 'folder'
@@ -160,6 +173,10 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   useEffect(() => {
     if (!editable) {setEditing(null); setRemoving(null)}
   }, [editable, folder?.root_id])
+
+  useEffect(() => {
+    if (!condition.writable) setActiveChange(null)
+  }, [condition.writable, folder?.root_id])
 
   // 最近修改过文件夹的运行：随变化批次与租约的释放重读（运行结束没有单独的推送，租约释放是它的信号）
   const leaseId = live.lease?.id ?? null
@@ -318,6 +335,14 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   useImperativeHandle(ref, () => ({
     target,
     closePreview: () => open(null),
+    openFile: relativePath => {
+      if (!folder) return
+      setSelected({path: relativePath, kind: 'file'})
+      open({kind: 'root', rootId: folder.root_id, path: relativePath, filename: relativePath.split('/').at(-1) || relativePath, size: null})
+      setOpenedOn('folder')
+    },
+    openChange: next => setActiveChange(next),
+    closeChange: () => setActiveChange(null),
     addFiles: (files, directory) => {open(null); void upload(files, directory)},
   }))
 
@@ -420,7 +445,12 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
     const previewReveal = canReveal && (visiblePreview.kind === 'root' || visiblePreview.kind === 'root_dir')
       ? () => void reveal(visiblePreview.path)
       : undefined
-    body = <div className="flex min-h-0 flex-1 flex-col">
+    const previewKey = visiblePreview.kind === 'root' || visiblePreview.kind === 'root_dir'
+      ? `${visiblePreview.kind}:${visiblePreview.path}`
+      : visiblePreview.kind === 'managed'
+        ? `managed:${visiblePreview.previewId}`
+        : `file:${visiblePreview.filename}`
+    body = <div key={previewKey} className="inspector-detail-enter flex min-h-0 flex-1 flex-col">
       {stale && <div role="status" className="flex shrink-0 items-center gap-2 border-b bg-state-waiting-soft px-3 py-2 text-xs">
         <span className="min-w-0 flex-1">{visiblePreview.kind === 'root_dir' ? '这个静态站点下的文件刚被修改。' : '这个文件刚被修改或删除。'}</span>
         <Button type="button" variant="ghost" size="xs" onClick={() => {setStale(false); setRevision(value => value + 1)}}>重新载入</Button>
@@ -436,7 +466,9 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
         onBack={visiblePreview === initialPreview && onBackToKnowledge ? onBackToKnowledge : () => open(null)}/></div>
     </div>
   } else if (activeTab === 'delivered') {
-    const hasPreviews = Boolean(previews?.length)
+    const regularDeliveries = filterDeliveriesExcludingPreviews(deliveries, previews ?? [])
+    const hasHtmlDeliveries = Boolean(deliveries?.some(file => isHtmlFilename(file.filename)))
+    const hasPreviews = Boolean(previews?.length) || hasHtmlDeliveries
     body = <ScrollArea className="min-h-0 flex-1"><div className="px-3 pb-3">
       {deliveryStatus?.error && (Boolean(deliveries?.length) || hasPreviews) && <div role="alert" className="mb-2 flex items-center gap-2 rounded-lg border border-state-failed/30 bg-state-failed-soft px-2.5 py-2 text-xs text-state-failed">
         <span className="min-w-0 flex-1 wrap-anywhere">{deliveryStatus.error}</span>
@@ -446,7 +478,9 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
         previews={previews ?? []}
         htmlDeliveries={deliveries}
         onOpen={item => onOpenManagedPreview ? onOpenManagedPreview(item) : open({kind: 'managed', previewId: item.id, initial: item})}
+        onOpenFullscreen={onOpenFullscreenManagedPreview}
         onOpenDelivery={file => onOpenDelivery ? onOpenDelivery(file) : open({kind: 'attachment', id: file.id, filename: file.filename, size: file.size})}
+        onOpenDeliveryFullscreen={onOpenFullscreenDelivery}
         onUpdated={onPreviewUpdated}
         onDeleted={onPreviewDeleted}
         onReveal={canReveal ? item => void reveal(item.relative_path) : undefined}
@@ -454,16 +488,16 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
           if (file.rootId === folder.root_id && file.relativePath) void reveal(file.relativePath)
         } : undefined}
       />
-      {deliveryStatus?.error && !deliveries?.length && !hasPreviews ? <div className="space-y-1 px-2 py-6 text-center">
+      {deliveryStatus?.error && !regularDeliveries.length && !hasPreviews ? <div className="space-y-1 px-2 py-6 text-center">
         <p role="alert" className="text-meta text-state-failed">{deliveryStatus.error}</p>
         <Button size="xs" variant="ghost" disabled={deliveryStatus.refreshing} onClick={deliveryStatus.retry}>重试</Button>
-      </div> : !deliveries?.length && !hasPreviews && deliveryStatus?.loading ? <p role="status" className="px-2 py-8 text-center text-meta text-muted-foreground">正在读取最近对话的交付…</p>
-        : deliveries?.length ? <h2 className="flex items-center justify-between px-1.5 py-1.5 text-xs font-medium text-faint">
+      </div> : !regularDeliveries.length && !hasPreviews && deliveryStatus?.loading ? <p role="status" className="px-2 py-8 text-center text-meta text-muted-foreground">正在读取最近对话的交付…</p>
+        : regularDeliveries.length ? <h2 className="flex items-center justify-between px-1.5 py-1.5 text-xs font-medium text-faint">
           <span>{deliveryLabel}</span>
           {deliveryStatus?.refreshing && <span role="status">正在刷新…</span>}
         </h2>
         : !hasPreviews && !deliveryStatus?.error ? <p className="px-2 py-8 text-center text-meta text-muted-foreground">{deliveryEmpty}</p> : null}
-      {deliveries?.map(file => {
+      {regularDeliveries.map(file => {
         const rootId = folder?.root_id
         const inFolder = rootId && file.rootId === rootId && file.relativePath ? file.relativePath : null
         // 右键菜单与「更多」菜单共用这一份定义
@@ -488,11 +522,35 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
       })}
     </div></ScrollArea>
   } else if (activeTab === 'recent') {
-    body = <ScrollArea className="min-h-0 flex-1"><div className="space-y-2 p-2">
-      <h2 className="px-1.5 py-1 text-xs font-medium text-faint">最近修改</h2>
-      {runs.length > 0 ? <RecentChanges workspaceId={workspace.id} runs={runs}/>
-        : <p className="px-2 py-6 text-center text-meta text-muted-foreground">暂无可查看的修改记录。</p>}
-    </div></ScrollArea>
+    if (activeChange) {
+      const changeKey = `${activeChange.kind}:${activeChange.runId}`
+      body = (
+        <div key={changeKey} className="inspector-detail-enter flex min-h-0 flex-1 flex-col">
+          {activeChange.kind === 'undo' ? (
+            <UndoRunPanel
+              workspaceId={workspace.id}
+              runId={activeChange.runId}
+              kind={activeChange.runKind}
+              onBack={() => setActiveChange(null)}
+              onChanged={live.requestRefresh}
+            />
+          ) : (
+            <ShellChangesPanel
+              workspaceId={workspace.id}
+              runId={activeChange.runId}
+              onBack={() => setActiveChange(null)}
+            />
+          )}
+        </div>
+      )
+    } else {
+      body = <ScrollArea className="min-h-0 flex-1"><div className="space-y-2 p-2">
+        <h2 className="px-1.5 py-1 text-xs font-medium text-faint">最近变更</h2>
+        {runs.length > 0 ? <RecentChanges workspaceId={workspace.id} runs={runs}
+          onSelectRun={run => setActiveChange({kind: 'undo', runId: run.run_id, runKind: run.kind})}/>
+          : <p className="px-2 py-6 text-center text-meta text-muted-foreground">暂无可查看的变更记录。</p>}
+      </div></ScrollArea>
+    }
   } else if (activeTab === 'inspect') {
     body = <p className="px-4 py-8 text-center text-meta text-faint">选择文件夹或成果中的文件进行预览。</p>
   } else if (!folder || !condition.folderAvailable) {
@@ -565,7 +623,7 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
         options={[
           {value: 'folder', label: '文件夹'},
           ...(deliveries ? [{value: 'delivered' as const, label: deliveries.length ? `本次成果 ${deliveries.length}` : '本次成果'}] : []),
-          ...(showRecent ? [{value: 'recent' as const, label: '最近修改'}] : []),
+          ...(showRecent ? [{value: 'recent' as const, label: '变更'}] : []),
         ]}/>
     </div>}
     {body}

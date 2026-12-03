@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from app.application.services import evaluation_service
-from app.application.services.evaluation_cases import verify_brief, verify_excel, verify_ppt
+from app.application.services.evaluation_cases import verify_a1_excel_dirty, verify_brief, verify_excel, verify_ppt
 from app.application.services.evaluation_service import EvaluationService
 from app.domain.models.evaluation import EvaluationStart
 from app.infrastructure.external.evaluation.sidecar import CaseRun, CoreVersion
@@ -175,6 +175,41 @@ def test_verify_ppt_extracts_tables_and_groups_and_verify_excel_handles_uncached
     assert not verify_excel({"报销.xlsx": xlsx_buf.getvalue()}, reply="已完成")[2].passed
     ok_checks = verify_excel({"报销.xlsx": xlsx_buf.getvalue()}, reply="交通 500 元，办公 400 元，总额 900 元")
     assert all(c.passed for c in ok_checks), ok_checks
+
+
+def test_a1_excel_recalculates_uncached_ranges_and_rejects_placeholder_totals():
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    detail = workbook.active
+    detail.title = "明细"
+    detail.append(["单号", "类别", "金额", "备份金额"])
+    for rid, category, amount in [("R01", "交通", 320), ("R02", "交通", 180),
+                                  ("R03", "办公", 1245.5), ("R04", "办公", 154.5)]:
+        detail.append([rid, category, amount, amount])
+    summary = workbook.create_sheet("汇总")
+    summary.append(["类别", "金额"])
+    summary.append(["交通", '=SUMIF(明细!B2:B5,"交通",明细!C2:C5)'])
+    summary.append(["办公", '=SUMIFS(\'明细\'!$C$2:$C$5,\'明细\'!$B$2:$B$5,"办公")'])
+    summary.append(["总额", "=SUM(B2:B3)"])
+
+    def checks():
+        data = BytesIO()
+        workbook.save(data)
+        return [c.passed for c in verify_a1_excel_dirty({"out.xlsx": data.getvalue()}, "交通 500 办公 1400 总额 1900")]
+
+    assert checks() == [True, True, True]
+    summary["B4"] = "=SUM('明细'!$C$2:$C$5)"
+    assert checks() == [True, True, True]
+    summary["B4"].data_type = "s"
+    assert checks() == [True, True, False]
+    for invalid in ("=SUM(1900)", "=SUM(明细!D2:D5)", "=SUM(明细!C6:C9)", "=SUM(明细!C2:C4)", "=SUM(B2:B4)"):
+        summary["B4"] = invalid
+        assert checks() == [True, True, False], invalid
+    for row in range(2, 5):
+        summary[f"B{row}"] = "=SUM(0)"
+    assert checks() == [True, True, False]
 
 
 def test_caserun_metrics_and_trace_aggregation():

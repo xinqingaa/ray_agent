@@ -12,7 +12,7 @@ import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -22,18 +22,21 @@ from app.application.errors.exceptions import AppException, BadRequestError, Con
 from app.application.services.agent_service import AgentService, pending_starts
 from app.application.services.background_jobs import BackgroundJobRunner
 from app.application.services.data_service import RESET_CONFIRMATION, DataService, data_cleanup_handler
-from app.application.services.preview_runtime_service import PreviewRuntimeService
+from app.application.services import preview_runtime_service
+from app.application.services.preview_runtime_service import PreviewRuntimeService, RunningPreview
 from app.application.services.root_access import RootBindings
 from app.application.services.session_service import SessionService
 from app.application.services.static_preview_service import StaticPreviewService
 from app.application.services.workspace_service import WorkspaceService, workspace_delete_handler
+from app.domain.external.process_executor import ProcessState
 from app.domain.external.workspace_files import FileLimits
 from app.domain.models.app_config import AgentConfig, ToolPolicy, ToolPolicyConfig
 from app.domain.models.error import ErrorCode
-from app.domain.models.event import ApprovalEvent, ApprovalStatus, PreviewEvent, ToolEvent
+from app.domain.models.event import ApprovalEvent, ApprovalStatus, PreviewEvent, ToolEvent, ToolEventStatus
 from app.domain.models.operation import OperationKind, OperationStatus
 from app.domain.models.run import RunStatus
 from app.domain.models.session import SessionStatus
+from app.domain.models.tool_result import ToolResult
 from app.domain.services.file_scope import WriteOwner
 from app.domain.models.capability import CapabilityState
 from app.domain.services.prompts.system import Capability, CapabilityStatus, RuntimeEnvironment
@@ -954,10 +957,137 @@ def test_lifecycle_cleanup_zip_export_and_routes(tmp_path):
     with_database(tmp_path, run, timeout=60)
 
 
-def test_restore_removed_preview_from_session_events(tmp_path):
-    from app.domain.models.event import ToolEventStatus
-    from app.domain.models.tool_result import ToolResult
+@pytest.mark.parametrize("step", ["executor", "root", "port", "env", "spec"])
+def test_managed_preview_preflight_failure_releases_quota(tmp_path, monkeypatch, step):
+    async def run(uow_factory, read_factory, _db):
+        settings = Settings(managed_preview_max_per_workspace=1, managed_preview_max_global=1)
+        stack = await _build_preview_stack(tmp_path, uow_factory, read_factory, settings_override=settings)
+        executor = Mock(register_root=Mock(), start=AsyncMock())
+        provider = AsyncMock(return_value=executor)
+        port_allocator = Mock(return_value=18992)
+        monkeypatch.setattr(stack.previews, "_executor_provider", provider)
+        monkeypatch.setattr(preview_runtime_service, "allocate_loopback_port", port_allocator)
+        failure = RuntimeError(f"{step} failed")
+        if step == "executor":
+            provider.side_effect = failure
+        elif step == "root":
+            executor.register_root.side_effect = failure
+        elif step == "port":
+            port_allocator.side_effect = failure
+        elif step == "env":
+            monkeypatch.setattr(stack.previews, "_build_service_env", Mock(side_effect=failure))
+        else:
+            monkeypatch.setattr(preview_runtime_service, "ProcessSpec", Mock(side_effect=failure))
 
+        try:
+            ws = await stack.workspaces.create("预览启动前置故障")
+            ws = await stack.workspaces.set_local_execution(ws.workspace.id, True, ws.workspace.version)
+            session = await stack.sessions.create_session(workspace_id=ws.workspace.id)
+            for directory in ("first", "second"):
+                (Path(ws.folder.location) / directory).mkdir()
+                view, _, error = await stack.previews.register(
+                    workspace_id=ws.workspace.id, session_id=session.id, run_id=None,
+                    name=directory, kind="service", root_id=ws.folder.ref.root_id,
+                    relative_path=directory, start_command="python3 server.py",
+                )
+                assert view.state == "failed" and view.port is None
+                assert view.error == error == f"启动预览服务失败：{step} failed"
+            executor.start.assert_not_awaited()
+        finally:
+            await stack.cleanup()
+
+    with_database(tmp_path, run)
+
+
+def test_recover_service_args_requires_a_unique_successful_registration(tmp_path):
+    preview = PreviewEvent(
+        preview_id="preview", run_id="run", seq=10, name="服务", kind="service", root_id="root",
+        relative_path="project/site",
+    )
+    valid = ToolEvent(
+        tool_call_id="call", tool_name="preview", function_name="register_preview", run_id="run", seq=3,
+        function_args={"name": "服务", "kind": "service", "path": "./project//site/",
+                       "start_command": "python3 good.py", "health_path": "/health"},
+        function_result=ToolResult(success=True), status=ToolEventStatus.CALLED,
+    )
+    recover = PreviewRuntimeService._recover_service_args
+    assert recover([valid], preview) == ("python3 good.py", "/health")
+
+    exact = valid.model_copy(update={
+        "seq": 5,
+        "function_result": ToolResult(success=True, data={"preview_id": "preview", "root_id": "root"}),
+        "function_args": {**valid.function_args, "path": str(tmp_path / "project/site"), "start_command": "python3 exact.py"},
+    })
+    assert recover([exact, valid], preview, root_path=str(tmp_path)) == ("python3 exact.py", "/health")
+    assert recover([exact], preview, root_path=str(tmp_path / "other")) == (None, None)
+    unrelated = [
+        valid.model_copy(update=change) for change in (
+            {"function_result": ToolResult(success=False, data={"preview_id": "preview"})},
+            {"function_result": None},
+            {"function_result": ToolResult(success=True, data={"preview_id": "other"})},
+            {"function_result": ToolResult(success=True, data={"root_id": "other"})},
+            {"status": ToolEventStatus.CALLING},
+            {"run_id": "other", "function_result": exact.function_result},
+            {"seq": 10},
+            {"seq": None},
+        )
+    ]
+    unrelated += [
+        valid.model_copy(update={"function_args": {**valid.function_args, **change}})
+        for change in ({"kind": "static"}, {"path": "other/site"}, {"name": "其他服务"})
+    ]
+    assert recover(unrelated, preview) == (None, None)
+    assert recover([*unrelated, valid], preview) == ("python3 good.py", "/health")
+    assert recover([valid, valid.model_copy(update={"seq": 8})], preview) == (None, None)
+
+
+@pytest.mark.parametrize(("host", "group", "error"), [
+    ("127.0.0.1", 123, None),
+    ("[::1]", 123, None),
+    ("[::ffff:127.0.0.1]", 123, None),
+    ("*", 123, "非回环地址"),
+    ("0.0.0.0", 123, "非回环地址"),
+    ("[::]", 123, "非回环地址"),
+    ("127.0.0.1", 456, "监听进程不属于本次预览"),
+])
+def test_verify_loopback_listener(monkeypatch, host, group, error):
+    run = Mock(return_value=SimpleNamespace(stdout=f"p321\nn{host}:18992\n"))
+    monkeypatch.setattr(preview_runtime_service.subprocess, "run", run)
+    monkeypatch.setattr(preview_runtime_service.os, "getpgid", Mock(return_value=group))
+    result = PreviewRuntimeService._verify_loopback_listener(123, 18992)
+    if error:
+        assert result and error in result
+    else:
+        assert result is None
+    run.side_effect = FileNotFoundError("lsof")
+    assert PreviewRuntimeService._verify_loopback_listener(123, 18992) is None
+
+
+def test_managed_preview_health_rejects_foreign_listener(tmp_path, monkeypatch):
+    service = PreviewRuntimeService(None, None, None, None, None, None, None, Settings)
+    running = RunningPreview("preview", None, "session", "process", 18992, "starting", 0)
+    pid_file = tmp_path / "pid"
+    pid_file.write_text("123\n")
+    executor = SimpleNamespace(
+        status=AsyncMock(return_value=SimpleNamespace(state=ProcessState.RUNNING)),
+        stop_tree=AsyncMock(return_value=SimpleNamespace(state=ProcessState.STOPPED, tree_gone=True, exit_code=0)),
+    )
+    client = AsyncMock()
+    client.__aenter__.return_value.get.return_value = httpx.Response(200)
+    monkeypatch.setattr(preview_runtime_service.httpx, "AsyncClient", lambda **kwargs: client)
+    verify = Mock(return_value="监听进程不属于本次预览")
+    monkeypatch.setattr(service, "_verify_loopback_listener", verify)
+
+    with pytest.raises(RuntimeError, match="监听进程不属于本次预览"):
+        asyncio.run(service._wait_for_health(
+            executor, running, pid_file=pid_file, health_path="/health",
+            timeout_seconds=1, interval_seconds=0.1, log_tail_chars=100,
+        ))
+    verify.assert_called_once_with(123, 18992)
+    assert executor.stop_tree.await_args.args[0] == "process"
+
+
+def test_restore_removed_preview_from_session_events(tmp_path):
     async def run(uow_factory, read_factory, _db):
         stack = await _build_preview_stack(tmp_path, uow_factory, read_factory)
         try:

@@ -8,6 +8,7 @@ const {window, document, act, flush, createRoot} = setupDom();
 
 const pollCallbacks = [];
 const origSetInterval = window.setInterval.bind(window);
+const origClearInterval = window.clearInterval.bind(window);
 window.setInterval = (fn, ms, ...args) => {
   if (ms === 1500) {
     pollCallbacks.push(fn);
@@ -15,7 +16,9 @@ window.setInterval = (fn, ms, ...args) => {
   }
   return origSetInterval(fn, ms, ...args);
 };
-window.clearInterval = () => {};
+window.clearInterval = id => {
+  if (id <= 9000) origClearInterval(id);
+};
 
 const calls = {
   starts: [],
@@ -198,7 +201,7 @@ const load = createLoader({
   },
   '@/components/ui/menu-entries': {
     MenuEntryItems: ({entries}) => React.createElement('div', null, entries.filter(e => e.type === 'item').map(e =>
-      React.createElement('button', {key: e.label, type: 'button', onClick: e.onSelect}, e.label))),
+      React.createElement('button', {key: e.label, type: 'button', onClick: e.onSelect ?? e.run}, e.label))),
   },
   '@/hooks/use-folder-tree': {
     useFolderTree: () => ({tree: {directories: {}, expanded: []}, toggle: () => {}, loadDirectory: async () => {}}),
@@ -220,7 +223,8 @@ const {projectSession} = load('src/lib/session-projection.ts');
 const {groupProcessBlocks, foldSettledRuns} = load('src/lib/process-blocks.ts');
 const {PreviewCard} = load('src/components/run/preview-card.tsx');
 const {FilePreview} = load('src/components/preview/file-preview.tsx');
-const {ManagedPreviewList} = load('src/components/preview/managed-preview-list.tsx');
+const {ManagedPreviewList, filterDeliveriesExcludingPreviews} = load('src/components/preview/managed-preview-list.tsx');
+const {managedPreviewMenuEntries} = load('src/components/preview/preview-menu.ts');
 const {FolderPanel} = load('src/components/workspace/folder-panel.tsx');
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -300,20 +304,32 @@ async function checkProjectionProcessBlocksAndCard() {
     updated_at: 1,
   };
 
-  let opened = 0;
-  const r1 = await mountNode(React.createElement(PreviewCard, {
-    name: previewItem.name,
-    previewKind: previewItem.previewKind,
-    note: previewItem.note,
-    live: stoppedPreview,
-    onOpen: () => {opened += 1;},
-  }));
-  assert.ok(document.body.textContent.includes('点击启动'));
-  const startCardBtn = $$('button').find(b => b.textContent.includes('启动并预览'));
-  assert.ok(startCardBtn, 'stopped 轻量服务展示“启动并预览”');
-  act(() => {startCardBtn.click();});
-  assert.equal(opened, 1);
-  act(() => {r1.unmount();});
+  previewStore.set(stoppedPreview.id, stoppedPreview);
+  const changes = [];
+  function CardAndPreview() {
+    const [open, setOpen] = React.useState(false);
+    return open ? React.createElement(FilePreview, {
+      source: {kind: 'managed', previewId: stoppedPreview.id, initial: stoppedPreview},
+      onPreviewChange: preview => changes.push(preview.state),
+    }) : React.createElement(PreviewCard, {
+      name: previewItem.name,
+      previewKind: previewItem.previewKind,
+      note: previewItem.note,
+      live: stoppedPreview,
+      onOpen: () => setOpen(true),
+    });
+  }
+  const root = await mountNode(React.createElement(CardAndPreview));
+  const openCardBtn = $$('button').find(b => b.textContent.includes('轻服务应用'));
+  assert.ok(openCardBtn, '停止态预览卡片通过统一打开动作进入预览');
+  assert.deepEqual(calls.starts, [], '打开前服务保持停止');
+  assert.ok(!$('iframe'), '打开前未挂载 iframe');
+  act(() => {openCardBtn.click();});
+  await flush();
+  assert.deepEqual(calls.starts, [stoppedPreview.id], '打开停止态预览后自动启动服务');
+  assert.deepEqual(changes, ['stopped', 'running'], '启动结果通过预览状态回调');
+  assert.ok($('iframe'), '启动完成后显示预览');
+  act(() => {root.unmount();});
 }
 
 async function checkManagedWebPreviewStates() {
@@ -347,25 +363,27 @@ async function checkManagedWebPreviewStates() {
     onAskAgentFix: p => calls.fixPrompts.push(p),
   }));
 
-  // 1. stopped 态：友好启动引导，默认折叠命令与终端日志
-  assert.ok(document.body.textContent.includes('点击下方按钮在本机启动应用内预览'));
-  assert.equal($('iframe'), null, 'stopped 态未挂载 iframe');
+  // 停止态打开后自动启动，并保留命令与日志的渐进披露。
+  await flush();
+  assert.ok(calls.starts.includes('prev-1'), '停止态打开后自动启动服务');
+  assert.ok(changes.includes('running'), '启动状态反馈到调用方');
   assert.equal($('pre[aria-label="预览服务运行日志"]'), null, '默认不暴露原始终端日志');
   assert.ok(!document.body.textContent.includes('命令：python3 server.py'), '默认不暴露原始启动命令');
 
-  // 2. 点击“启动预览” -> running + iframe + 视口切换
-  const startBtn = $$('button').find(b => b.textContent.includes('启动预览'));
-  assert.ok(startBtn);
-  await act(async () => {startBtn.click(); await flush();});
-  assert.deepEqual(calls.starts, ['prev-1']);
-  assert.ok(changes.includes('running'));
-
+  // running + iframe + 视口切换
   const iframe = $('iframe');
   assert.ok(iframe && iframe.getAttribute('src') === 'http://127.0.0.1:43120/', 'running 态展示回环地址 iframe');
   assert.equal(iframe.getAttribute('referrerpolicy'), 'no-referrer');
 
   const mobileBtn = $('[aria-label="手机视口"]');
-  act(() => {mobileBtn.click();});
+  if (mobileBtn) {
+    act(() => {mobileBtn.click();});
+  } else {
+    $('[aria-label="更多预览操作"]').click();
+    const switchMobile = $$('[role="menuitem"]').find(item => item.textContent.includes('切换为手机视口'));
+    assert.ok(switchMobile, '窄视口通过更多预览操作切换手机视口');
+    act(() => {switchMobile.click();});
+  }
   await flush();
   assert.ok($('iframe').className.includes('w-[390px]'));
 
@@ -377,7 +395,8 @@ async function checkManagedWebPreviewStates() {
   assert.ok(document.body.textContent.includes('目录：app'));
 
   const logsItem = $$('[role="menuitem"]').find(b => b.textContent.includes('查看运行日志'));
-  await act(async () => {logsItem.click(); await flush();});
+  act(() => {logsItem.click();});
+  await flush();
   assert.equal(calls.logs[0].offset, 0);
   const pre = $('pre[aria-label="预览服务运行日志"]');
   assert.ok(pre && pre.textContent.includes('SERVICE_READY'));
@@ -385,7 +404,8 @@ async function checkManagedWebPreviewStates() {
   logState.text = 'SERVICE_READY\nSECOND_LINE\n';
   const latestPoll = pollCallbacks.at(-1);
   assert.ok(latestPoll, 'running 态且打开日志面板后开启 1500ms 增量轮询');
-  await act(async () => {await latestPoll(); await flush();});
+  await act(async () => {await latestPoll();});
+  await flush();
   assert.equal(calls.logs.at(-1).offset, 14, '后续轮询携带 next_offset');
   assert.ok($('pre[aria-label="预览服务运行日志"]').textContent.includes('SECOND_LINE'));
 
@@ -413,7 +433,8 @@ async function checkManagedWebPreviewStates() {
   assert.ok(calls.fixPrompts[0].includes('故障服务') && calls.fixPrompts[0].includes('端口监听超时'));
 
   const retryBtn = $$('button').find(b => b.textContent.includes('重试启动'));
-  await act(async () => {retryBtn.click(); await flush();});
+  act(() => {retryBtn.click();});
+  await flush();
   assert.ok(calls.starts.includes('prev-fail'));
   assert.ok($('iframe'), '重试成功后恢复 iframe 预览');
   act(() => {failedRoot.unmount();});
@@ -519,11 +540,42 @@ async function checkPinnedManagedPreviewListInOutcomes() {
     onOpen: p => calls.opened.push(p.id),
   }));
   assert.ok($('section[aria-label="可运行预览"]'));
-  assert.ok(document.body.textContent.includes('可直接打开'));
+  assert.ok(document.body.textContent.includes('可预览'));
   const soloBtn = $$('button', $('section[aria-label="可运行预览"]')).find(b => b.textContent.includes('静默日报页'));
   act(() => {soloBtn.click();});
   assert.deepEqual(calls.opened, ['prev-p1', 'prev-p2']);
   act(() => {soloRoot.unmount();});
+  // 统一预览菜单项和 HTML 成果去重
+  const sampleService = previews[0];
+  const runningMenu = managedPreviewMenuEntries({...sampleService, state: 'running', preview_url: 'http://127.0.0.1:43120/'}, {
+    onOpen: () => {},
+    onOpenFullscreen: () => {},
+    onShowLogs: () => {},
+    onStart: () => {},
+    onStop: () => {},
+    onRestart: () => {},
+    onExportZip: () => {},
+    onReveal: () => {},
+    onRequestRemove: () => {},
+  }).filter(entry => entry.type === 'item').map(entry => entry.label);
+  assert.deepEqual(runningMenu, [
+    '打开预览', '全屏预览', '查看运行日志', '在系统浏览器中打开',
+    '停止', '重新启动', '打包导出 ZIP', '在 Finder 中显示', '移除预览…',
+  ]);
+  const stoppedMenu = managedPreviewMenuEntries(sampleService, {
+    onOpen: () => {},
+    onStart: () => {},
+    onStop: () => {},
+    onRestart: () => {},
+    onExportZip: () => {},
+    onRequestRemove: () => {},
+  }).filter(entry => entry.type === 'item').map(entry => entry.label);
+  assert.ok(stoppedMenu.includes('启动') && !stoppedMenu.includes('停止'));
+  const filteredDeliveries = filterDeliveriesExcludingPreviews([
+    {id: 'h1', filename: 'board.html', relativePath: 'board.html', extension: '.html', size: 100, source: 'delivery'},
+    {id: 'm1', filename: 'summary.md', relativePath: 'summary.md', extension: '.md', size: 50, source: 'delivery'},
+  ], [sampleService]);
+  assert.deepEqual(filteredDeliveries.map(f => f.filename), ['summary.md']);
 }
 
 async function main() {
@@ -536,4 +588,4 @@ async function main() {
 main().catch(err => {
   console.error(err);
   process.exitCode = 1;
-});
+}).finally(() => window.close());

@@ -1,6 +1,8 @@
-import {useEffect, useState} from 'react'
-import {ArrowLeft, Bookmark, FileText, Loader2, MessageCircle, Quote} from '@/components/ui/icons'
+import {useEffect, useRef, useState} from 'react'
+import {ChevronLeft, Bookmark, FileText, Loader2, MessageCircle, Quote} from '@/components/ui/icons'
+import {cn} from '@/lib/utils'
 import {Button} from '@/components/ui/button'
+import {PreviewAction} from '@/components/preview/action'
 import {FilePreview} from '@/components/preview/file-preview'
 import {fileExtension, FileTypeBadge} from '@/components/run/file-icon'
 import {Link} from '@/lib/navigation'
@@ -117,15 +119,31 @@ function originalSource(source: DocumentSource): RootSource {
     location, expectedRevision: source.preview_revision ?? undefined}
 }
 
-export function KnowledgeSource({workspaceId, reference, query = '', refresh, match, onQuote, onBack, onOpenFile, showOriginal = false}: {
+export function KnowledgeSource({workspaceId, reference, query = '', refresh, match, onQuote, onBack, onOpenFile, showOriginal = false, highlightToken = 0}: {
   workspaceId: string; reference: KnowledgeReference; query?: string; refresh?: number
   match?: unknown; onQuote?: (ref: DraftReference) => void; onBack?: () => void
-  onOpenFile?: (source: RootSource) => void; showOriginal?: boolean
+  onOpenFile?: (source: RootSource) => void; showOriginal?: boolean; highlightToken?: number
 }) {
   const {state, retry} = useKnowledgeSource(workspaceId, reference, true, refresh)
   const matched = match === 'hybrid' ? '全文与语义匹配' : match === 'semantic' ? '语义相近' : match === 'full_text' ? '全文匹配' : ''
+  const highlightRef = useRef<HTMLDivElement>(null)
+  const [pulsing, setPulsing] = useState(false)
+  useEffect(() => {
+    if (!highlightToken || !state || 'error' in state) return
+    const node = highlightRef.current
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({block: 'nearest', behavior: 'smooth'})
+    }
+    setPulsing(true)
+    const timer = window.setTimeout(() => setPulsing(false), 1900)
+    return () => window.clearTimeout(timer)
+  }, [highlightToken, state])
   return <div className="knowledge-source">
-    {onBack && <Button type="button" size="sm" variant="ghost" onClick={onBack}><ArrowLeft/>返回</Button>}
+    {onBack && (
+      <div className="mb-1 flex min-h-8 items-center">
+        <PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1"/>
+      </div>
+    )}
     {!state ? <p role="status" className="flex items-center gap-2 text-meta text-faint"><Loader2 className="size-4 animate-spin motion-reduce:animate-none"/>正在读取来源</p>
       : 'error' in state ? <div role="alert" className="space-y-2 rounded-xl border p-3">
         <p className="font-medium">{state.unavailable ? '来源不可读' : '读取来源失败'}</p>
@@ -141,9 +159,13 @@ export function KnowledgeSource({workspaceId, reference, query = '', refresh, ma
             <span className="text-xs tabular-nums text-faint">v{source.revision}</span>
             {label && <span className="text-xs text-faint">{label}</span>}
           </header>
-          <SourceExcerpt source={source} query={query}/>
+          <div ref={highlightRef} className={cn('rounded-xl transition-colors', pulsing && 'citation-pulse-highlight')}>
+            <SourceExcerpt source={source} query={query}/>
+          </div>
           {showOriginal && !source.stale && ['pdf', 'docx', 'doc'].includes(source.format) && source.preview_revision &&
-            <div className="h-[min(50vh,32rem)] min-h-56"><FilePreview source={originalSource(source)}/></div>}
+            <div className={cn('h-[min(50vh,32rem)] min-h-56 overflow-hidden rounded-xl', pulsing && 'citation-pulse-highlight')}>
+              <FilePreview source={originalSource(source)}/>
+            </div>}
           <div className="knowledge-source-actions">
             {onQuote && !source.stale && <Button size="sm" onClick={() => onQuote(draftDocument(source))}><Quote/>引用到新任务</Button>}
             {!source.stale && onOpenFile && <Button size="sm" variant="ghost"

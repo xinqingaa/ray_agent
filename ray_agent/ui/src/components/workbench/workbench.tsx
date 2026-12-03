@@ -1,17 +1,16 @@
-import {ChevronLeft, Download, Eye, Files, Globe, PackageOpen} from '@/components/ui/icons'
-import {useState} from 'react'
+import {ChevronLeft, Globe} from '@/components/ui/icons'
 import {useDeveloperMode} from '@/hooks/use-developer-mode'
 import {Button} from '@/components/ui/button'
 import {ScrollArea} from '@/components/ui/scroll-area'
-import type {FileView, ToolCallView} from '@/lib/session-view'
+import {formatDevToolTarget} from '@/lib/process-blocks'
+import type {ToolCallView} from '@/lib/session-view'
 import {toast} from 'sonner'
-import {previewUnavailableReason} from '@/components/run/file-icon'
-import {FileRow} from '@/components/preview/file-row'
 import {FilePreview} from '@/components/preview/file-preview'
 import {ImagePreview} from '@/components/preview/image-preview'
 import {PreviewAction} from '@/components/preview/action'
 import {PreviewFrame} from '@/components/preview/preview-frame'
-import {downloadFileBatch, downloadPreviewSource, saveImage} from '@/lib/api/preview'
+import {downloadPreviewSource, saveImage} from '@/lib/api/preview'
+import type {FileView} from '@/lib/session-view'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
@@ -53,7 +52,7 @@ function fileBody(call: ToolCallView | null): string | null {
   return null
 }
 
-function resultExcerpt(call: ToolCallView): string | null {
+function resultExcerpt(call: ToolCallView, workspaceRootPath?: string | null): string | null {
   const body = fileBody(call)
   if (body) return body
   const rows = consoleRows(call)
@@ -61,42 +60,79 @@ function resultExcerpt(call: ToolCallView): string | null {
   const content = call.raw.content
   if (content == null) return null
   if (typeof content === 'string') return content
-  return JSON.stringify(content, null, 2)
+  const text = JSON.stringify(content, null, 2)
+  if (!workspaceRootPath) return text
+  const normalizedRoot = workspaceRootPath.replaceAll('\\', '/').replace(/\/+$/, '')
+  return normalizedRoot ? text.replaceAll(`${normalizedRoot}/`, '') : text
 }
 
-
 export async function downloadSessionFile(file: FileView) {
-  await downloadPreviewSource({kind:'attachment',id:file.id,filename:file.filename})
+  await downloadPreviewSource({kind: 'attachment', id: file.id, filename: file.filename})
 }
 
 function EmptyNote({children}: {children: string}) {
-  return <p className="px-4 py-5 text-meta text-faint">{children}</p>
-}
-
-function ResultPane({call, rawResults}: {call: ToolCallView; rawResults: boolean}) {
-  const body = rawResults ? resultExcerpt(call) : call.family === 'file' && (call.name === 'read_file' || call.name === 'read_document') ? fileBody(call) : null
-  const plan = call.family === 'plan' && Array.isArray(call.raw.args.plan) ? call.raw.args.plan : null
-  return <div className="space-y-2 rounded-xl bg-muted/60 p-3 text-sm leading-relaxed">
-    {call.result?.error && <p className="wrap-anywhere text-state-failed">{call.result.error}</p>}
-    {call.result?.summary && <p className="wrap-anywhere">{call.result.summary}</p>}
-    {body ? <pre className="font-mono text-xs whitespace-pre-wrap wrap-anywhere">{body.slice(0, 20000)}{body.length > 20000 ? '…' : ''}</pre>
-      : plan ? <ol className="list-decimal space-y-1 pl-5">{plan.map((item, index) => {
-        const step = asRecord(item)
-        return <li key={index}>{typeof step?.step === 'string' ? step.step : '未命名步骤'}</li>
-      })}</ol>
-      : !call.result?.error && !call.result?.summary && <p className="text-muted-foreground">
-        {call.status === 'running' ? '正在处理，结果将在完成后显示。' : '这一步没有可显示的结果。'}
-      </p>}
-    {body && body.length > 20000 && <p className="text-xs text-muted-foreground">结果较长，这里只显示前 20,000 字符。</p>}
-    {rawResults && call.result?.truncated && call.result.fullOutputPath && <p className="text-xs text-muted-foreground">
-      完整输出保存在 <span className="font-mono wrap-anywhere">{call.result.fullOutputPath}</span>
-    </p>}
+  return <div className="flex h-full items-center justify-center px-6 py-10 text-center">
+    <p className="text-meta text-faint">{children}</p>
   </div>
 }
 
-function ShellPane({call}: {call: ToolCallView}) {
+function ArgsBlock({call, workspaceRootPath}: {call: ToolCallView; workspaceRootPath?: string | null}) {
+  const entries = Object.entries(call.raw.args ?? {})
+  if (!entries.length) return null
+  return (
+    <section aria-label="调用参数" className="mb-2.5 overflow-hidden rounded-xl border border-border/75 bg-muted/35">
+      <header className="flex items-center justify-between border-b border-border/55 bg-muted/45 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
+        <span>参数</span>
+        <code className="font-mono text-[10.5px] text-faint">{call.toolset}.{call.name}</code>
+      </header>
+      <dl className="max-h-48 space-y-1.5 overflow-y-auto px-3 py-2 font-mono text-xs leading-5">
+        {entries.map(([key, value]) => {
+          const raw = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? String(value)
+          const text = typeof value === 'string' && workspaceRootPath ? formatDevToolTarget(raw, workspaceRootPath) : raw
+          return (
+            <div key={key} className="grid grid-cols-[minmax(4rem,auto)_1fr] gap-x-2.5">
+              <dt className="text-muted-foreground">{key}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-all text-foreground/90">
+                {text.length > 2000 ? `${text.slice(0, 2000)}…` : text}
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
+    </section>
+  )
+}
+
+function ResultPane({call, rawResults, showArgs = false, workspaceRootPath}: {
+  call: ToolCallView; rawResults: boolean; showArgs?: boolean; workspaceRootPath?: string | null
+}) {
+  const body = rawResults ? resultExcerpt(call, workspaceRootPath) : call.family === 'file' && (call.name === 'read_file' || call.name === 'read_document') ? fileBody(call) : null
+  const plan = call.family === 'plan' && Array.isArray(call.raw.args.plan) ? call.raw.args.plan : null
+  return <div className="min-w-0">
+    {showArgs && <ArgsBlock call={call} workspaceRootPath={workspaceRootPath}/>}
+    <div className="space-y-2 rounded-xl border border-border/70 bg-muted/50 p-3 text-sm leading-relaxed">
+      {showArgs && <div className="text-[11px] font-medium text-muted-foreground">结果</div>}
+      {call.result?.error && <p className="wrap-anywhere text-state-failed">{call.result.error}</p>}
+      {call.result?.summary && <p className="wrap-anywhere">{call.result.summary}</p>}
+      {body ? <pre className="font-mono text-xs whitespace-pre-wrap wrap-anywhere">{body.slice(0, 20000)}{body.length > 20000 ? '…' : ''}</pre>
+        : plan ? <ol className="list-decimal space-y-1 pl-5">{plan.map((item, index) => {
+          const step = asRecord(item)
+          return <li key={index}>{typeof step?.step === 'string' ? step.step : '未命名步骤'}</li>
+        })}</ol>
+        : !call.result?.error && !call.result?.summary && <p className="text-muted-foreground">
+          {call.status === 'running' ? '正在处理，结果将在完成后显示。' : '这一步没有可显示的结果。'}
+        </p>}
+      {body && body.length > 20000 && <p className="text-xs text-muted-foreground">结果较长，这里只显示前 20,000 字符。</p>}
+      {rawResults && call.result?.truncated && call.result.fullOutputPath && <p className="text-xs text-muted-foreground">
+        完整输出保存在 <span className="font-mono wrap-anywhere">{call.result.fullOutputPath}</span>
+      </p>}
+    </div>
+  </div>
+}
+
+function ShellPane({call, workspaceRootPath}: {call: ToolCallView; workspaceRootPath?: string | null}) {
   const rows = consoleRows(call)
-  const fallback = rows.length === 0 ? resultExcerpt(call) : null
+  const fallback = rows.length === 0 ? resultExcerpt(call, workspaceRootPath) : null
   const command = call.raw.args.command
   const terminalSession = call.raw.args.session_id ?? call.raw.args.shell_session_id
   const exitCode = call.result?.exitCode
@@ -119,16 +155,17 @@ function ShellPane({call}: {call: ToolCallView}) {
   </div>
 }
 
-function BrowserPane({call}: {call: ToolCallView}) {
+function BrowserPane({call, workspaceRootPath}: {call: ToolCallView; workspaceRootPath?: string | null}) {
   const {visibility} = useDeveloperMode()
   const content = asRecord(call.raw.content)
   const data = asRecord(asRecord(content?.outcome)?.data)
   const src = screenshotSrc(call)
   const fileId = typeof data?.file_id === 'string' ? data.file_id : src?.match(/^\/api\/files\/([^/?#]+)/)?.[1]
   const url = typeof content?.url === 'string' ? content.url : typeof call.raw.args.url === 'string' ? call.raw.args.url : null
-  const fallback = !src ? visibility.rawResults ? resultExcerpt(call) : typeof content?.content === 'string' ? content.content : typeof data?.content === 'string' ? data.content : null : null
+  const fallback = !src ? visibility.rawResults ? resultExcerpt(call, workspaceRootPath) : typeof content?.content === 'string' ? content.content : typeof data?.content === 'string' ? data.content : null : null
   const observationError = typeof data?.observation_error === 'string' ? data.observation_error : null
   return <div className="flex min-h-0 flex-1 flex-col">
+    {visibility.toolDetails && <div className="shrink-0 px-3"><ArgsBlock call={call} workspaceRootPath={workspaceRootPath}/></div>}
     {observationError && <p role="alert" className="px-3 py-2 text-xs text-state-failed">页面内容读取失败：{observationError}</p>}
     {url && <div className="flex shrink-0 items-center gap-2 px-3 pb-2 text-xs text-muted-foreground"><Globe className="size-3.5 shrink-0" aria-hidden/>
       {/^https?:\/\//.test(url) ? <a href={url} target="_blank" rel="noopener noreferrer" className="truncate hover:text-signal" title={url}>{url}</a> : <span className="truncate">{url}</span>}</div>}
@@ -141,67 +178,65 @@ function BrowserPane({call}: {call: ToolCallView}) {
   </div>
 }
 
-function FilesPane({files, onBack}: {files: FileView[]; onBack: () => void}) {
-  const [openId,setOpenId] = useState<string | null>(null)
-  const [packing,setPacking] = useState(false)
-  const open = files.find(file => file.id===openId)
-  const download = async (file: FileView) => {
-    try {await downloadSessionFile(file)} catch(error) {toast.error(error instanceof Error ? error.message : '下载失败')}
-  }
-  const downloadAll = async () => {
-    if(packing)return
-    setPacking(true)
-    try {await downloadFileBatch(files.filter(file => file.source === 'delivery'))} catch(error) {toast.error(error instanceof Error ? error.message : '打包失败')}
-    finally {setPacking(false)}
-  }
-  if(open)return <FilePreview key={open.id} source={{kind:'attachment',id:open.id,filename:open.filename,size:open.size}}
-    onBack={() => setOpenId(null)} onDownload={() => void download(open)}/>
-  return <>
-    <div className="flex items-center gap-1 px-3">
-      <PreviewAction label="返回步骤结果" icon={ChevronLeft} onClick={onBack}/>
-      <h3 className="text-sm font-medium">会话文件</h3>
-    </div>
-    <ScrollArea className="min-h-0 flex-1"><div className="space-y-3 p-3">
-    {(['delivery','upload'] as const).map(source => {
-      const group = files.filter(file => source === 'delivery' ? file.source === 'delivery' : file.source !== 'delivery')
-      return <section key={source}><header className="mb-2 flex items-center gap-2"><h3 className="mr-auto text-sm font-medium">{source==='delivery' ? '交付结果' : '输入材料'}</h3>
-        {source==='delivery' && group.length>0 && <PreviewAction label={packing ? '正在打包' : '下载本次交付'} icon={PackageOpen} disabled={packing} onClick={() => void downloadAll()}/>}</header>
-        {!group.length ? <p className="py-3 text-xs text-muted-foreground">{source==='delivery' ? '本次对话尚未交付文件。' : '本次对话没有上传附件。'}</p> : <ul className="flex flex-wrap gap-2">{group.map(file => {
-          const reason=previewUnavailableReason(file.extension)
-          const inspect=() => setOpenId(file.id)
-          return <li className="min-w-0 w-full" key={file.id}><FileRow file={file} showThumbnail onOpen={inspect} actions={<>
-            {!reason && <PreviewAction label={`预览 ${file.filename}`} icon={Eye} onClick={inspect}/>}<PreviewAction label={`下载 ${file.filename}`} icon={Download} onClick={() => void download(file)}/>
-          </>}/></li>
-        })}</ul>}
-      </section>
-    })}
-  </div></ScrollArea>
-  </>
-}
-
-/** 「查看」直接呈现所选步骤。会话文件通过独立入口打开。 */
-export function Workbench({focus, files, canFollowLatest, onFollowLatest}: {
+/** 「查看」舞台：呈现在对话或过程里点选的文件/步骤结果。 */
+export function Workbench({focus, canFollowLatest, onFollowLatest, onBack, workspaceRootPath}: {
   focus: ToolCallView | null
-  files: FileView[]
   canFollowLatest: boolean
   onFollowLatest: () => void
+  onBack?: () => void
+  workspaceRootPath?: string | null
 }) {
   const {visibility} = useDeveloperMode()
-  const [showFiles, setShowFiles] = useState(false)
-  return <section aria-label="查看结果" className="flex h-full min-h-0 flex-col">
-    {showFiles ? <FilesPane files={files} onBack={() => setShowFiles(false)}/> : <>
-      {(focus || files.length > 0 || canFollowLatest) && <div className="flex min-h-9 shrink-0 items-center gap-1 px-3">
-        {focus && <h3 className="mr-auto min-w-0 truncate text-xs text-muted-foreground" title={focus.title}>
-          {focus.family === 'shell' ? '终端' : focus.target ? `${focus.verb} · ${focus.target}` : focus.verb}
-        </h3>}
-        {canFollowLatest && <Button type="button" variant="ghost" size="xs" onClick={onFollowLatest} className="ml-auto text-muted-foreground">查看最新结果</Button>}
-        {files.length > 0 && <PreviewAction label="会话文件" icon={Files} onClick={() => setShowFiles(true)}/>}
-      </div>}
-      {!focus ? <EmptyNote>选择一个对话步骤查看结果。</EmptyNote>
-        : focus.family === 'browser' ? <BrowserPane key={focus.callId} call={focus}/>
-        : <ScrollArea className="min-h-0 flex-1"><div className="px-3 pb-3">
-          {focus.family === 'shell' && visibility.terminal ? <ShellPane call={focus}/> : <ResultPane call={focus} rawResults={visibility.rawResults}/>}
-        </div></ScrollArea>}
-    </>}
-  </section>
+  const focusTitle = focus
+    ? (focus.family === 'shell'
+      ? '终端'
+      : focus.target
+        ? `${focus.verb} · ${formatDevToolTarget(focus.target, workspaceRootPath)}`
+        : focus.verb)
+    : ''
+  return (
+    <section
+      aria-label="查看结果"
+      className="flex h-full min-h-0 flex-col"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && focus && onBack && !event.defaultPrevented) {
+          event.preventDefault()
+          onBack()
+        }
+      }}
+    >
+      {(focus || canFollowLatest) && (
+        <div className="flex min-h-9 shrink-0 items-center gap-1 px-3">
+          {focus && onBack && <PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1 shrink-0"/>}
+          {focus && (
+            <h3 className="mr-auto min-w-0 truncate text-xs text-muted-foreground" title={formatDevToolTarget(focus.title, workspaceRootPath)}>
+              {focusTitle}
+            </h3>
+          )}
+          {canFollowLatest && (
+            <Button type="button" variant="ghost" size="xs" onClick={onFollowLatest} className="ml-auto text-muted-foreground">
+              查看最新结果
+            </Button>
+          )}
+        </div>
+      )}
+      {!focus ? (
+        <EmptyNote>点击对话中的文件、预览、引用或步骤在此查看。</EmptyNote>
+      ) : (
+        <div key={focus.callId} className="inspector-detail-enter flex min-h-0 flex-1 flex-col">
+          {focus.family === 'browser' ? (
+            <BrowserPane key={focus.callId} call={focus} workspaceRootPath={workspaceRootPath}/>
+          ) : (
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="px-3 pb-3">
+                {focus.family === 'shell' && visibility.terminal
+                  ? <ShellPane call={focus} workspaceRootPath={workspaceRootPath}/>
+                  : <ResultPane call={focus} rawResults={visibility.rawResults} showArgs={visibility.toolDetails} workspaceRootPath={workspaceRootPath}/>}
+              </div>
+            </ScrollArea>
+          )}
+        </div>
+      )}
+    </section>
+  )
 }

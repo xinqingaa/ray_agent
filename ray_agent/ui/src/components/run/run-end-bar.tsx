@@ -23,19 +23,6 @@ type RunEndBarProps = {
   className?: string
 }
 
-const NEXT_STEP: Record<RunEndBarProps['status'], string> = {
-  failed: '已写入的文件与成果仍保留在当前会话中。',
-  cancelled: '可以补充要求，或点击“继续任务”接着处理。',
-  interrupted: '这次运行已中断，可以点击“继续任务”接着处理。',
-}
-
-function nextStep(status: RunEndBarProps['status'], reasonText: string): string {
-  if (status === 'failed' && reasonText.includes('准备执行环境')) {
-    return '执行环境没有启动。已发送的内容还在，核对镜像和网络后可以重试。'
-  }
-  return NEXT_STEP[status]
-}
-
 /** 失败原因里不再写「可以重试」，重试只由按钮承担。 */
 function failureReason(reasonText: string): string {
   return reasonText.replace(/可在本任务中重试。?/g, '').replace(/可直接重试。?/g, '').replace(/\s{2,}/g, ' ').trim()
@@ -64,9 +51,9 @@ export function RunEndBar({
   const reason = status === 'cancelled' ? '' : status === 'failed' ? failureReason(reasonText) : reasonText
 
   if (status === 'cancelled') {
-    const hint = hasUnconsumedInput
+    const hint = hasUnconsumedInput && showContinue
       ? '上一条消息尚未开始处理，点击“继续任务”将直接续接该消息。'
-      : NEXT_STEP.cancelled
+      : showContinue ? '可以补充要求，或点击“继续任务”接着处理。' : '可在下方输入补充要求继续对话。'
     return (
       <div
         role="status"
@@ -105,10 +92,15 @@ export function RunEndBar({
           <span className={cn('font-medium', TONE_TEXT[meta.tone])}><RunStatus place="terminal" status={status}/></span>
           {reason ? <span className="ml-2">{reason}</span> : null}
         </p>
-        {planConsumed && <p className="text-xs text-muted-foreground">计划已受理。可先查看计划清单与已完成步骤，或直接点击“继续任务”接着执行。</p>}
-        {hasUnconsumedInput && <p className="text-xs text-muted-foreground">上一条消息尚未开始处理，点击“继续任务”将直接续接该消息。</p>}
+        {planConsumed && <p className="text-xs text-muted-foreground">{showContinue
+          ? '计划已受理。可先查看计划清单与已完成步骤，或直接点击“继续任务”接着执行。'
+          : '计划已受理。可先查看计划清单与已完成步骤。'}</p>}
+        {status === 'failed' && hasUnconsumedInput && showContinue && <p className="text-xs text-muted-foreground">上一条消息尚未开始处理，点击“继续任务”将直接续接该消息。</p>}
         {showRetry && priorTools && <p className="text-xs text-muted-foreground">本次运行已有工具操作，重试前请核对已完成的步骤。</p>}
-        {status !== 'failed' && !hasUnconsumedInput && <p className="text-xs text-muted-foreground">{nextStep(status, reasonText)}</p>}
+        {status === 'interrupted' && <p className="text-xs text-muted-foreground">{showContinue
+          ? '这次运行已中断，可以点击“继续任务”接着处理。'
+          : '这次运行已中断，可在下方重新发起或补充要求。'}
+        </p>}
       </div>
       {hasActions && (
         <div className="flex shrink-0 items-center gap-1.5">

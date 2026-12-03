@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
-import {Check, ChevronDown, Folder, Undo2} from '@/components/ui/icons'
+import {Check, ChevronDown, ChevronLeft, Folder, Undo2} from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog'
+import {PreviewAction} from '@/components/preview/action'
 import {ScrollArea} from '@/components/ui/scroll-area'
 import {Skeleton} from '@/components/ui/skeleton'
 import {formatBytes} from '@/components/run/format'
@@ -79,15 +80,16 @@ function ChangePreviewBlock({workspaceId, runId, path}: {workspaceId: string; ru
   </div>
 }
 
-function EntryRow({workspaceId, runId, entry, selection, disabled, onSelect}: {
+function EntryRow({workspaceId, runId, entry, selection, disabled, defaultShowing = false, onSelect}: {
   workspaceId: string
   runId: string
   entry: ChangeEntry
   selection: UndoSelection
   disabled: boolean
+  defaultShowing?: boolean
   onSelect: (entry: ChangeEntry, on: boolean) => void
 }) {
-  const [showing, setShowing] = useState(false)
+  const [showing, setShowing] = useState(defaultShowing)
   const checked = selection.selected.has(entry.relative_path)
   const conflict = entry.status === 'conflict'
   const restored = entry.status === 'restored'
@@ -162,14 +164,10 @@ const undoDialogs = new EventTarget()
  * 撤销一次运行对文件夹的修改：列出每个文件的操作与状态，默认选中可直接撤销的，冲突项需要明确“仍要覆盖”。
  * 提交后逐项显示结果；撤销只恢复文件，不改变对话与记忆。
  */
-export function UndoRunDialog({workspaceId, runId, kind = 'run', open, onOpenChange, onChanged}: {
+function useUndoRunState({workspaceId, runId, active, onChanged}: {
   workspaceId: string
   runId: string | null
-  /** 撤销操作本身也有变更记录，可以像运行一样撤回 */
-  kind?: ModifiedRun['kind']
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** 提交过撤销（不论结果）后调用，用于刷新文件树与记录 */
+  active: boolean
   onChanged: () => void
 }) {
   const [load, setLoad] = useState<Load>({phase: 'loading'})
@@ -181,15 +179,7 @@ export function UndoRunDialog({workspaceId, runId, kind = 'run', open, onOpenCha
   submittingRef.current = submitting
 
   useEffect(() => {
-    if (!open) return
-    undoDialogs.dispatchEvent(new Event('open'))
-    const onOther = () => {if (!submittingRef.current) onOpenChange(false)}
-    undoDialogs.addEventListener('open', onOther)
-    return () => undoDialogs.removeEventListener('open', onOther)
-  }, [open, onOpenChange])
-
-  useEffect(() => {
-    if (!open || !runId) return
+    if (!active || !runId) return
     let cancelled = false
     setLoad({phase: 'loading'})
     setResults(null)
@@ -202,7 +192,7 @@ export function UndoRunDialog({workspaceId, runId, kind = 'run', open, onOpenCha
       })
       .catch(error => {if (!cancelled) setLoad({phase: 'error', message: error instanceof Error ? error.message : '读取修改记录失败'})})
     return () => {cancelled = true}
-  }, [open, workspaceId, runId])
+  }, [active, workspaceId, runId])
 
   const submit = useCallback(async (items: UndoItemRequest[]) => {
     if (!runId || !items.length) return
@@ -220,6 +210,163 @@ export function UndoRunDialog({workspaceId, runId, kind = 'run', open, onOpenCha
       onChanged()
     } finally {setSubmitting(false)}
   }, [workspaceId, runId, onChanged])
+
+  return {load, selection, setSelection, submitting, submittingRef, results, failure, submit}
+}
+
+/**
+ * 工作台「变更」页内嵌的修改 Diff 与撤销视图：点击聊天或修改列表条目直接滑入，不遮挡对话。
+ */
+export function UndoRunPanel({workspaceId, runId, kind = 'run', onBack, onChanged}: {
+  workspaceId: string
+  runId: string
+  kind?: ModifiedRun['kind']
+  onBack: () => void
+  onChanged: () => void
+}) {
+  const {load, selection, setSelection, submitting, results, failure, submit} = useUndoRunState({
+    workspaceId,
+    runId,
+    active: true,
+    onChanged,
+  })
+
+  const changes = load.phase === 'ready' ? load.changes : null
+  const entries = changes?.entries ?? []
+  const items = buildUndoItems(entries, selection)
+  const summary = results ? summarizeResults(results) : null
+  const blocked = changes?.run_active === true
+  const undoing = kind === 'undo'
+  const manual = kind === 'manual'
+  const nothing = changes != null && !blocked && !entries.some(isUndoable)
+  const title = undoing
+    ? '撤回这次撤销'
+    : manual
+      ? '撤销文件操作'
+      : changes?.session_title
+        ? `变更 · ${changes.session_title}`
+        : '本次修改详情'
+
+  return (
+    <section
+      aria-label={title}
+      className="flex h-full min-h-0 flex-col"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !submitting && !event.defaultPrevented) {
+          event.preventDefault()
+          onBack()
+        }
+      }}
+    >
+      <header className="flex min-h-9 shrink-0 items-center gap-1.5 px-3 pt-1">
+        <PreviewAction label="返回" icon={ChevronLeft} disabled={submitting} onClick={onBack} className="-ml-1 shrink-0"/>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={title} dir="auto">{title}</h2>
+      </header>
+      <p className="shrink-0 px-3 pb-2 text-xs leading-relaxed text-muted-foreground">
+        {undoing ? '恢复到撤销前的状态，覆盖前备份当前版本。'
+          : manual ? '恢复前备份当前版本，不影响对话和记忆。'
+          : '只恢复文件内容，保留对话和记忆。恢复或移除前会备份当前版本。'}
+      </p>
+
+      <div className="min-h-0 flex-1 flex flex-col px-2">
+        {load.phase === 'loading' && (
+          <div role="status" aria-label="正在读取修改记录" className="space-y-2 px-1">
+            <Skeleton className="h-12 w-full"/>
+            <Skeleton className="h-12 w-full"/>
+          </div>
+        )}
+        {load.phase === 'error' && <p role="alert" className="px-1 text-sm text-state-failed">{load.message}</p>}
+        {blocked && <p role="status" className="mx-1 rounded-md bg-state-waiting-soft px-3 py-2 text-sm text-state-waiting">这次运行还在进行，结束后才能撤销。</p>}
+        {nothing && !results && (
+          <p role="status" className="px-1 py-4 text-sm text-muted-foreground">
+            {undoing ? '这次撤销涉及的文件都已回到撤销之前的状态，没有可撤回的内容。' : '这次运行修改的文件都已是运行前的状态，没有可撤销的内容。'}
+          </p>
+        )}
+
+        {changes && !blocked && !results && entries.length > 0 && (
+          <ScrollArea className="min-h-0 flex-1">
+            <ul className="space-y-1 pb-2">
+              {entries.map(entry => (
+                <EntryRow
+                  key={entry.relative_path}
+                  workspaceId={workspaceId}
+                  runId={changes.run_id}
+                  entry={entry}
+                  selection={selection}
+                  disabled={submitting}
+                  defaultShowing={entries.length <= 2 && entry.status !== 'restored'}
+                  onSelect={(target, on) => setSelection(current => setSelected(current, target, on))}
+                />
+              ))}
+            </ul>
+          </ScrollArea>
+        )}
+
+        {results && (
+          <ScrollArea className="min-h-0 flex-1">
+            <ul className="space-y-1 pb-2">
+              {results.map(result => (
+                <ResultRow key={result.relative_path} result={result} busy={submitting} onForce={item => void submit([item])}/>
+              ))}
+            </ul>
+            {summary && (
+              <p role="status" className="px-1 py-2 text-xs text-muted-foreground">
+                已处理 {summary.done} 项{summary.unchanged ? `，${summary.unchanged} 项无需改动` : ''}
+                {summary.conflicts ? `，${summary.conflicts} 项冲突未处理` : ''}{summary.failed ? `，${summary.failed} 项失败` : ''}。对话和记忆保持不变。
+              </p>
+            )}
+          </ScrollArea>
+        )}
+
+        {failure && (
+          <p role="alert" className="mx-1 mb-2 rounded-md bg-state-failed-soft px-3 py-2 text-xs text-state-failed">
+            {failure.lease ? <LeaseConflict lease={failure.lease}/> : failure.message}
+          </p>
+        )}
+      </div>
+
+      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 px-3 py-2.5">
+        <Button variant={results ? 'default' : 'ghost'} size="sm" disabled={submitting} onClick={onBack}>
+          {results ? '完成' : '取消'}
+        </Button>
+        {changes && !blocked && !results && entries.length > 0 && !nothing && (
+          <Button size="sm" disabled={submitting || items.length === 0} onClick={() => void submit(items)}>
+            {submitting ? (undoing ? '正在撤回' : '正在撤销') : `${undoing ? '撤回' : '撤销'}选中的 ${items.length} 项`}
+          </Button>
+        )}
+      </footer>
+    </section>
+  )
+}
+
+/**
+ * 撤销一次运行对文件夹的修改：列出每个文件的操作与状态，默认选中可直接撤销的，冲突项需要明确“仍要覆盖”。
+ * 提交后逐项显示结果；撤销只恢复文件，不改变对话与记忆。
+ */
+export function UndoRunDialog({workspaceId, runId, kind = 'run', open, onOpenChange, onChanged}: {
+  workspaceId: string
+  runId: string | null
+  /** 撤销操作本身也有变更记录，可以像运行一样撤回 */
+  kind?: ModifiedRun['kind']
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** 提交过撤销（不论结果）后调用，用于刷新文件树与记录 */
+  onChanged: () => void
+}) {
+  const {load, selection, setSelection, submitting, submittingRef, results, failure, submit} = useUndoRunState({
+    workspaceId,
+    runId,
+    active: open,
+    onChanged,
+  })
+
+  useEffect(() => {
+    if (!open) return
+    undoDialogs.dispatchEvent(new Event('open'))
+    const onOther = () => {if (!submittingRef.current) onOpenChange(false)}
+    undoDialogs.addEventListener('open', onOther)
+    return () => undoDialogs.removeEventListener('open', onOther)
+  }, [open, onOpenChange, submittingRef])
 
   const changes = load.phase === 'ready' ? load.changes : null
   const entries = changes?.entries ?? []

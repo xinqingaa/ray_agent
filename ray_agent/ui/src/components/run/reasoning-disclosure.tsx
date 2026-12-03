@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState} from 'react'
 import {ChevronRight} from '@/components/ui/icons'
+import {useDeveloperMode} from '@/hooks/use-developer-mode'
 import {formatReasoningForPanel} from '@/lib/session-projection'
 import {cn} from '@/lib/utils'
 import {useNow} from './clock'
@@ -7,6 +8,7 @@ import {formatDuration, formatTokens} from './format'
 
 export function ReasoningDisclosure({
   content,
+  label,
   reasoningTokens,
   modelMs,
   live = false,
@@ -17,6 +19,7 @@ export function ReasoningDisclosure({
   className,
 }: {
   content?: string | null
+  label?: string
   reasoningTokens?: number | null
   modelMs?: number | null
   /** 正在流式产出思考内容 */
@@ -28,6 +31,7 @@ export function ReasoningDisclosure({
   onOpenChange?: (open: boolean) => void
   className?: string
 }) {
+  const {visibility} = useDeveloperMode()
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
   const [showFull, setShowFull] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
@@ -44,6 +48,7 @@ export function ReasoningDisclosure({
 
   const text = content?.trim() ?? ''
   const hasTokens = reasoningTokens != null && reasoningTokens > 0
+  const showTokens = visibility.toolDetails && hasTokens
   const panel = text ? (live ? formatReasoningForPanel(text, showFull) : {text, truncated: false, omittedBlocks: 0, totalChars: text.length}) : null
 
   useEffect(() => {
@@ -68,7 +73,12 @@ export function ReasoningDisclosure({
     return (
       <div className={cn('flex items-center gap-1.5 px-1 py-0.5 text-xs font-[400] text-faint tabular-nums', className)}>
         <span className="size-1 shrink-0 rounded-full bg-border" aria-hidden/>
-        <span>已思考 · {formatTokens(reasoningTokens)}（当前模型未返回摘要）</span>
+        <span>
+          已思考
+          {modelMs != null && modelMs >= 500 && ` · ${formatDuration(modelMs)}`}
+          {showTokens && ` · ${formatTokens(reasoningTokens)} tok`}
+          {!showTokens && (!modelMs || modelMs < 500) && '（当前模型未返回摘要）'}
+        </span>
       </div>
     )
   }
@@ -80,7 +90,7 @@ export function ReasoningDisclosure({
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setOpen(!open)}
-        className="ui-collapsible-trigger group inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-[400] text-faint outline-none transition-colors duration-(--motion-fast) hover:bg-muted/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="ui-collapsible-trigger group inline-flex w-fit max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-[400] text-faint outline-none transition-colors duration-(--motion-fast) hover:bg-muted/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         {live ? (
           <span aria-hidden className="relative flex size-3.5 shrink-0 items-center justify-center">
@@ -91,15 +101,15 @@ export function ReasoningDisclosure({
           <ChevronRight className="ui-collapsible-chevron-side size-3.5 shrink-0 text-faint/80" aria-hidden/>
         )}
         <span className={cn(live ? 'text-shimmer' : 'text-muted-foreground/90')}>
-          {live ? '正在深度思考' : '思考过程'}
+          {live ? '正在深度思考' : (label ?? '思考过程')}
         </span>
         {live && liveSeconds != null && liveSeconds > 0 && (
           <span className="shrink-0 text-faint/80 tabular-nums" aria-hidden>{liveSeconds}s</span>
         )}
-        {!live && (modelMs != null || hasTokens) && (
+        {!live && ((modelMs != null && modelMs >= 500) || showTokens) && (
           <span className="truncate text-faint/80 tabular-nums">
-            {modelMs != null && <span>· {formatDuration(modelMs)}</span>}
-            {hasTokens && <span>{modelMs != null ? ' ' : '· '}{formatTokens(reasoningTokens)}</span>}
+            {modelMs != null && modelMs >= 500 && <span>· {formatDuration(modelMs)}</span>}
+            {showTokens && <span> · {formatTokens(reasoningTokens)} tok</span>}
           </span>
         )}
         {live && text && (

@@ -21,6 +21,7 @@ let shellValue = {state: 'not_started', roots: [], entries: [], total: 0, has_mo
 const historyApi = {
   shellChanges: async (_workspace, _run, offset = 0) => offset ? {...shellValue, entries: [{...shellValue.entries[0], relative_path: 'next.txt'}], has_more: false} : shellValue,
   runChanges: async (_workspace, id) => ({...changes, run_id: id, entries: id === 'undo' ? [entry] : changes.entries}),
+  preview: async () => ({kind: 'diff', diff: '-old line\n+new line', truncated: false}),
   undo: async (_workspace, id) => {
     changes = {...changes, entries: [{...entry, status: id === 'undo' ? 'undoable' : 'restored'}]};
     runs = [{...runs[0], run_id: id === 'undo' ? 'undo-2' : 'undo', kind: 'undo'}, ...runs];
@@ -35,14 +36,17 @@ const load = createLoader({
   '@/providers/workspace-live-provider': {useWorkspaceLive: () => live},
   '@/lib/navigation': {Link: element('a')},
   '@/lib/utils': {cn: (...values) => values.filter(Boolean).join(' '), formatRelativeDate: () => '刚才', formatSidebarTime: () => '14:34'},
+  '@/components/preview/action': {PreviewAction: props => React.createElement('button', {type: 'button', 'aria-label': props.label, disabled: props.disabled, onClick: props.onClick}, props.label)},
+  '@/components/ui/tooltip': {Tooltip: element(), TooltipTrigger: ({children}) => children, TooltipContent: () => null},
   '@/components/ui/button': {Button: element('button')},
   '@/components/ui/scroll-area': ui,
   '@/components/ui/skeleton': ui,
   '@/components/ui/dialog': {...ui, Dialog: ({open, children}) => open ? React.createElement('section', {role: 'dialog'}, children) : null,
     DialogContent: element(), DialogHeader: element(), DialogTitle: element('h2'), DialogDescription: element(), DialogFooter: element()},
 });
-const {RunChangesBar} = load('src/components/workspace/run-changes-bar.tsx');
+const {RunChangesBar, ShellChangesPanel} = load('src/components/workspace/run-changes-bar.tsx');
 const {RecentChanges} = load('src/components/workspace/recent-changes.tsx');
+const {UndoRunPanel} = load('src/components/workspace/undo-dialog.tsx');
 function Harness({workspace, runId = 'run'}) {
   return React.createElement(React.Fragment, null,
     React.createElement(RunChangesBar, {workspace, runId}),
@@ -106,6 +110,43 @@ async function main() {
   assert.match(text(dialogs()[0]), /没有可确认的执行后清单/);
   assert.equal(dialogs()[0].findAllByType('button').filter(button => /撤销/.test(text(button))).length, 0);
   await act(async () => root.unmount());
-  console.log('PASS: 撤销窗口状态与 Shell 观察的截断、未知、分页和无撤销边界');
+
+  // 内嵌工作台「变更」模式：点击只回调工作台详情切换，不弹出 Modal 遮罩
+  const inlineTargets = [];
+  changes = {...changes, entries: [entry]};
+  shellValue = {state: 'complete', roots: [{root_id: 'root', kind: 'workspace_folder', partial: false, errors: []}],
+    entries: [{root_id: 'root', relative_path: 'out.txt', operation: 'create'}], total: 1, has_more: false};
+  runs = [{run_id: 'run', session_id: 'session', session_title: '任务', run_status: 'completed', kind: 'run', changed_files: 1}];
+  let inlineRoot;
+  await act(async () => {
+    inlineRoot = create(React.createElement(React.Fragment, null,
+      React.createElement(RunChangesBar, {workspace: {id: 'w', status: 'active', folder: {status: 'available'}}, runId: 'run', placement: 'top', onOpenChange: t => inlineTargets.push(t)}),
+      React.createElement(RecentChanges, {workspaceId: 'w', runs, onSelectRun: r => inlineTargets.push({kind: 'undo', runId: r.run_id, runKind: r.kind})}),
+    ));
+  });
+  const topEditBtn = inlineRoot.root.findAllByType('button').find(b => text(b).includes('修改 1'));
+  await act(async () => topEditBtn.props.onClick({}));
+  assert.equal(inlineRoot.root.findAllByProps({role: 'dialog'}).length, 0, '工作台内嵌模式下不弹出撤销 Dialog');
+  assert.deepEqual(inlineTargets[0], {kind: 'undo', runId: 'run', runKind: 'run'});
+  let backHits = 0;
+  let undoPanel;
+  await act(async () => {
+    undoPanel = create(React.createElement(UndoRunPanel, {workspaceId: 'w', runId: 'run', onBack: () => {backHits += 1}, onChanged: () => {}}));
+  });
+  const undoBackBtn = undoPanel.root.findAllByType('button').find(b => b.props['aria-label'] === '返回');
+  assert.ok(undoBackBtn, '内嵌撤销面板仅保留 < 图标返回按钮');
+  assert.match(text(undoPanel.root), /-old line.*\+new line/, '少于两项变更时默认展开红绿 Diff 预览');
+  await act(async () => undoBackBtn.props.onClick());
+  assert.equal(backHits, 1);
+  let shellPanel;
+  await act(async () => {
+    shellPanel = create(React.createElement(ShellChangesPanel, {workspaceId: 'w', runId: 'run', onBack: () => {backHits += 1}}));
+  });
+  const shellBackBtn = shellPanel.root.findAllByType('button').find(b => b.props['aria-label'] === '返回');
+  assert.ok(shellBackBtn, '内嵌脚本变化面板仅保留 < 图标返回按钮');
+  await act(async () => shellBackBtn.props.onClick());
+  assert.equal(backHits, 2);
+  await act(async () => {inlineRoot.unmount(); undoPanel.unmount(); shellPanel.unmount();});
+  console.log('PASS: 撤销窗口状态、内嵌工作台变更与 Shell 观察的截断、未知、分页和无撤销边界');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});

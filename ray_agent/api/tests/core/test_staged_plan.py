@@ -184,6 +184,65 @@ def test_pipeline_reuses_evidence_but_reexecutes_after_real_file_change():
     run(check())
 
 
+def test_plain_shell_rewrite_invalidates_delivered_artifact_until_rechecked_and_redelivered():
+    from app.domain.models.file import File
+    from app.domain.services.tools.base import BaseTool, tool
+
+    async def check():
+        fx = fixture()
+        path = fx.put("result.txt", "版本一")
+        checked = []
+
+        class Shell(BaseTool):
+            name = "shell"
+
+            @tool("shell_execute", "受控命令", {"command": {"type": "string"}}, ["command"])
+            async def shell_execute(self, command):
+                if command == "rewrite":
+                    fx.put("result.txt", "版本二")
+                    return ToolResult(data={"returncode": 0})
+                checked.append(fx.text("result.txt"))
+                return ToolResult(data={"returncode": 0, "passed": True})
+
+        delivered = []
+
+        async def deliver(filepath):
+            delivered.append(fx.text("result.txt"))
+            return File(id=f"file-{len(delivered)}", filepath=filepath, filename="result.txt")
+
+        def verify(request):
+            artifact = h.loop.plan_tool.latest_plan.artifacts[0]
+            return ScriptedResponse(tool_calls=[ScriptedToolCall("shell_execute", {
+                "command": "check",
+                "verification": {"key": "check", "artifact_id": artifact.id, "condition": "符合要求", "purpose": "verify"},
+            })])
+
+        def recover(request):
+            plan = h.loop.plan_tool.latest_plan
+            artifact = plan.artifacts[0]
+            assert artifact.state == "generated" and artifact.version != artifact.delivered_version
+            assert plan.verifications[0].state == "stale"
+            assert any("尚未交付：成果" in m["content"] for m in request.messages if isinstance(m["content"], str))
+            return verify(request)
+
+        h = make_loop([
+            tool_call("update_plan", {"plan": [{"step": "交付", "status": "completed"}],
+                                      "artifacts": [{"name": "成果", "delivery": "file", "path": path}]}),
+            Dynamic(verify), tool_call("deliver_files", {"paths": [path]}),
+            tool_call("shell_execute", {"command": "rewrite"}), text("已完成"),
+            Dynamic(recover), tool_call("deliver_files", {"paths": [path]}), text("新版本已交付"),
+        ], max_iterations=15, files=fx, deliver_file=deliver, extra_tools=[Shell()])
+        events = [e async for e in h.loop.invoke(Message(message="核验并交付成果"))]
+        plan = h.loop.plan_tool.latest_plan
+        artifact = plan.artifacts[0]
+        assert checked == delivered == ["版本一", "版本二"]
+        assert artifact.version == artifact.delivered_version == plan.verifications[0].version
+        assert plan.verifications[0].state == "passed"
+        assert next(e for e in events if isinstance(e, DoneEvent)).outcome == "complete"
+
+    run(check())
+
+
 def test_unrelated_direct_answer_does_not_reopen_old_missing_work():
     async def check():
         h = make_loop([text('中位数是排序后居中的数。')])

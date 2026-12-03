@@ -19,18 +19,23 @@ import {Timeline, type TimelineHandlers} from '@/components/run/timeline-item'
 import {downloadFileBatch, type ManagedPreviewSource} from '@/lib/api/preview'
 import {managedPreviewsApi, type ManagedPreview} from '@/lib/api/managed-previews'
 import {FilePreviewDialog} from '@/components/preview/file-preview-dialog'
-import {ManagedPreviewList} from '@/components/preview/managed-preview-list'
+import {filterDeliveriesExcludingPreviews, ManagedPreviewList} from '@/components/preview/managed-preview-list'
+import {isHtmlFilename, managedPreviewMenuEntries, standaloneHtmlMenuEntries} from '@/components/preview/preview-menu'
 import {downloadSessionFile, Workbench} from '@/components/workbench/workbench'
 import {describeWorkspace} from '@/lib/workspace-state'
 import {FolderPanel, type FolderPanelRef, type FolderPanelTab} from '@/components/workspace/folder-panel'
+import type {WorkspaceChangeTarget} from '@/components/workspace/run-changes-bar'
 import {TaskInspector, TaskInspectorTabs, TaskLayout, type TaskInspectorState} from '@/components/task-layout'
 import {TopbarActions, TopbarTitle} from '@/components/sidebar-chrome'
 import {FilePreview} from '@/components/preview/file-preview'
 import {FileRow, fileMenuEntries} from '@/components/preview/file-row'
 import {RunMemoryNotice} from '@/components/run/run-memory-notice'
-import {useLocation} from 'react-router'
+import {useLocation, useNavigate} from 'react-router'
+import {workspaceBackgroundHref, workspaceSessionHref} from '@/lib/workspace-route'
 import {cn} from '@/lib/utils'
+import {DangerConfirmDialog} from '@/components/ui/danger-confirm-dialog'
 import {DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+import {isDesktop, revealInFileManager} from '@/lib/platform'
 import {TopbarMenuContent} from '@/components/topbar-menu'
 import {IconAction} from '@/components/ui/icon-action'
 import {useSessionDetail} from '@/hooks/use-session-detail'
@@ -58,9 +63,9 @@ export interface SessionDetailViewProps {
   workspace?: WorkspaceItem
   sourceRefresh?: number
   /** 无最终回复时的运行末尾操作（如已停止运行的文件撤销） */
-  renderRunActions?: (runId: string) => ReactNode
+  renderRunActions?: (runId: string, openWorkspaceChange?: (target: WorkspaceChangeTarget) => void) => ReactNode
   /** 最终回复顶部的紧凑改动摘要（如工作区文件改动与撤销） */
-  renderRunTopSummary?: (runId: string) => ReactNode
+  renderRunTopSummary?: (runId: string, openWorkspaceChange?: (target: WorkspaceChangeTarget) => void) => ReactNode
 }
 
 type ApprovalSubmitting = {callId: string; decision: 'approve' | 'reject'}
@@ -112,8 +117,11 @@ export function SessionDetailView({
   const {visibility} = useDeveloperMode()
   const workspaceConversation = workspace != null
   const {hash, search} = useLocation()
+  const navigate = useNavigate()
   const locatedDelivery = useRef('')
   const locatedSource = useRef('')
+  const [sourceHighlight, setSourceHighlight] = useState(0)
+  const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null)
   const {sessions, patchSession, setCompactingSessionId, setWaitKind} = useSessions()
   const {
     session,
@@ -180,6 +188,7 @@ export function SessionDetailView({
   const [inspection, setInspection] = useState<{callId: string | null; request: number} | null>(null)
   const {open: workbenchOpen, setOpen: setWorkbenchOpen, floating: inspectorFloating} = inspector
   const [panelView, setPanelView] = useState<FolderPanelTab | 'workbench'>(workspace ? 'folder' : 'workbench')
+  const returnTabRef = useRef<FolderPanelTab | 'workbench' | null>(null)
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null)
   const [inspectorSource, setInspectorSource] = useState<KnowledgeReference | null>(null)
   const [inspectorFile, setInspectorFile] = useState<FileView | null>(null)
@@ -187,6 +196,10 @@ export function SessionDetailView({
   const [managedPreviews, setManagedPreviews] = useState<ManagedPreview[]>([])
   const [managedPreviewsLoadedFor, setManagedPreviewsLoadedFor] = useState<string | null>(null)
   const [restoringPreviewId, setRestoringPreviewId] = useState<string | null>(null)
+  const [previewActionBusyId, setPreviewActionBusyId] = useState<string | null>(null)
+  const [removingPreview, setRemovingPreview] = useState<ManagedPreview | null>(null)
+  const [shownRemovingPreview, setShownRemovingPreview] = useState<ManagedPreview | null>(null)
+  if (removingPreview && removingPreview !== shownRemovingPreview) setShownRemovingPreview(removingPreview)
   const inspectorTrigger = useRef<HTMLButtonElement>(null)
   const folderPanel = useRef<FolderPanelRef>(null)
   const composer = useRef<ChatInputRef>(null)
@@ -579,17 +592,44 @@ export function SessionDetailView({
     if (!match) return
     const runId = view?.events.find(event => event.seq === Number(match[1]))?.runId
     const node = runId ? document.getElementById(`reply-${runId}`) : null
-    if (!node) return
+    if (!node || !runId) return
     locatedSource.current = hash
     stickRef.current = false
-    node.scrollIntoView({block: 'start'})
+    node.scrollIntoView({block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'})
+    setHighlightedRunId(runId)
+    const timer = window.setTimeout(() => setHighlightedRunId(current => current === runId ? null : current), 2000)
+    return () => window.clearTimeout(timer)
   }, [hash, mode, view?.events])
 
-  const previewDelivery = useCallback((file: FileView) => {
+  const closeInspectorDetail = useCallback(() => {
+    setInspectorSource(null)
+    setInspectorFile(null)
+    setInspectorPreview(null)
+    setInspection(null)
+    const ret = returnTabRef.current
+    returnTabRef.current = null
+    if (ret) setPanelView(ret)
+  }, [])
+
+  const openWorkspaceChange = useCallback((target: WorkspaceChangeTarget) => {
+    returnTabRef.current = null
+    setInspectorSource(null)
+    setInspectorFile(null)
+    setInspectorPreview(null)
+    setInspection(null)
+    folderPanel.current?.closePreview()
+    folderPanel.current?.openChange(target)
+    setPanelView('recent')
+    setWorkbenchOpen(true)
+  }, [setWorkbenchOpen])
+
+  const previewFile = useCallback((file: FileView, returnTo: FolderPanelTab | 'workbench' | null = null) => {
+    returnTabRef.current = returnTo
     setInspectorSource(null)
     setInspectorPreview(null)
+    setInspection(null)
     folderPanel.current?.closePreview()
-    setPanelView('delivered')
+    setPanelView('workbench')
     setWorkbenchOpen(true)
     setInspectorFile(file)
   }, [setWorkbenchOpen])
@@ -628,6 +668,34 @@ export function SessionDetailView({
     setInspectorPreview(current => (current?.previewId === previewId ? null : current))
   }, [])
 
+  const runManagedPreviewAction = useCallback(async (preview: ManagedPreview, action: 'start' | 'stop' | 'restart' | 'zip') => {
+    if (previewActionBusyId === preview.id) return
+    setPreviewActionBusyId(preview.id)
+    try {
+      if (action === 'zip') {
+        const saved = await managedPreviewsApi.exportZip(preview)
+        if (saved) toast.success(`已导出「${preview.name}.zip」`)
+        return
+      }
+      const next = action === 'start'
+        ? await managedPreviewsApi.start(preview.id)
+        : action === 'stop'
+          ? await managedPreviewsApi.stop(preview.id)
+          : await managedPreviewsApi.restart(preview.id)
+      upsertManagedPreview(next)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '操作失败')
+    } finally {
+      setPreviewActionBusyId(current => (current === preview.id ? null : current))
+    }
+  }, [previewActionBusyId, upsertManagedPreview])
+
+  const confirmRemovePreview = useCallback(async (preview: ManagedPreview) => {
+    await managedPreviewsApi.remove(preview.id)
+    toast.success(`已移除预览「${preview.name}」`)
+    requestAnimationFrame(() => removeManagedPreview(preview.id))
+  }, [removeManagedPreview])
+
   const restoreManagedPreview = useCallback(async (previewId: string) => {
     if (restoringPreviewId === previewId) return
     setRestoringPreviewId(previewId)
@@ -635,10 +703,12 @@ export function SessionDetailView({
       const restored = await managedPreviewsApi.restore(previewId, sessionId)
       upsertManagedPreview(restored)
       toast.success(`已还原预览「${restored.name}」`)
+      returnTabRef.current = null
       setInspectorSource(null)
       setInspectorFile(null)
+      setInspection(null)
       folderPanel.current?.closePreview()
-      setPanelView('delivered')
+      setPanelView('workbench')
       setWorkbenchOpen(true)
       setInspectorPreview({
         kind: 'managed',
@@ -664,6 +734,10 @@ export function SessionDetailView({
     () => new Map(managedPreviews.map(item => [item.id, item])),
     [managedPreviews],
   )
+  const allowedLoopbackUrls = useMemo(
+    () => new Set(managedPreviews.flatMap(preview => preview.preview_url ? [preview.preview_url] : [])),
+    [managedPreviews],
+  )
 
   useEffect(() => {
     const fileId = new URLSearchParams(search).get('delivery')
@@ -672,8 +746,8 @@ export function SessionDetailView({
     const file = view?.files.find(item => item.id === fileId && item.source === 'delivery')
     if (!file) return
     locatedDelivery.current = fileId
-    previewDelivery(file)
-  }, [search, previewDelivery, view?.files])
+    previewFile(file)
+  }, [search, previewFile, view?.files])
 
   const packingFiles = useRef(false)
   const downloadAll = useCallback(async (files: FileView[]) => {
@@ -690,14 +764,52 @@ export function SessionDetailView({
     [session?.unconsumed_inputs]
   )
 
+  const buildPreviewSource = useCallback((
+    previewId: string,
+    item?: Extract<TimelineItem, {kind: 'preview'}>,
+    initialShowLogs = false,
+  ): ManagedPreviewSource => {
+    const fallbackStatic = item && item.previewKind === 'static' && item.rootId
+      ? (item.entryPath
+        ? {kind: 'root_dir' as const, rootId: item.rootId, path: item.relativePath, title: item.name, entryPath: item.entryPath}
+        : item.relativePath
+          ? {kind: 'root' as const, rootId: item.rootId, path: item.relativePath, filename: item.name}
+          : undefined)
+      : undefined
+    return {
+      kind: 'managed',
+      previewId,
+      sessionId,
+      initial: managedPreviewMap.get(previewId),
+      fallbackName: item?.name,
+      fallbackStatic,
+      initialShowLogs,
+    }
+  }, [managedPreviewMap, sessionId])
+
+  const openInspectorPreview = useCallback((
+    source: ManagedPreviewSource,
+    returnTo: FolderPanelTab | 'workbench' | null = null,
+  ) => {
+    returnTabRef.current = returnTo
+    setInspectorSource(null)
+    setInspectorFile(null)
+    setInspection(null)
+    folderPanel.current?.closePreview()
+    setPanelView('workbench')
+    setWorkbenchOpen(true)
+    setInspectorPreview(source)
+  }, [setWorkbenchOpen])
+
   const handlers = useMemo<TimelineHandlers>(() => ({
     sessionId: view?.id,
     // 引用与填回都追加到输入框已有文字之后，不覆盖用户正在写的内容
     quoteText: text => appendComposerText(composer.current, text),
     fillDraft: text => appendComposerText(composer.current, text),
     selectedCallId: focus?.callId ?? null,
-    // 工作区会话的右侧面板也带工作台：点工具卡片切到工作台并选中该工具
+    // 工作区与独立对话统一把步骤、文件、预览、引用收口到「查看」页
     onOpenCall: (callId) => {
+      returnTabRef.current = null
       setInspection(current => ({callId, request: (current?.request ?? 0) + 1}))
       setPanelView('workbench')
       setInspectorFile(null)
@@ -712,10 +824,7 @@ export function SessionDetailView({
       setDeveloperVisited(true)
       setMode('developer')
     } : undefined,
-    onPreviewFile: (file) => {
-      if (file.source === 'delivery') previewDelivery(file)
-      else setPreviewedFile(file)
-    },
+    onPreviewFile: file => previewFile(file),
     onFullscreenPreviewFile: (file) => {
       setFullscreenPreview(null)
       setPreviewedFile(file)
@@ -727,43 +836,80 @@ export function SessionDetailView({
       void restoreManagedPreview(previewId)
     },
     onOpenPreview: (previewId, item) => {
-      const fallbackStatic = item && item.previewKind === 'static' && item.rootId
-        ? (item.entryPath
-          ? {kind: 'root_dir' as const, rootId: item.rootId, path: item.relativePath, title: item.name, entryPath: item.entryPath}
-          : item.relativePath
-            ? {kind: 'root' as const, rootId: item.rootId, path: item.relativePath, filename: item.name}
-            : undefined)
-        : undefined
-      setInspectorSource(null)
-      setInspectorFile(null)
-      folderPanel.current?.closePreview()
-      setPanelView('delivered')
-      setWorkbenchOpen(true)
-      setInspectorPreview({
-        kind: 'managed',
-        previewId,
-        sessionId,
-        initial: managedPreviewMap.get(previewId),
-        fallbackName: item?.name,
-        fallbackStatic,
-      })
+      openInspectorPreview(buildPreviewSource(previewId, item))
     },
     onOpenPreviewFullscreen: (previewId, item) => {
-      const fallbackStatic = item && item.previewKind === 'static' && item.rootId
-        ? (item.entryPath
-          ? {kind: 'root_dir' as const, rootId: item.rootId, path: item.relativePath, title: item.name, entryPath: item.entryPath}
-          : item.relativePath
-            ? {kind: 'root' as const, rootId: item.rootId, path: item.relativePath, filename: item.name}
-            : undefined)
-        : undefined
       setPreviewedFile(null)
-      setFullscreenPreview({
-        kind: 'managed',
-        previewId,
-        sessionId,
-        initial: managedPreviewMap.get(previewId),
-        fallbackName: item?.name,
-        fallbackStatic,
+      setFullscreenPreview(buildPreviewSource(previewId, item))
+    },
+    getPreviewMenuEntries: (previewId, item, htmlFile) => {
+      const live = managedPreviewMap.get(previewId)
+      const open = () => openInspectorPreview(buildPreviewSource(previewId, item))
+      const openFullscreen = () => {
+        setPreviewedFile(null)
+        setFullscreenPreview(buildPreviewSource(previewId, item))
+      }
+      const download = htmlFile ? () => void downloadOne(htmlFile) : undefined
+      const revealPath = live?.relative_path || item?.relativePath || htmlFile?.relativePath
+      const revealRootId = live?.root_id || item?.rootId || htmlFile?.rootId
+      const reveal = workspace && revealRootId && revealPath && isDesktop()
+        ? () => {
+            void revealInFileManager(revealRootId, revealPath)
+              .catch(err => toast.error(err instanceof Error ? err.message : '无法显示位置'))
+          }
+        : undefined
+      if (live) {
+        return managedPreviewMenuEntries(live, {
+          busy: previewActionBusyId === live.id,
+          onOpen: open,
+          onOpenFullscreen: openFullscreen,
+          onShowLogs: live.kind === 'service'
+            ? () => openInspectorPreview(buildPreviewSource(previewId, item, true))
+            : undefined,
+          onStart: () => void runManagedPreviewAction(live, 'start'),
+          onStop: () => void runManagedPreviewAction(live, 'stop'),
+          onRestart: () => void runManagedPreviewAction(live, 'restart'),
+          onExportZip: () => void runManagedPreviewAction(live, 'zip'),
+          onDownload: download,
+          onReveal: reveal,
+          onRequestRemove: () => { requestAnimationFrame(() => setRemovingPreview(live)) },
+        })
+      }
+      if (managedPreviewsLoadedFor === sessionId && item) {
+        const missingPreview: ManagedPreview = {
+          id: previewId,
+          workspace_id: workspace?.id ?? null,
+          session_id: sessionId,
+          run_id: item.runId,
+          name: item.name,
+          kind: item.previewKind,
+          root_id: item.rootId ?? '',
+          relative_path: item.relativePath,
+          entry_path: item.entryPath ?? '',
+          start_command: null,
+          health_path: '/',
+          state: item.previewKind === 'static' ? 'ready' : 'stopped',
+          port: null,
+          preview_url: null,
+          error: null,
+          exit_code: null,
+          started_at: null,
+          created_at: 0,
+          updated_at: 0,
+        }
+        return managedPreviewMenuEntries(missingPreview, {
+          missing: true,
+          restoring: restoringPreviewId === previewId,
+          onRestore: () => void restoreManagedPreview(previewId),
+          onDownload: download,
+          onReveal: reveal,
+        })
+      }
+      return standaloneHtmlMenuEntries({
+        onOpen: open,
+        onOpenFullscreen: openFullscreen,
+        onDownload: download,
+        onReveal: reveal,
       })
     },
     onDownloadFile: (file) => {
@@ -883,14 +1029,50 @@ export function SessionDetailView({
       })
     },
     workspaceId: workspace?.id,
-    sourceRefresh,
-    onOpenSource: workspace ? reference => {
-      folderPanel.current?.closePreview()
+    workspaceRootPath: workspace?.folder?.path,
+    workspaceRootId: workspace?.folder?.root_id,
+    allowedLoopbackUrls,
+    onOpenWorkspaceFile: workspace?.folder ? relativePath => {
+      returnTabRef.current = null
+      setInspectorSource(null)
       setInspectorFile(null)
       setInspectorPreview(null)
-      setInspectorSource(reference)
-      setPanelView('workbench')
+      setInspection(null)
+      folderPanel.current?.closeChange()
+      setPanelView('folder')
       setWorkbenchOpen(true)
+      folderPanel.current?.openFile(relativePath)
+    } : undefined,
+    sourceRefresh,
+    highlightedRunId,
+    onOpenSource: workspace ? reference => {
+      const openInspectorSource = () => {
+        returnTabRef.current = null
+        folderPanel.current?.closePreview()
+        folderPanel.current?.closeChange()
+        setInspectorFile(null)
+        setInspectorPreview(null)
+        setInspection(null)
+        setInspectorSource(reference)
+        setSourceHighlight(value => value + 1)
+        setPanelView('workbench')
+        setWorkbenchOpen(true)
+      }
+      if (reference.source_type === 'document_chunk') {
+        openInspectorSource()
+        return
+      }
+      void memoryApi.source(workspace.id, reference).then(hit => {
+        if (reference.source_type === 'memory') {
+          void navigate(`${workspaceBackgroundHref(workspace.id)}#memory-${encodeURIComponent(reference.source_id)}`)
+          return
+        }
+        const seq = hit.payload.source_seq
+        const suffix = typeof seq === 'number' && seq > 0 ? `#event-${seq}` : ''
+        void navigate(`${workspaceSessionHref(workspace.id, reference.source_id)}${suffix}`)
+      }).catch(() => {
+        openInspectorSource()
+      })
     } : undefined,
     onQuoteSource: workspace?.status === 'active' ? reference => {
       const result = addDraftReference(sessionDraftScope(sessionId), reference)
@@ -904,9 +1086,9 @@ export function SessionDetailView({
             readOnly={workspace.status === 'archived' || workspace.status === 'deleting'}/>
         : null
     },
-    renderRunActions: runId => !view?.activeRun && runId === run?.id ? renderRunActions?.(runId) : null,
-    renderRunTopSummary: runId => !view?.activeRun && runId === run?.id ? renderRunTopSummary?.(runId) : null,
-  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewDelivery, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, renderRunTopSummary, visibility.developerView, managedPreviewMap, managedPreviewsLoadedFor, restoringPreviewId, restoreManagedPreview])
+    renderRunActions: runId => !view?.activeRun && runId === run?.id ? renderRunActions?.(runId, openWorkspaceChange) : null,
+    renderRunTopSummary: runId => !view?.activeRun && runId === run?.id ? renderRunTopSummary?.(runId, openWorkspaceChange) : null,
+  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, highlightedRunId, navigate, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewFile, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, renderRunTopSummary, openWorkspaceChange, visibility.developerView, managedPreviewMap, managedPreviewsLoadedFor, restoringPreviewId, restoreManagedPreview, previewActionBusyId, runManagedPreviewAction, buildPreviewSource, openInspectorPreview, allowedLoopbackUrls])
 
   const toggleParticipate = useCallback(async (participate: boolean) => {
     if (!workspace || participationRequest.current) return
@@ -984,7 +1166,8 @@ export function SessionDetailView({
     }}).catch((err: unknown) => toast.error(err instanceof Error ? err.message : '发送失败'))
   }
   const planBarState = view && planBarMode(view)
-  const hasLiveReasoning = Boolean(view?.liveProgress?.reasoningText.trim())
+  const liveProgress = view?.liveProgress ?? null
+  const hasLiveReasoning = Boolean(liveProgress?.reasoningText.trim())
   const timelineStatus = (
     <RunStatus
       place="timeline"
@@ -994,82 +1177,154 @@ export function SessionDetailView({
       since={activity?.kind === 'model' ? activity.startedAt : activity?.kind === 'stopping' ? activity.requestedAt : null}
       streaming={!!view?.streaming?.text}
       running={view?.activeRun?.status === 'running'}
-      liveProgress={view?.liveProgress ?? null}
+      liveProgress={liveProgress && !visibility.toolDetails ? {...liveProgress, toolTarget: null} : liveProgress}
       reasoningHandled={hasLiveReasoning}
     />
   )
 
   const planHistory = view?.planHistory ?? []
-  const files = view?.files ?? []
   const deliveries = view?.files.filter(file => file.source === 'delivery')
   const askAgentFix = !readOnlyReason ? (prompt: string) => {
     appendComposerText(composer.current, prompt)
   } : undefined
+  const regularDeliveries = filterDeliveriesExcludingPreviews(deliveries, managedPreviews)
+  const hasHtmlDeliveries = Boolean(deliveries?.some(file => isHtmlFilename(file.filename)))
+  const hasSoloPreviews = managedPreviews.length > 0 || hasHtmlDeliveries
+  const hasWorkbenchDetail = Boolean((inspectorSource && workspace) || inspectorPreview || inspectorFile)
   const panel = <div className="flex h-full min-h-0 flex-col">
     <TaskInspectorTabs value={panelView} workspace={workspace != null} onActions={setToolbarTarget}
-      onChange={next => {setInspectorSource(null); setInspectorFile(null); setInspectorPreview(null); folderPanel.current?.closePreview(); setPanelView(next)}}
+      onChange={next => {
+        returnTabRef.current = null
+        setInspectorSource(null)
+        setInspectorFile(null)
+        setInspectorPreview(null)
+        setInspection(null)
+        folderPanel.current?.closePreview()
+        folderPanel.current?.closeChange()
+        setPanelView(next)
+      }}
       onClose={inspectorFloating ? () => {setWorkbenchOpen(false); inspectorTrigger.current?.focus()} : undefined}/>
-    {workspace && <div className={cn('min-h-0 flex-1', (panelView === 'workbench' || inspectorFile || inspectorPreview) && 'hidden')}>
+    {workspace && <div className={cn('min-h-0 flex-1', panelView === 'workbench' && 'hidden')}>
       <FolderPanel ref={folderPanel} workspace={workspace} embedded selectedTab={panelView === 'workbench' ? 'folder' : panelView}
-        toolbarTarget={inspectorFile || inspectorPreview ? null : toolbarTarget} readPaths={readPaths} visible={workbenchOpen && panelView !== 'workbench' && !inspectorFile && !inspectorPreview}
+        toolbarTarget={panelView === 'workbench' ? null : toolbarTarget} readPaths={readPaths} visible={workbenchOpen && panelView !== 'workbench'}
         deliveries={deliveries}
         previews={managedPreviews}
-        onOpenManagedPreview={item => setInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})}
+        onOpenManagedPreview={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, 'delivered')}
+        onOpenFullscreenManagedPreview={item => {
+          setPreviewedFile(null)
+          setFullscreenPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})
+        }}
         onPreviewUpdated={upsertManagedPreview}
         onPreviewDeleted={removeManagedPreview}
         onAskAgentFix={askAgentFix}
         deliveryStatus={{loading: false, refreshing, error: refreshError, retry: () => void refreshAll()}}
-        onOpenDelivery={previewDelivery} className="h-full w-full"/>
+        onOpenDelivery={file => previewFile(file, 'delivered')}
+        onOpenFullscreenDelivery={file => {
+          setFullscreenPreview(null)
+          setPreviewedFile(file)
+        }}
+        className="h-full w-full"/>
     </div>}
-    {!workspace && panelView === 'delivered' && !inspectorFile && !inspectorPreview && <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-      {refreshError && (Boolean(deliveries?.length) || managedPreviews.length > 0) && <div role="alert" className="mb-2 flex items-center gap-2 rounded-lg border border-state-failed/30 bg-state-failed-soft px-2.5 py-2 text-xs text-state-failed">
+    {!workspace && panelView === 'delivered' && <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      {refreshError && (Boolean(deliveries?.length) || hasSoloPreviews) && <div role="alert" className="mb-2 flex items-center gap-2 rounded-lg border border-state-failed/30 bg-state-failed-soft px-2.5 py-2 text-xs text-state-failed">
         <span className="min-w-0 flex-1 wrap-anywhere">{refreshError}</span>
         <Button size="xs" variant="ghost" disabled={refreshing} onClick={() => void refreshAll()}>重试</Button>
       </div>}
       <ManagedPreviewList
         previews={managedPreviews}
         htmlDeliveries={deliveries}
-        onOpen={item => setInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})}
-        onOpenDelivery={file => handlers.onPreviewFile?.(file)}
+        onOpen={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, 'delivered')}
+        onOpenFullscreen={item => {
+          setPreviewedFile(null)
+          setFullscreenPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})
+        }}
+        onOpenDelivery={file => previewFile(file, 'delivered')}
+        onOpenDeliveryFullscreen={file => {
+          setFullscreenPreview(null)
+          setPreviewedFile(file)
+        }}
         onDownloadDelivery={file => void downloadOne(file)}
         onUpdated={upsertManagedPreview}
         onDeleted={removeManagedPreview}
       />
-      {refreshError && !deliveries?.length && managedPreviews.length === 0 ? <div className="space-y-1 px-2 py-6 text-center">
+      {refreshError && !regularDeliveries.length && !hasSoloPreviews ? <div className="space-y-1 px-2 py-6 text-center">
         <p role="alert" className="text-meta text-state-failed">{refreshError}</p>
         <Button size="xs" variant="ghost" disabled={refreshing} onClick={() => void refreshAll()}>重试</Button>
-      </div> : deliveries?.length ? <>
+      </div> : regularDeliveries.length ? <>
         <h2 className="flex items-center justify-between px-1.5 py-1.5 text-xs font-medium text-faint">
           <span>本次交付</span>
           {refreshing && <span role="status">正在刷新…</span>}
         </h2>
-        {deliveries.map(file => <FileRow key={file.id} file={file} versionLabel="交付版本"
-          menu={fileMenuEntries(file, {onPreview: f => handlers.onPreviewFile?.(f), onDownload: f => void downloadOne(f)})}
+        {regularDeliveries.map(file => <FileRow key={file.id} file={file} versionLabel="交付版本"
+          menu={fileMenuEntries(file, {
+            onPreview: f => previewFile(f, 'delivered'),
+            onFullscreenPreview: f => {
+              setFullscreenPreview(null)
+              setPreviewedFile(f)
+            },
+            onDownload: f => void downloadOne(f),
+          })}
           actions={<IconAction label={`下载 ${file.filename}`} onClick={() => void downloadOne(file)}><Download className="size-4" aria-hidden/></IconAction>}
-          onOpen={() => handlers.onPreviewFile?.(file)}/>)}
-      </> : managedPreviews.length === 0 ? <p className="py-8 text-center text-meta text-muted-foreground">这个对话还没有交付文件。</p> : null}
+          onOpen={() => previewFile(file, 'delivered')}/>)}
+      </> : !hasSoloPreviews ? <p className="py-8 text-center text-meta text-muted-foreground">这个对话还没有交付文件。</p> : null}
     </div>}
-    {inspectorSource && workspace && workbenchOpen && <div className="min-h-0 flex-1 overflow-y-auto p-3">
-      <KnowledgeSource key={referenceKey(inspectorSource)} workspaceId={workspace.id} reference={inspectorSource}
-        showOriginal refresh={sourceRefresh} onBack={() => setInspectorSource(null)}/>
-    </div>}
-    {inspectorPreview && <div className="min-h-0 flex-1">
-      <FilePreview
-        source={inspectorPreview}
-        onBack={() => setInspectorPreview(null)}
-        onPreviewChange={upsertManagedPreview}
-        onPreviewDeleted={removeManagedPreview}
-        onAskAgentFix={askAgentFix}
-      />
-    </div>}
-    {inspectorFile && !inspectorPreview && <div className="min-h-0 flex-1">
-      <FilePreview source={{kind: 'attachment', id: inspectorFile.id, filename: inspectorFile.filename, size: inspectorFile.size}}
-        onBack={() => setInspectorFile(null)}/>
-    </div>}
-    <div className={cn('min-h-0 flex-1', (panelView !== 'workbench' || inspectorFile || inspectorPreview || inspectorSource) && 'hidden')}>
-      <Workbench key={inspection?.request ?? 0} focus={focus} files={files}
+    {panelView === 'workbench' && inspectorSource && workspace && workbenchOpen && (
+      <div
+        key={`src:${referenceKey(inspectorSource)}`}
+        className="inspector-detail-enter min-h-0 flex-1 overflow-y-auto p-3"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            closeInspectorDetail()
+          }
+        }}
+      >
+        <KnowledgeSource key={referenceKey(inspectorSource)} workspaceId={workspace.id} reference={inspectorSource}
+          showOriginal refresh={sourceRefresh} highlightToken={sourceHighlight} onBack={closeInspectorDetail}/>
+      </div>
+    )}
+    {panelView === 'workbench' && inspectorPreview && (
+      <div
+        key={`preview:${inspectorPreview.previewId}:${inspectorPreview.initialShowLogs ? 'logs' : 'view'}`}
+        className="inspector-detail-enter min-h-0 flex-1"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            closeInspectorDetail()
+          }
+        }}
+      >
+        <FilePreview
+          source={inspectorPreview}
+          onBack={closeInspectorDetail}
+          onPreviewChange={upsertManagedPreview}
+          onPreviewDeleted={removeManagedPreview}
+          onAskAgentFix={askAgentFix}
+        />
+      </div>
+    )}
+    {panelView === 'workbench' && inspectorFile && !inspectorPreview && (
+      <div
+        key={`file:${inspectorFile.id}`}
+        className="inspector-detail-enter min-h-0 flex-1"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            closeInspectorDetail()
+          }
+        }}
+      >
+        <FilePreview source={{kind: 'attachment', id: inspectorFile.id, filename: inspectorFile.filename, size: inspectorFile.size}}
+          allowDownload={inspectorFile.source !== 'upload'}
+          onBack={closeInspectorDetail}/>
+      </div>
+    )}
+    <div className={cn('min-h-0 flex-1', (panelView !== 'workbench' || hasWorkbenchDetail) && 'hidden')}>
+      <Workbench key={inspection?.request ?? 0} focus={focus}
         canFollowLatest={!!latest && (!inspection || !!pin && latest.callId !== pin.callId)}
-        onFollowLatest={() => setInspection(current => ({callId: null, request: (current?.request ?? 0) + 1}))}/>
+        onFollowLatest={() => setInspection(current => ({callId: null, request: (current?.request ?? 0) + 1}))}
+        onBack={focus ? closeInspectorDetail : undefined}
+        workspaceRootPath={workspace?.folder?.path}/>
     </div>
   </div>
   const panelName = workspace ? '右侧面板' : visibility.developerView ? '工作台' : '查看面板'
@@ -1078,12 +1333,14 @@ export function SessionDetailView({
     <>
       {view && <TopbarTitle>
         <DropdownMenu key={sessionId} modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button ref={optionsTrigger} type="button" className="conversation-options-trigger" aria-label={`对话选项，${displayTitle}`}>
-              <span className="min-w-0 truncate" title={displayTitle}>{displayTitle}</span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden/>
-            </button>
-          </DropdownMenuTrigger>
+          <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
+            <DropdownMenuTrigger asChild>
+              <button ref={optionsTrigger} type="button" className="conversation-options-trigger" aria-label={`对话选项，${displayTitle}`}>
+                <span className="min-w-0 truncate" title={displayTitle}>{displayTitle}</span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden/>
+              </button>
+            </DropdownMenuTrigger>
+          </span>
           <TopbarMenuContent title="对话选项" align="start" onCloseAutoFocus={event => {
             const open = nextOptionsDialog.current
             if (!open) return
@@ -1118,6 +1375,14 @@ export function SessionDetailView({
         </DropdownMenu>
       </TopbarTitle>}
       <TopbarActions>
+        {visibility.developerView && (
+          <SegmentedControl value={mode} idPrefix="session-mode" label="会话视图"
+            className="mr-1 [&>button]:min-h-7 [&>button]:px-2"
+            options={[
+              {value: 'conversation', label: '聊天', icon: MessageCircle},
+              {value: 'developer', label: '日志', icon: Code2},
+            ]} onValueChange={next => {if (view) {setMode(next); if (next === 'developer') setDeveloperVisited(true)}}}/>
+        )}
         <IconAction ref={inspectorTrigger} label={workbenchOpen ? `收起${panelName}` : `打开${panelName}`}
           aria-expanded={workbenchOpen} className="topbar-action" onClick={() => setWorkbenchOpen(!workbenchOpen)}><PanelRight/></IconAction>
       </TopbarActions>
@@ -1126,21 +1391,18 @@ export function SessionDetailView({
         attach={!view || readOnlyReason || mode !== 'conversation' || waitingApproval || submitting ? undefined : files => composer.current?.addFiles(files)}
         addToFolder={!workspaceState?.writable || mode !== 'conversation' ? undefined : (files, directory) => {
           folderPanel.current?.addFiles(files, directory)
+          returnTabRef.current = null
           setInspectorFile(null)
           setInspectorSource(null)
           setInspectorPreview(null)
+          setInspection(null)
+          folderPanel.current?.closeChange()
           setPanelView('folder')
           setWorkbenchOpen(true)
         }}
         inspector={<TaskInspector state={inspector} label={panelName}
-          belowSessionMode={visibility.developerView} triggerRef={inspectorTrigger}>{panel}</TaskInspector>}>
-          <header className={cn('flex shrink-0 items-center justify-end px-4', visibility.developerView && 'min-h-11 py-1.5')}>
-            <h1 className="sr-only">{displayTitle}</h1>
-            {visibility.developerView && <SegmentedControl value={mode} idPrefix="session-mode" label="会话视图" options={[
-              {value: 'conversation', label: '聊天', icon: MessageCircle},
-              {value: 'developer', label: '日志', icon: Code2},
-            ]} onValueChange={next => {if (view) {setMode(next); if (next === 'developer') setDeveloperVisited(true)}}}/>}
-          </header>
+          belowSessionMode={false} triggerRef={inspectorTrigger}>{panel}</TaskInspector>}>
+          <h1 className="sr-only">{displayTitle}</h1>
 
           <div className="min-h-0 flex-1 overflow-hidden">
             <div className={cn('flex h-full w-[200%] transition-transform duration-200 ease-out motion-reduce:transition-none', mode === 'developer' && '-translate-x-1/2')}>
@@ -1258,6 +1520,20 @@ export function SessionDetailView({
         onPreviewChange={upsertManagedPreview}
         onPreviewDeleted={removeManagedPreview}
         onAskAgentFix={askAgentFix}
+      />
+
+      <DangerConfirmDialog
+        open={removingPreview != null}
+        onOpenChange={open => { if (!open) setRemovingPreview(null) }}
+        contentClassName="max-w-[min(360px,calc(100%-2rem))] sm:max-w-[360px] gap-3 rounded-[18px] p-5"
+        title={shownRemovingPreview ? `移除预览「${shownRemovingPreview.name}」？` : '移除预览？'}
+        description="仅移除预览入口，不删源文件，可在对话中随时还原。"
+        confirmLabel="移除预览"
+        busyLabel="正在移除…"
+        onConfirm={async () => {
+          if (!removingPreview) return
+          await confirmRemovePreview(removingPreview)
+        }}
       />
 
       {view && planHistory.length > 0 && <PlanListDialog key={sessionId} plans={planHistory} runs={view.runs}

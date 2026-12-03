@@ -43,15 +43,18 @@ export function DeliveryCard({files, note, onPreview, onFullscreenPreview, onDow
       {documents.length > 0 && (
         <section
           aria-label="交付文件"
-          className="overflow-hidden rounded-xl border border-border/75 bg-muted/20"
+          title={documents.length === 1 ? note : undefined}
+          className={cn(
+            'w-full overflow-hidden rounded-xl border border-border/85 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.03)]',
+            documents.length === 1 ? 'max-w-[30rem]' : 'max-w-[34rem]',
+          )}
         >
-          <header className="flex items-center gap-1.5 border-b border-border/55 px-3 py-1.5 text-xs">
-            <Package className="size-3.5 shrink-0 text-state-success" aria-hidden/>
-            <h3 className="font-medium text-foreground/90">
-              {documents.length > 1 ? `本次交付 · ${documents.length} 个文件` : '本次交付'}
-            </h3>
-            {note && <span className="min-w-0 flex-1 truncate font-[400] text-faint" title={note}>· {note}</span>}
-            {documents.length > 1 && (
+          {documents.length > 1 && (
+            <header title={note} className="flex items-center gap-1.5 border-b border-border/60 bg-muted/25 px-3 py-1.5 text-xs">
+              <Package className="size-3.5 shrink-0 text-state-success" aria-hidden/>
+              <h3 className="font-medium text-foreground/90">
+                交付 {documents.length} 个文件
+              </h3>
               <span className="ml-auto shrink-0">
                 <PreviewAction
                   label={`打包下载 ${documents.length} 个交付文件`}
@@ -60,9 +63,9 @@ export function DeliveryCard({files, note, onPreview, onFullscreenPreview, onDow
                   disabled={!onDownloadAll}
                 />
               </span>
-            )}
-          </header>
-          <ul className="divide-y divide-border/45 py-0.5">
+            </header>
+          )}
+          <ul className="divide-y divide-border/50 py-1">
             {renderFiles(documents, false)}
           </ul>
         </section>

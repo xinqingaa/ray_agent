@@ -23,6 +23,31 @@ export function PresetIcon({name, className}: {name?: string; className?: string
   return <Icon className={cn('size-4 shrink-0', className)} aria-hidden/>
 }
 
+export function PresetTag({
+  preset,
+  variant = 'topbar',
+  className,
+}: {
+  preset: Pick<SessionPresetState, 'title' | 'icon'>
+  variant?: 'topbar' | 'subtle'
+  className?: string
+}) {
+  if (variant === 'subtle') {
+    return (
+      <span className={cn('inline-flex max-w-[12rem] shrink-0 items-center gap-1 px-0.5 text-[11px] font-medium text-muted-foreground/85', className)}>
+        <PresetIcon name={preset.icon} className="size-3 shrink-0 text-signal/85"/>
+        <span className="truncate">{preset.title}</span>
+      </span>
+    )
+  }
+  return (
+    <span className={cn('inline-flex h-[22px] max-w-[9.5rem] shrink-0 items-center gap-1 rounded-[6px] border border-border/80 bg-muted/60 px-1.5 text-[11px] font-medium text-foreground/80', className)}>
+      <PresetIcon name={preset.icon} className="size-3 shrink-0 text-signal/85"/>
+      <span className="truncate">{preset.title}</span>
+    </span>
+  )
+}
+
 /** 判断输入框正文是否仍等于任一场景起手模板（用户手写或改写后返回 false）。 */
 export function isPresetStarterPrompt(text: string, presets: PresetItem[]): boolean {
   const trimmed = text.trim()
@@ -65,15 +90,15 @@ export function PresetCapsule({
   return (
     <div
       className={cn(
-        'inline-flex h-7 max-w-[12rem] items-center gap-1 rounded-lg pl-2 pr-1 text-xs font-medium transition-colors duration-(--motion-fast)',
+        'inline-flex h-6.5 max-w-[12rem] items-center gap-1 rounded-full border border-border/65 pl-2 pr-1 text-xs font-medium transition-colors duration-(--motion-fast)',
         inactive
-          ? 'bg-state-waiting-soft/80 text-state-waiting'
-          : 'bg-muted/70 text-foreground/90',
+          ? 'bg-state-waiting-soft/80 text-state-waiting border-state-waiting/20'
+          : 'bg-muted/45 text-muted-foreground hover:text-foreground',
         className,
       )}
       title={inactive ? (preset.inactive_reason ?? '该场景预设已停用，可点击退出回自由模式') : `当前场景：${preset.title}`}
     >
-      <PresetIcon name={preset.icon} className={cn('size-3.5', !inactive && 'text-signal')}/>
+      <PresetIcon name={preset.icon} className={cn('size-3', !inactive && 'text-signal')}/>
       <span className="truncate">{preset.title}</span>
       {inactive && <span className="shrink-0 text-[11px] font-[400] opacity-90">已停用</span>}
       {onClear && (
@@ -84,7 +109,7 @@ export function PresetCapsule({
           aria-label={`退出场景 ${preset.title}`}
           title="退出场景，回到自由对话（输入 / 或 @ 可随时重新选择）"
           className={cn(
-            'inline-flex size-5 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+            'inline-flex size-4.5 shrink-0 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
             inactive
               ? 'text-state-waiting/80 hover:bg-state-waiting/15 hover:text-state-waiting'
               : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground',

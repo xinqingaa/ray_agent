@@ -1249,6 +1249,17 @@
           ],
           "default": null
         },
+        "preset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "knowledge_references": {
           "items": {
             "$ref": "#/$defs/KnowledgeReference"
@@ -1285,6 +1296,7 @@
         "message",
         "attachments",
         "skill",
+        "preset_id",
         "knowledge_references",
         "image_mode",
         "attempt"

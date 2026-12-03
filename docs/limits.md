@@ -56,6 +56,7 @@
 | 提醒 / 收尾 | 用到 70% 提醒一次；最后 10% 且至少 2 次进入收尾 | `REMIND_RATIO`、`FINALIZE_RATIO`、`MIN_FINALIZE_RESERVE` |
 | 模型普通尝试 | 默认最多 3 次尝试（含首次），配置允许 2–9，覆盖可重试传输错误、流中断和空回复；尝试间默认等待 1 秒 | `AgentConfig.max_retries`、[agent_loop.py](../ray_agent/api/app/domain/services/flows/agent_loop.py) |
 | 连接未建立的重试 | 最多再试 5 次，按 1、2、4、8、15 秒等待；不占普通尝试额度，但仍计入请求上限 | `agent_loop.py` 的 `_CONNECT_BACKOFF` |
+| 主动停止半截展示快照上限 | 正文与思考各自最多保留 64,000 字符。仅记录用于展示，不进入模型历史 | [agent_loop.py](../ray_agent/api/app/domain/services/flows/agent_loop.py) 的 `_PARTIAL_SNAPSHOT_LIMIT` |
 | 模型 HTTP 连接池 | 最多 1000 个连接、100 个空闲连接，空闲保留 30 秒；Responses 完整终态后最多再读 1 秒尾部 | [openai_llm.py](../ray_agent/api/app/infrastructure/external/llm/openai_llm.py) |
 | 手动压缩期限 | 服务端 60 秒，前端等待 70 秒 | [agent_service.py](../ray_agent/api/app/application/services/agent_service.py)、[api/session.ts](../ray_agent/ui/src/lib/api/session.ts) |
 | 压缩水位 | 默认可用输入上限的 75%，配置允许大于 0 且不超过 1 | `AgentConfig.compact_watermark` |

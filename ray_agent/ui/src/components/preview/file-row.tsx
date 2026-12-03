@@ -39,7 +39,9 @@ export function FileRow({file, onOpen, actions, children, compact = false, showT
     compact ? 'max-w-full border bg-card px-2 py-1 text-xs' : 'px-2 py-2')}>
     <button type="button" aria-label={`查看 ${file.filename}`} title={file.filename} disabled={!onOpen}
       onClick={open} className="absolute inset-0 z-0 cursor-pointer rounded-md outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"/>
-    <div className="pointer-events-none relative flex shrink-0 items-center justify-center"><FileTypeBadge extension={file.extension} compact={compact || !!versionLabel}/></div>
+    <div className={cn('pointer-events-none relative flex shrink-0 items-center justify-center', compact || versionLabel ? 'size-6' : 'size-7')}>
+      <FileTypeBadge extension={file.extension} compact={compact || !!versionLabel}/>
+    </div>
     <div className={cn('pointer-events-none relative min-w-0 flex-1', compact && 'flex flex-wrap items-center gap-x-1.5 gap-y-1')}>
       <span className={cn('block min-w-0 truncate group-hover:text-signal', !compact && 'text-sm', !versionLabel && !compact && 'font-medium')}>{file.filename}</span>
       {!versionLabel && <span className="text-xs text-muted-foreground"><span className="tabular-nums">{formatBytes(file.size)}</span>
