@@ -15,7 +15,14 @@ export type PreviewLocation = {page?: number; block?: number; table?: number; sh
 export type RootSource = {kind: 'root'; rootId: string; path: string; filename: string; size?: number | null
   location?: PreviewLocation; expectedRevision?: string}
 export type RootDirSource = {kind: 'root_dir'; rootId: string; path: string; title: string; entryPath?: string}
-export type ManagedPreviewSource = {kind: 'managed'; previewId: string; initial?: ManagedPreview}
+export type ManagedPreviewSource = {
+  kind: 'managed'
+  previewId: string
+  sessionId?: string
+  initial?: ManagedPreview
+  fallbackName?: string
+  fallbackStatic?: RootSource | RootDirSource
+}
 export type StaticPreviewSource = AttachmentSource | EvalArtifactSource | RootSource | RootDirSource
 export type FilePreviewSource = AttachmentSource | EvalArtifactSource | RootSource
 export type PreviewSource = AttachmentSource | EvalArtifactSource | RootSource | RootDirSource | ManagedPreviewSource

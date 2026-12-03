@@ -196,22 +196,39 @@ function ReferenceContents({manifest, replyText, workspaceId, sourceRefresh, onO
   </>
 }
 
+function hasReferenceContent(manifest: ContextManifestView, replyText: string): boolean {
+  const citations = resolveRunCitations(citationIdentifiers(replyText), manifest.citation_sources ?? [])
+  if (citations.length > 0) return true
+  if ((manifest.explicit_hits ?? []).length > 0) return true
+  if (manifest.retrieval_hits.length > 0) return true
+  if ((manifest.inactive_document_hits ?? []).length > 0) return true
+  if (manifest.resident_memories.length > 0) return true
+  if (manifest.omissions.length > 0) return true
+  if (manifest.instruction_body?.trim() || manifest.instruction_version != null) return true
+  return false
+}
+
 /** 展示这次运行实际采用的版本和材料。 */
 type RunReferencesProps = {
   runId: string; replyText: string; workspaceId?: string; memoryNotice?: ReactNode; actions?: ReactNode; metrics?: ReactNode
   sourceRefresh?: number; onOpenSource?: (ref: KnowledgeReference) => void
   onToggle?: (trigger: HTMLButtonElement, open: boolean, settled?: boolean) => void
+  /** 为 true 时在进入视口后静默探测，若无任何引用与工作区背景则隐藏“本次参考”按钮 */
+  hideWhenEmpty?: boolean
 }
 
 export function RunReferences(props: RunReferencesProps) {
   return <RunReferencesContent key={props.runId} {...props}/>
 }
 
-function RunReferencesContent({runId, replyText, workspaceId, memoryNotice, actions, metrics, onOpenSource, sourceRefresh, onToggle}: RunReferencesProps) {
+function RunReferencesContent({runId, replyText, workspaceId, memoryNotice, actions, metrics, onOpenSource, sourceRefresh, onToggle, hideWhenEmpty = false}: RunReferencesProps) {
   const detailsId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [visible, setVisible] = useState(false)
+  const hasInlineCitations = citationIdentifiers(replyText).length > 0
   const key = `${sourceRefresh ?? 0}:${attempt}`
   const [received, setReceived] = useState<{key: string; manifest?: ContextManifestView; error?: string}>()
   const manifest = received?.key === key ? received.manifest : undefined
@@ -219,13 +236,31 @@ function RunReferencesContent({runId, replyText, workspaceId, memoryNotice, acti
   const loading = attempt > 0 && !manifest && !error
 
   useEffect(() => {
-    if (!open || attempt === 0 || received?.key === key) return
+    if (!hideWhenEmpty || hasInlineCitations || visible) return
+    const node = toolbarRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hideWhenEmpty, hasInlineCitations, visible])
+
+  useEffect(() => {
+    if (hideWhenEmpty && visible && attempt === 0) setAttempt(1)
+  }, [hideWhenEmpty, visible, attempt])
+
+  useEffect(() => {
+    if ((!open && !(hideWhenEmpty && visible)) || attempt === 0 || received?.key === key) return
     let cancelled = false
     void memoryApi.contextManifest(runId)
       .then(data => {if (!cancelled) setReceived({key, manifest: data})})
       .catch(reason => {if (!cancelled) setReceived({key, error: reason instanceof Error ? reason.message : '读取失败'})})
     return () => {cancelled = true}
-  }, [attempt, key, open, received?.key, runId])
+  }, [attempt, hideWhenEmpty, key, open, received?.key, runId, visible])
 
   const toggle = (next: boolean) => {
     if (trigger.current) onToggle?.(trigger.current, next)
@@ -233,18 +268,25 @@ function RunReferencesContent({runId, replyText, workspaceId, memoryNotice, acti
     setOpen(next)
   }
 
+  const showTrigger = !hideWhenEmpty
+    || hasInlineCitations
+    || open
+    || (manifest != null && hasReferenceContent(manifest, replyText))
+
   return <div className="text-meta">
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2" data-run-reference-toolbar>
-      <button ref={trigger} id={`${detailsId}-trigger`} type="button" aria-expanded={open} aria-controls={detailsId}
-        onClick={() => toggle(!open)} className="reply-foot-action group">
-        <Quote aria-hidden/><span>本次参考</span>
-        <ChevronRight className="motion-safe:transition-transform group-aria-expanded:rotate-90" aria-hidden/>
-      </button>
-      {memoryNotice}
+    <div ref={toolbarRef} className="flex min-w-0 flex-wrap items-center gap-x-2" data-run-reference-toolbar>
       {actions}
+      {showTrigger && (
+        <button ref={trigger} id={`${detailsId}-trigger`} type="button" aria-expanded={open} aria-controls={detailsId}
+          onClick={() => toggle(!open)} className="reply-foot-action group">
+          <Quote aria-hidden/><span>本次参考</span>
+          <ChevronRight className="motion-safe:transition-transform group-aria-expanded:rotate-90" aria-hidden/>
+        </button>
+      )}
+      {memoryNotice}
       {metrics && <div className="ml-auto min-w-0">{metrics}</div>}
     </div>
-    <div id={detailsId} role="region" aria-labelledby={`${detailsId}-trigger`} aria-hidden={!open} inert={!open}
+    {showTrigger && <div id={detailsId} role="region" aria-labelledby={`${detailsId}-trigger`} aria-hidden={!open} inert={!open}
       data-open={open} className="run-reference-reveal" onTransitionEnd={event => {
         if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && open && trigger.current) {
           onToggle?.(trigger.current, true, true)
@@ -266,6 +308,6 @@ function RunReferencesContent({runId, replyText, workspaceId, memoryNotice, acti
             sourceRefresh={sourceRefresh} onOpenSource={onOpenSource} onRead={onToggle}/>}
         </div>}
       </div>
-    </div>
+    </div>}
   </div>
 }

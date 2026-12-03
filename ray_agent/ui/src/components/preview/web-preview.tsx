@@ -2,12 +2,14 @@ import {useCallback, useEffect, useRef, useState} from 'react'
 import {toast} from 'sonner'
 import {
   AlertCircle, ChevronRight, Code, Download, ExternalLink, Finder, Globe, Monitor, MoreHorizontal, PackageOpen, Play,
-  RefreshCw, RotateCw, Smartphone, Stop, Terminal, Trash2, Wand,
+  RefreshCw, RotateCcw, RotateCw, Smartphone, Stop, Terminal, Trash2, Wand,
 } from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
+import {DangerConfirmDialog} from '@/components/ui/danger-confirm-dialog'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {ApiError} from '@/lib/api/fetch'
 import {managedPreviewsApi, type ManagedPreview} from '@/lib/api/managed-previews'
 import {
   canDownload, createStaticPreviewMount, deleteStaticPreviewMount, downloadPreviewSource, exportStaticMountZip,
@@ -21,17 +23,18 @@ import {PreviewDialog, PreviewFrame} from './preview-frame'
 const BRIDGE_MAX_BYTES = 50 * 1024 * 1024
 const MOUNT_REFRESH_BUFFER_MS = 60_000
 const LOG_POLL_MS = 1500
+const KEEP_ALIVE_MS = 120_000
 const SANDBOX_FLAGS =
   'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox'
 
 type ViewportMode = 'desktop' | 'mobile'
 
 const MANAGED_STATE_LABEL: Record<ManagedPreview['state'], string> = {
-  ready: '可直接打开',
+  ready: '就绪',
   running: '运行中',
-  starting: '启动中…',
-  stopped: '未运行',
-  failed: '启动失败',
+  starting: '正在打开…',
+  stopped: '已休眠',
+  failed: '打开失败',
 }
 
 function sourceIdentity(source: StaticPreviewSource): string {
@@ -285,28 +288,40 @@ function StaticMountWebPreview({
     }
   }
 
-  const toolbarActions = (
+  const renderToolbar = (compact: boolean) => (
     <div className="flex shrink-0 items-center gap-0.5">
-      <PreviewAction
-        label="桌面视口"
-        icon={Monitor}
-        pressed={viewport === 'desktop'}
-        onClick={() => setViewport('desktop')}
-      />
-      <PreviewAction
-        label="手机视口"
-        icon={Smartphone}
-        pressed={viewport === 'mobile'}
-        onClick={() => setViewport('mobile')}
-      />
+      {!compact && (
+        <>
+          <PreviewAction
+            label="桌面视口"
+            icon={Monitor}
+            pressed={viewport === 'desktop'}
+            onClick={() => setViewport('desktop')}
+          />
+          <PreviewAction
+            label="手机视口"
+            icon={Smartphone}
+            pressed={viewport === 'mobile'}
+            onClick={() => setViewport('mobile')}
+          />
+        </>
+      )}
       <PreviewAction label="刷新预览" icon={RefreshCw} disabled={loading} onClick={refresh} />
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="更多预览操作" className="text-muted-foreground">
             <MoreHorizontal aria-hidden />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {compact && (
+            <>
+              <DropdownMenuItem onSelect={() => setViewport(v => (v === 'desktop' ? 'mobile' : 'desktop'))}>
+                {viewport === 'desktop' ? <><Smartphone />切换为手机视口</> : <><Monitor />切换为桌面视口</>}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {onViewSource && (
             <DropdownMenuItem onSelect={onViewSource}>
               <Code />查看源码
@@ -397,7 +412,7 @@ function StaticMountWebPreview({
       <PreviewFrame
         filename={title}
         badge={badge}
-        actions={toolbarActions}
+        actions={renderToolbar(true)}
         onBack={onBack}
         backLabel={backLabel}
         onClose={onClose}
@@ -406,7 +421,7 @@ function StaticMountWebPreview({
         {renderViewport(!expanded)}
       </PreviewFrame>
       <PreviewDialog title={title} open={expanded} onClose={() => setExpanded(false)}>
-        <PreviewFrame filename={title} badge={badge} actions={toolbarActions} onClose={() => setExpanded(false)}>
+        <PreviewFrame filename={title} badge={badge} actions={renderToolbar(false)} onClose={() => setExpanded(false)}>
           {renderViewport(expanded)}
         </PreviewFrame>
       </PreviewDialog>
@@ -438,6 +453,9 @@ function ManagedWebPreview({
   const [preview, setPreview] = useState<ManagedPreview | null>(source.initial ?? null)
   const [loading, setLoading] = useState(!source.initial)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [notFound, setNotFound] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  const [restoreError, setRestoreError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'start' | 'stop' | 'restart' | 'delete' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -445,12 +463,17 @@ function ManagedWebPreview({
   const [viewport, setViewport] = useState<ViewportMode>('desktop')
   const [expanded, setExpanded] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
   const [showLogs, setShowLogs] = useState(false)
   const [logs, setLogs] = useState<{text: string; offset: number; truncated: boolean; error: string | null}>({
     text: '', offset: 0, truncated: false, error: null,
   })
   const logOffsetRef = useRef(0)
+  const autoStartedRef = useRef(false)
+  const autoStartTokenRef = useRef(0)
+  const userStoppedRef = useRef(false)
+  const nextDialog = useRef<(() => void) | null>(null)
   const changeRef = useRef(onPreviewChange)
   changeRef.current = onPreviewChange
 
@@ -458,15 +481,43 @@ function ManagedWebPreview({
     let cancelled = false
     setLoading(prev => prev && !preview)
     setLoadError(null)
+    setNotFound(false)
     void managedPreviewsApi.get(source.previewId)
       .then(fresh => {
         if (cancelled) return
         setPreview(fresh)
         setActionError(fresh.error ?? null)
         changeRef.current?.(fresh)
+        if (fresh.kind === 'service' && fresh.state === 'stopped' && !autoStartedRef.current && !userStoppedRef.current) {
+          autoStartedRef.current = true
+          const token = ++autoStartTokenRef.current
+          setBusy('start')
+          setPreview(current => (current ? {...current, state: 'starting', error: null} : current))
+          void managedPreviewsApi.start(fresh.id)
+            .then(started => {
+              if (cancelled || token !== autoStartTokenRef.current) return
+              setPreview(started)
+              changeRef.current?.(started)
+              setIframeEpoch(v => v + 1)
+            })
+            .catch(err => {
+              if (cancelled || token !== autoStartTokenRef.current) return
+              const message = err instanceof Error ? err.message : '打开预览失败'
+              setActionError(message)
+              setPreview(current => (current ? {...current, state: 'failed', error: message} : current))
+            })
+            .finally(() => {
+              if (token === autoStartTokenRef.current) setBusy(null)
+            })
+        }
       })
       .catch(err => {
         if (cancelled) return
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true)
+          setLoadError(err.message || '项目预览不存在')
+          return
+        }
         setLoadError(err instanceof Error ? err.message : '读取项目预览失败')
       })
       .finally(() => {
@@ -474,8 +525,23 @@ function ManagedWebPreview({
       })
     return () => {
       cancelled = true
+      autoStartTokenRef.current += 1
+      setBusy(current => (current === 'start' ? null : current))
     }
   }, [source.previewId, reloadSeq]) // eslint-disable-line react-hooks/exhaustive-deps -- 首次和手动刷新拉取
+
+  // 预览窗口打开且可见时保活，关闭后由后端在空闲 5 分钟自动停止回收内存。
+  useEffect(() => {
+    if (!preview || preview.kind !== 'service' || preview.state !== 'running') return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void managedPreviewsApi.get(preview.id).then(fresh => {
+        setPreview(fresh)
+        changeRef.current?.(fresh)
+      }).catch(() => {})
+    }, KEEP_ALIVE_MS)
+    return () => window.clearInterval(timer)
+  }, [preview?.id, preview?.kind, preview?.state]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshLogs = useCallback(async (reset = false) => {
     if (!preview || preview.kind !== 'service') return
@@ -525,9 +591,66 @@ function ManagedWebPreview({
     )
   }
 
+  const handleRestore = async () => {
+    if (!source.sessionId || restoring) return
+    setRestoring(true)
+    setRestoreError(null)
+    try {
+      const restored = await managedPreviewsApi.restore(source.previewId, source.sessionId)
+      autoStartedRef.current = false
+      userStoppedRef.current = false
+      setNotFound(false)
+      setLoadError(null)
+      setPreview(restored)
+      changeRef.current?.(restored)
+      toast.success(`已还原预览「${restored.name}」`)
+      setReloadSeq(v => v + 1)
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : '还原预览失败')
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  if (notFound && !preview) {
+    if (source.fallbackStatic) {
+      return (
+        <StaticMountWebPreview
+          source={source.fallbackStatic}
+          onBack={onBack}
+          backLabel={backLabel}
+          onClose={onClose}
+          canExpand={canExpand}
+        />
+      )
+    }
+    return (
+      <PreviewFrame filename={source.fallbackName || '项目预览'} badge={badge} onBack={onBack} backLabel={backLabel} onClose={onClose}>
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="max-w-xs space-y-1">
+            <p className="text-sm font-medium text-foreground">该预览已移除</p>
+            <p className="text-xs text-muted-foreground">
+              源文件仍保留在文件夹中，可一键还原预览入口。
+            </p>
+            {restoreError && <p role="alert" className="pt-1 text-xs text-state-failed">{restoreError}</p>}
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {source.sessionId && (
+              <Button type="button" size="sm" disabled={restoring} onClick={() => void handleRestore()}>
+                <RotateCcw className={cn('size-3.5', restoring && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+                {restoring ? '正在还原…' : '还原预览'}
+              </Button>
+            )}
+            {onBack && <Button type="button" variant="outline" size="sm" onClick={onBack}>返回</Button>}
+          </div>
+        </div>
+      </PreviewFrame>
+    )
+  }
+
   if (loadError && !preview) {
     return (
-      <PreviewFrame filename="项目预览" badge={badge} onBack={onBack} backLabel={backLabel} onClose={onClose}>
+      <PreviewFrame filename={source.fallbackName || '项目预览'} badge={badge} onBack={onBack} backLabel={backLabel} onClose={onClose}>
         <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
           <p role="alert" className="text-xs text-state-failed">{loadError}</p>
           <Button type="button" variant="outline" size="sm" onClick={() => setReloadSeq(v => v + 1)}>重试</Button>
@@ -564,6 +687,8 @@ function ManagedWebPreview({
 
   const runAction = async (kind: 'start' | 'stop' | 'restart') => {
     if (busy) return
+    if (kind === 'stop') userStoppedRef.current = true
+    else userStoppedRef.current = false
     setBusy(kind)
     setActionError(null)
     if (kind === 'start' || kind === 'restart') {
@@ -616,58 +741,70 @@ function ManagedWebPreview({
     try {
       await managedPreviewsApi.remove(preview.id)
       toast.success(`已移除预览「${preview.name}」`)
-      onPreviewDeleted?.(preview.id)
-      onBack?.()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '移除预览失败')
+      const deletedId = preview.id
+      // 先让 DangerConfirmDialog 正常关闭释放 body 锁，下一帧再通知父组件卸载预览面板。
+      requestAnimationFrame(() => {
+        onPreviewDeleted?.(deletedId)
+        onBack?.()
+      })
     } finally {
       setBusy(null)
     }
   }
 
   const running = preview.state === 'running' && !!preview.preview_url
-  const starting = busy === 'start' || busy === 'restart' || preview.state === 'starting'
+  const pendingAutoStart = preview.kind === 'service' && preview.state === 'stopped' && !autoStartedRef.current && !userStoppedRef.current
+  const starting = busy === 'start' || busy === 'restart' || preview.state === 'starting' || pendingAutoStart
   const effectiveError = actionError ?? preview.error
-
-  const toolbarActions = (
-    <div className="flex shrink-0 items-center gap-0.5">
+  const statusText = starting ? '正在打开…' : MANAGED_STATE_LABEL[preview.state]
+  const statusBadge = (
+    <span
+      className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-signal-soft text-signal"
+      aria-label={statusText}
+      title={statusText}
+    >
+      <Globe className="size-3.5" aria-hidden />
       <span
+        aria-hidden
         className={cn(
-          'mr-1 rounded-full px-2 py-0.5 text-[11px]',
-          running ? 'bg-state-success/15 text-state-success'
-            : preview.state === 'failed' ? 'bg-state-failed-soft text-state-failed'
-              : starting ? 'bg-state-waiting-soft text-state-waiting'
-                : 'bg-muted text-muted-foreground',
+          'absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background',
+          running ? 'bg-state-success'
+            : preview.state === 'failed' ? 'bg-state-failed'
+              : starting ? 'bg-state-waiting animate-pulse motion-reduce:animate-none'
+                : 'bg-muted-foreground/45',
         )}
-      >
-        {starting ? '启动中…' : MANAGED_STATE_LABEL[preview.state]}
-      </span>
-      <PreviewAction
-        label="桌面视口"
-        icon={Monitor}
-        pressed={viewport === 'desktop'}
-        onClick={() => setViewport('desktop')}
       />
-      <PreviewAction
-        label="手机视口"
-        icon={Smartphone}
-        pressed={viewport === 'mobile'}
-        onClick={() => setViewport('mobile')}
-      />
-      {running ? (
-        <PreviewAction
-          label="停止预览"
-          icon={Stop}
-          disabled={busy !== null}
-          onClick={() => void runAction('stop')}
-        />
-      ) : (
-        <PreviewAction
-          label="启动预览"
-          icon={Play}
-          disabled={busy !== null}
-          onClick={() => void runAction('start')}
-        />
+    </span>
+  )
+
+  const renderToolbar = (compact: boolean) => (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {!compact && (
+        <>
+          <span
+            className={cn(
+              'mr-1 rounded-full px-2 py-0.5 text-[11px]',
+              running ? 'bg-state-success/15 text-state-success'
+                : preview.state === 'failed' ? 'bg-state-failed-soft text-state-failed'
+                  : starting ? 'bg-state-waiting-soft text-state-waiting'
+                    : 'bg-muted text-muted-foreground',
+            )}
+          >
+            {statusText}
+          </span>
+          <PreviewAction
+            label="桌面视口"
+            icon={Monitor}
+            pressed={viewport === 'desktop'}
+            onClick={() => setViewport('desktop')}
+          />
+          <PreviewAction
+            label="手机视口"
+            icon={Smartphone}
+            pressed={viewport === 'mobile'}
+            onClick={() => setViewport('mobile')}
+          />
+        </>
       )}
       <PreviewAction
         label="刷新预览"
@@ -678,13 +815,39 @@ function ManagedWebPreview({
           setReloadSeq(v => v + 1)
         }}
       />
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="更多预览操作" className="text-muted-foreground">
             <MoreHorizontal aria-hidden />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={event => {
+            const open = nextDialog.current
+            if (!open) return
+            nextDialog.current = null
+            event.preventDefault()
+            open()
+          }}
+        >
+          {compact && (
+            <>
+              <DropdownMenuItem onSelect={() => setViewport(v => (v === 'desktop' ? 'mobile' : 'desktop'))}>
+                {viewport === 'desktop' ? <><Smartphone />切换为手机视口</> : <><Monitor />切换为桌面视口</>}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {running ? (
+            <DropdownMenuItem disabled={busy !== null} onSelect={() => void runAction('stop')}>
+              <Stop />停止预览
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled={busy !== null} onSelect={() => void runAction('start')}>
+              <Play />启动预览
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={busy !== null} onSelect={() => void runAction('restart')}>
             <RotateCw />重新启动
           </DropdownMenuItem>
@@ -694,6 +857,7 @@ function ManagedWebPreview({
           <DropdownMenuItem onSelect={() => setShowDetails(v => !v)}>
             <Code />{showDetails ? '收起启动命令与目录' : '展开启动命令与目录'}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
           {running && preview.preview_url && (
             <DropdownMenuItem onSelect={() => void openExternal(preview.preview_url!)}>
               <ExternalLink />在系统浏览器中打开
@@ -708,8 +872,8 @@ function ManagedWebPreview({
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem disabled={busy !== null} onSelect={() => void handleRemove()} className="text-state-failed">
-            <Trash2 />移除预览
+          <DropdownMenuItem disabled={busy !== null} onSelect={() => { nextDialog.current = () => { setExpanded(false); setConfirmRemoveOpen(true) } }} className="text-state-failed">
+            <Trash2 />移除预览…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -766,7 +930,7 @@ function ManagedWebPreview({
     if (starting) {
       return (
         <div className="flex h-full flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <p className="text-xs text-muted-foreground" role="status">正在启动「{preview.name}」…</p>
+          <p className="text-xs text-muted-foreground" role="status">正在打开「{preview.name}」…</p>
           <Button type="button" variant="ghost" size="sm" onClick={() => setShowLogs(true)}>查看日志</Button>
         </div>
       )
@@ -846,8 +1010,8 @@ function ManagedWebPreview({
     <>
       <PreviewFrame
         filename={preview.name}
-        badge={badge}
-        actions={toolbarActions}
+        badge={statusBadge}
+        actions={renderToolbar(true)}
         onBack={onBack}
         backLabel={backLabel}
         onClose={onClose}
@@ -859,13 +1023,23 @@ function ManagedWebPreview({
         </div>
       </PreviewFrame>
       <PreviewDialog title={preview.name} open={expanded} onClose={() => setExpanded(false)}>
-        <PreviewFrame filename={preview.name} badge={badge} actions={toolbarActions} onClose={() => setExpanded(false)}>
+        <PreviewFrame filename={preview.name} badge={statusBadge} actions={renderToolbar(false)} onClose={() => setExpanded(false)}>
           <div className="flex h-full min-h-0 flex-1 flex-col">
             {renderViewport(expanded)}
             {technicalDrawer}
           </div>
         </PreviewFrame>
       </PreviewDialog>
+      <DangerConfirmDialog
+        open={confirmRemoveOpen}
+        onOpenChange={setConfirmRemoveOpen}
+        contentClassName="max-w-[min(360px,calc(100%-2rem))] sm:max-w-[360px] gap-3 rounded-[18px] p-5"
+        title={`移除预览「${preview.name}」？`}
+        description="仅移除预览入口，不删源文件，可在对话中随时还原。"
+        confirmLabel="移除预览"
+        busyLabel="正在移除…"
+        onConfirm={handleRemove}
+      />
     </>
   )
 }

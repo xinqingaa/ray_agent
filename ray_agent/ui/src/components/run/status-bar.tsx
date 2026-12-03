@@ -1,6 +1,6 @@
-import {ArrowRight, Clock3, Coins, Gauge, Repeat2, type UiIcon} from '@/components/ui/icons'
+import {ArrowRight, Clock3, Coins, Gauge, type UiIcon} from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
-import {useRef, useState, type ReactNode} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {cn} from '@/lib/utils'
 import {formatCostAmounts, formatExactCostAmounts, hasAnyCost, type CostAmounts} from '@/lib/api/usage'
 import type {RunView, StreamingDraft, TokenCounts, TurnView} from '@/lib/session-view'
@@ -52,9 +52,10 @@ function turnRate(turn: TurnView): OutputRate | null {
   })
 }
 
-function RunSummary({elapsed, turns, tokens, cost}: {
+function RunSummary({elapsed, turns, toolCalls, tokens, cost}: {
   elapsed: number | null
   turns: number
+  toolCalls?: number
   tokens: TokenCounts
   cost?: CostAmounts | null
 }) {
@@ -66,6 +67,9 @@ function RunSummary({elapsed, turns, tokens, cost}: {
     <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5">
       <dt className="text-muted-foreground">用时</dt><dd className="text-right text-xs tabular-nums">{formatDuration(elapsed)}</dd>
       <dt className="text-muted-foreground">模型请求</dt><dd className="text-right text-xs tabular-nums">{turns} 轮</dd>
+      {toolCalls != null && toolCalls > 0 && <>
+        <dt className="text-muted-foreground">工具操作</dt><dd className="text-right text-xs tabular-nums">{toolCalls} 次</dd>
+      </>}
       <dt className="text-muted-foreground">用量</dt><dd className="text-right text-xs tabular-nums">{usage}</dd>
       {cost !== undefined && <>
         <dt className="text-muted-foreground">估算费用</dt>
@@ -105,13 +109,15 @@ export function RunStatusBar({run, streaming, className, showCost, sessionCost, 
   const streamAttempt = currentStream?.attempt
   const [lastStreamRate, setLastStreamRate] = useState<{runId: string; turn: number; attempt?: number; rate: OutputRate} | null>(null)
   // 完整助手消息会替换临时文本；工具等待期间保留最后一次观察到的生成速度。
-  if (streamRunId && streamTurn != null && rateValue != null && (
-    lastStreamRate?.runId !== streamRunId || lastStreamRate.turn !== streamTurn ||
-    lastStreamRate.attempt !== streamAttempt || lastStreamRate.rate.tokensPerSecond !== rateValue
-  )) {
-    setLastStreamRate({runId: streamRunId, turn: streamTurn, attempt: streamAttempt,
-      rate: {tokensPerSecond: rateValue, estimated: true}})
-  }
+  useEffect(() => {
+    if (!streamRunId || streamTurn == null || rateValue == null) return
+    setLastStreamRate(prev => (
+      prev?.runId === streamRunId && prev.turn === streamTurn
+      && prev.attempt === streamAttempt && prev.rate.tokensPerSecond === rateValue
+        ? prev
+        : {runId: streamRunId, turn: streamTurn, attempt: streamAttempt, rate: {tokensPerSecond: rateValue, estimated: true}}
+    ))
+  }, [streamRunId, streamTurn, streamAttempt, rateValue])
   if (!run) return null
 
   const ended = run.endedAt != null || ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
@@ -137,13 +143,14 @@ export function RunStatusBar({run, streaming, className, showCost, sessionCost, 
   const runAmounts: CostAmounts = {usd: run.costNanos ?? null, cny: run.costCnyNanos ?? null}
   const runHasCost = hasAnyCost(runAmounts)
   const cost = runHasCost ? formatCostAmounts(runAmounts) : '—'
-  const costVisible = showCost && ended && (runHasCost || run.turns.some(turn => turn.usage))
+  const costVisible = showCost && ended && runHasCost
+  const toolCalls = run.summary?.toolCalls ?? run.turns.reduce((sum, turn) => sum + turn.toolCallIds.length, 0)
   const sessionAmounts = normalizeSessionCost(sessionCost)
   const costDetail = [runHasCost ? `估算费用 ${formatExactCostAmounts(runAmounts)}` : '估算费用', run.model, run.pricePeriods?.map(period => periods[period] ?? period).join('、'),
     `输入 ${formatTokens(tokens.prompt)}（缓存命中 ${formatTokens(tokens.cached)}） · 输出 ${formatTokens(tokens.completion)}`,
     hasAnyCost(sessionAmounts) ? `本对话累计 ${formatExactCostAmounts(sessionAmounts)}` : null,
     '实际金额以服务商账单为准'].filter(Boolean).join('\n')
-  const label = [`本次运行用时 ${elapsedText(elapsed)}`, `${turnCount} 轮`, `${speed} tokens 每秒，${speedNote}`,
+  const label = [`本次运行用时 ${elapsedText(elapsed)}`, `${speed} tokens 每秒，${speedNote}`,
     ...(ended ? [`已记录 ${total != null ? formatCount(total) : '未知'} tokens`] : []),
     ...(costVisible ? [`估算费用 ${cost}`] : [])].join('，')
 
@@ -158,12 +165,11 @@ export function RunStatusBar({run, streaming, className, showCost, sessionCost, 
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button type="button" aria-label={`${label}。查看运行概览`}
-              className="-mr-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-lg px-1 py-1 text-xs tabular-nums text-faint outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground">
+              className="-mr-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-lg px-1 py-1 text-xs font-[400] tabular-nums text-faint outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground">
               <Stat icon={Clock3} title="本次运行用时" detailsOpen={open}><time dateTime={elapsed != null ? `PT${Math.floor(elapsed / 1000)}S` : undefined}>{elapsedText(elapsed)}</time></Stat>
-              <Stat icon={Repeat2} title="模型请求轮次" detailsOpen={open}>{turnCount} 轮</Stat>
               <Stat icon={Gauge} title={`输出速度（${speedNote}）`} detailsOpen={open} secondary>{speed} tok/s</Stat>
               {ended && <Stat title={`本次运行已记录 ${total != null ? formatCount(total) : '未知'} Token`} detailsOpen={open} secondary>{formatTokens(total)}</Stat>}
-              {costVisible && <Stat icon={Coins} title={costDetail} detailsOpen={open}>{runHasCost ? '≈' + cost : cost}</Stat>}
+              {costVisible && <Stat icon={Coins} title={costDetail} detailsOpen={open}>≈{cost}</Stat>}
             </button>
           </PopoverTrigger>
           <PopoverContent side="bottom" sideOffset={8} align="end" collisionPadding={12}
@@ -173,8 +179,8 @@ export function RunStatusBar({run, streaming, className, showCost, sessionCost, 
               navigating.current = false
               event.preventDefault()
             }}>
-            <RunSummary elapsed={elapsed} turns={turnCount} tokens={tokens}
-              cost={showCost ? (runHasCost ? runAmounts : costVisible ? null : undefined) : undefined}/>
+            <RunSummary elapsed={elapsed} turns={turnCount} toolCalls={toolCalls} tokens={tokens}
+              cost={showCost ? (runHasCost ? runAmounts : run.turns.some(turn => turn.usage) ? null : undefined) : undefined}/>
             {onOpenDetails && <div className="mt-2 border-t pt-1">
               <Button type="button" variant="ghost" size="xs" className="-mx-1.5 text-signal" onClick={() => {
                 navigating.current = true

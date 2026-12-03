@@ -16,7 +16,7 @@ import {PlanListDialog} from '@/components/run/plan-list-dialog'
 import {UserMessage} from '@/components/run/messages'
 import {RUN_INPUT_HINT, RunStatus} from '@/components/run/run-status'
 import {Timeline, type TimelineHandlers} from '@/components/run/timeline-item'
-import {downloadFileBatch} from '@/lib/api/preview'
+import {downloadFileBatch, type ManagedPreviewSource} from '@/lib/api/preview'
 import {managedPreviewsApi, type ManagedPreview} from '@/lib/api/managed-previews'
 import {FilePreviewDialog} from '@/components/preview/file-preview-dialog'
 import {ManagedPreviewList} from '@/components/preview/managed-preview-list'
@@ -57,8 +57,10 @@ export interface SessionDetailViewProps {
   /** 工作区会话：右侧面板在文件夹与工作台之间切换，输入框随工作区状态只读 */
   workspace?: WorkspaceItem
   sourceRefresh?: number
-  /** 运行结束后显示在时间线末尾的内容（如撤销本次修改）；参数是最近一次运行的 id，还没有运行时为 null */
+  /** 无最终回复时的运行末尾操作（如已停止运行的文件撤销） */
   renderRunActions?: (runId: string) => ReactNode
+  /** 最终回复顶部的紧凑改动摘要（如工作区文件改动与撤销） */
+  renderRunTopSummary?: (runId: string) => ReactNode
 }
 
 type ApprovalSubmitting = {callId: string; decision: 'approve' | 'reject'}
@@ -105,6 +107,7 @@ export function SessionDetailView({
   workspace,
   sourceRefresh,
   renderRunActions,
+  renderRunTopSummary,
 }: SessionDetailViewProps) {
   const {visibility} = useDeveloperMode()
   const workspaceConversation = workspace != null
@@ -180,8 +183,10 @@ export function SessionDetailView({
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null)
   const [inspectorSource, setInspectorSource] = useState<KnowledgeReference | null>(null)
   const [inspectorFile, setInspectorFile] = useState<FileView | null>(null)
-  const [inspectorPreview, setInspectorPreview] = useState<{previewId: string; initial?: ManagedPreview} | null>(null)
+  const [inspectorPreview, setInspectorPreview] = useState<ManagedPreviewSource | null>(null)
   const [managedPreviews, setManagedPreviews] = useState<ManagedPreview[]>([])
+  const [managedPreviewsLoadedFor, setManagedPreviewsLoadedFor] = useState<string | null>(null)
+  const [restoringPreviewId, setRestoringPreviewId] = useState<string | null>(null)
   const inspectorTrigger = useRef<HTMLButtonElement>(null)
   const folderPanel = useRef<FolderPanelRef>(null)
   const composer = useRef<ChatInputRef>(null)
@@ -227,7 +232,7 @@ export function SessionDetailView({
       toast.error(err instanceof Error ? err.message : '退出场景失败')
     }
   }
-  const [fullscreenPreview, setFullscreenPreview] = useState<{previewId: string; initial?: ManagedPreview} | null>(null)
+  const [fullscreenPreview, setFullscreenPreview] = useState<ManagedPreviewSource | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const developerScrollRef = useRef<HTMLDivElement>(null)
   const [initialReading] = useState(() => workspaceConversation ? workspaceReadingPositions.get(sessionId) : undefined)
@@ -597,7 +602,10 @@ export function SessionDetailView({
     let cancelled = false
     void managedPreviewsApi.list({sessionId})
       .then(list => {
-        if (!cancelled) setManagedPreviews(list)
+        if (!cancelled) {
+          setManagedPreviews(list)
+          setManagedPreviewsLoadedFor(sessionId)
+        }
       })
       .catch(() => {})
     return () => {
@@ -619,6 +627,31 @@ export function SessionDetailView({
     setManagedPreviews(current => current.filter(item => item.id !== previewId))
     setInspectorPreview(current => (current?.previewId === previewId ? null : current))
   }, [])
+
+  const restoreManagedPreview = useCallback(async (previewId: string) => {
+    if (restoringPreviewId === previewId) return
+    setRestoringPreviewId(previewId)
+    try {
+      const restored = await managedPreviewsApi.restore(previewId, sessionId)
+      upsertManagedPreview(restored)
+      toast.success(`已还原预览「${restored.name}」`)
+      setInspectorSource(null)
+      setInspectorFile(null)
+      folderPanel.current?.closePreview()
+      setPanelView('delivered')
+      setWorkbenchOpen(true)
+      setInspectorPreview({
+        kind: 'managed',
+        previewId: restored.id,
+        sessionId,
+        initial: restored,
+      })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '还原预览失败')
+    } finally {
+      setRestoringPreviewId(current => (current === previewId ? null : current))
+    }
+  }, [restoringPreviewId, sessionId, setWorkbenchOpen, upsertManagedPreview])
 
   const refreshAll = useCallback(async () => {
     await Promise.all([
@@ -688,17 +721,50 @@ export function SessionDetailView({
       setPreviewedFile(file)
     },
     managedPreviews: managedPreviewMap,
-    onOpenPreview: (previewId) => {
+    managedPreviewsLoaded: managedPreviewsLoadedFor === sessionId,
+    restoringPreviewId,
+    onRestorePreview: (previewId) => {
+      void restoreManagedPreview(previewId)
+    },
+    onOpenPreview: (previewId, item) => {
+      const fallbackStatic = item && item.previewKind === 'static' && item.rootId
+        ? (item.entryPath
+          ? {kind: 'root_dir' as const, rootId: item.rootId, path: item.relativePath, title: item.name, entryPath: item.entryPath}
+          : item.relativePath
+            ? {kind: 'root' as const, rootId: item.rootId, path: item.relativePath, filename: item.name}
+            : undefined)
+        : undefined
       setInspectorSource(null)
       setInspectorFile(null)
       folderPanel.current?.closePreview()
       setPanelView('delivered')
       setWorkbenchOpen(true)
-      setInspectorPreview({previewId, initial: managedPreviewMap.get(previewId)})
+      setInspectorPreview({
+        kind: 'managed',
+        previewId,
+        sessionId,
+        initial: managedPreviewMap.get(previewId),
+        fallbackName: item?.name,
+        fallbackStatic,
+      })
     },
-    onOpenPreviewFullscreen: (previewId) => {
+    onOpenPreviewFullscreen: (previewId, item) => {
+      const fallbackStatic = item && item.previewKind === 'static' && item.rootId
+        ? (item.entryPath
+          ? {kind: 'root_dir' as const, rootId: item.rootId, path: item.relativePath, title: item.name, entryPath: item.entryPath}
+          : item.relativePath
+            ? {kind: 'root' as const, rootId: item.rootId, path: item.relativePath, filename: item.name}
+            : undefined)
+        : undefined
       setPreviewedFile(null)
-      setFullscreenPreview({previewId, initial: managedPreviewMap.get(previewId)})
+      setFullscreenPreview({
+        kind: 'managed',
+        previewId,
+        sessionId,
+        initial: managedPreviewMap.get(previewId),
+        fallbackName: item?.name,
+        fallbackStatic,
+      })
     },
     onDownloadFile: (file) => {
       void downloadOne(file)
@@ -839,7 +905,8 @@ export function SessionDetailView({
         : null
     },
     renderRunActions: runId => !view?.activeRun && runId === run?.id ? renderRunActions?.(runId) : null,
-  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewDelivery, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, visibility.developerView, managedPreviewMap])
+    renderRunTopSummary: runId => !view?.activeRun && runId === run?.id ? renderRunTopSummary?.(runId) : null,
+  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewDelivery, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, renderRunTopSummary, visibility.developerView, managedPreviewMap, managedPreviewsLoadedFor, restoringPreviewId, restoreManagedPreview])
 
   const toggleParticipate = useCallback(async (participate: boolean) => {
     if (!workspace || participationRequest.current) return
@@ -917,6 +984,7 @@ export function SessionDetailView({
     }}).catch((err: unknown) => toast.error(err instanceof Error ? err.message : '发送失败'))
   }
   const planBarState = view && planBarMode(view)
+  const hasLiveReasoning = Boolean(view?.liveProgress?.reasoningText.trim())
   const timelineStatus = (
     <RunStatus
       place="timeline"
@@ -927,6 +995,7 @@ export function SessionDetailView({
       streaming={!!view?.streaming?.text}
       running={view?.activeRun?.status === 'running'}
       liveProgress={view?.liveProgress ?? null}
+      reasoningHandled={hasLiveReasoning}
     />
   )
 
@@ -945,7 +1014,7 @@ export function SessionDetailView({
         toolbarTarget={inspectorFile || inspectorPreview ? null : toolbarTarget} readPaths={readPaths} visible={workbenchOpen && panelView !== 'workbench' && !inspectorFile && !inspectorPreview}
         deliveries={deliveries}
         previews={managedPreviews}
-        onOpenManagedPreview={item => setInspectorPreview({previewId: item.id, initial: item})}
+        onOpenManagedPreview={item => setInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})}
         onPreviewUpdated={upsertManagedPreview}
         onPreviewDeleted={removeManagedPreview}
         onAskAgentFix={askAgentFix}
@@ -960,7 +1029,7 @@ export function SessionDetailView({
       <ManagedPreviewList
         previews={managedPreviews}
         htmlDeliveries={deliveries}
-        onOpen={item => setInspectorPreview({previewId: item.id, initial: item})}
+        onOpen={item => setInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})}
         onOpenDelivery={file => handlers.onPreviewFile?.(file)}
         onDownloadDelivery={file => void downloadOne(file)}
         onUpdated={upsertManagedPreview}
@@ -986,7 +1055,7 @@ export function SessionDetailView({
     </div>}
     {inspectorPreview && <div className="min-h-0 flex-1">
       <FilePreview
-        source={{kind: 'managed', previewId: inspectorPreview.previewId, initial: inspectorPreview.initial}}
+        source={inspectorPreview}
         onBack={() => setInspectorPreview(null)}
         onPreviewChange={upsertManagedPreview}
         onPreviewDeleted={removeManagedPreview}
@@ -1097,25 +1166,36 @@ export function SessionDetailView({
                         这里会显示你的消息、工具操作和最终回复。在下方输入任务后开始。
                       </p>
                     )}
-                    <Timeline items={shownTimeline} runs={shownRuns} streaming={view.streaming} activeStatus={timelineStatus} handlers={handlers}
+                    <Timeline items={shownTimeline} runs={shownRuns} streaming={view.streaming} liveProgress={view.liveProgress} activeStatus={timelineStatus} handlers={handlers}
                       showCost={showCost} sessionCost={sessionCost?.id === sessionId ? sessionCost.amounts : null}/>
                     {showOptimistic && outgoing ? <UserMessage text={outgoing.text} skillName={outgoing.skillName}/> : null}
                     {!view.activeRun && timelineStatus}
                   </div>}
                 </div>
                 <div hidden={mode !== 'conversation'} className="relative shrink-0 bg-background px-3 pt-2 pb-5">
-                  {mode === 'conversation' && awayFromBottom && <div className="absolute -top-12 inset-x-0 flex justify-center pointer-events-none">
-                    <IconAction label="回到底部" variant="outline" className="pointer-events-auto rounded-full bg-card shadow-sm" onClick={() => {
-                      stickRef.current = true
-                      setAwayFromBottom(false)
-                      const el = scrollRef.current
-                      if (el) {
-                        el.removeAttribute('data-reference-reading')
-                        el.scrollTop = el.scrollHeight
-                        scrollPositions.current.conversation = el.scrollTop
-                      }
-                    }}><ArrowDown className="size-4" aria-hidden/></IconAction>
-                  </div>}
+                  <div aria-hidden className="pointer-events-none absolute -top-6 inset-x-0 h-6 bg-gradient-to-t from-background to-transparent"/>
+                  <div
+                    aria-hidden={!(mode === 'conversation' && awayFromBottom) || undefined}
+                    className={cn(
+                      'pointer-events-none absolute -top-12 inset-x-0 flex justify-center transition-[opacity,transform] duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none',
+                      mode === 'conversation' && awayFromBottom ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
+                    )}
+                  >
+                    <IconAction label="回到底部" variant="outline"
+                      tabIndex={mode === 'conversation' && awayFromBottom ? 0 : -1}
+                      className={cn('rounded-full bg-card shadow-sm', mode === 'conversation' && awayFromBottom ? 'pointer-events-auto' : 'pointer-events-none')}
+                      onClick={() => {
+                        stickRef.current = true
+                        setAwayFromBottom(false)
+                        const el = scrollRef.current
+                        if (el) {
+                          el.removeAttribute('data-reference-reading')
+                          const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                          el.scrollTo({top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth'})
+                          scrollPositions.current.conversation = el.scrollHeight
+                        }
+                      }}><ArrowDown className="size-4" aria-hidden/></IconAction>
+                  </div>
                   <div className="mx-auto w-full max-w-(--reading-column)">
                     {view && mode === 'conversation' && planBarState && <PlanBar plan={view.plan}
                       runStatus={view.activeRun?.status ?? (planBarState === 'ended' ? (view.runs.at(-1)?.status ?? null) : null)}
@@ -1143,7 +1223,7 @@ export function SessionDetailView({
                       runReasoning={session?.run_reasoning}
                       contextTokens={view?.usage.context?.usedTokens ?? view?.usage.latestRequest?.usedTokens ?? null}
                       onModelCommitted={() => { void refresh() }}
-                      topBanner={activePreset ? <PresetCapsule preset={activePreset} disabled={submitting} onClear={() => void handleExitPreset()}/> : undefined}
+                      toolbarBadge={activePreset ? <PresetCapsule preset={activePreset} disabled={submitting} onClear={() => void handleExitPreset()}/> : undefined}
                       presets={presets}
                       activePresetId={activePreset?.id ?? null}
                       onSelectPreset={id => void handleSelectPreset(id)}
@@ -1172,7 +1252,7 @@ export function SessionDetailView({
 
       <FilePreviewDialog
         file={previewedFile}
-        source={fullscreenPreview ? {kind: 'managed', previewId: fullscreenPreview.previewId, initial: fullscreenPreview.initial} : null}
+        source={fullscreenPreview}
         onClose={() => {setPreviewedFile(null); setFullscreenPreview(null)}}
         onDownload={file => void downloadOne(file)}
         onPreviewChange={upsertManagedPreview}

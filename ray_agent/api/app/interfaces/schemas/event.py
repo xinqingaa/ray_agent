@@ -346,6 +346,8 @@ class AttemptEventData(BaseEventData):
     reason: str
     chars: int = 0
     retried: bool = False
+    partial_text: Optional[str] = None
+    partial_reasoning: Optional[str] = None
 
 
 class AttemptSSEEvent(BaseSSEEvent):

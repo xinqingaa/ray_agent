@@ -1,6 +1,7 @@
 import type {ReactNode} from 'react'
 import {RotateCcw} from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
+import {IconAction} from '@/components/ui/icon-action'
 import {cn} from '@/lib/utils'
 import type {RunStatus as RunState} from '@/lib/session-view'
 import {RunStatus} from './run-status'
@@ -61,6 +62,38 @@ export function RunEndBar({
   const showRetry = !planConsumed && !hasUnconsumedInput && status === 'failed' && !!retryText && !!onRetry
   const hasActions = (planConsumed && !!planAction) || showContinue || showRetry
   const reason = status === 'cancelled' ? '' : status === 'failed' ? failureReason(reasonText) : reasonText
+
+  if (status === 'cancelled') {
+    const hint = hasUnconsumedInput
+      ? '上一条消息尚未开始处理，点击“继续任务”将直接续接该消息。'
+      : NEXT_STEP.cancelled
+    return (
+      <div
+        role="status"
+        className={cn(
+          'flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border/55 pt-2.5 text-xs font-[400] text-muted-foreground',
+          className,
+        )}
+      >
+        <Icon className="size-3.5 shrink-0 text-faint" aria-hidden/>
+        <span className="font-medium text-muted-foreground"><RunStatus place="terminal" status="cancelled"/></span>
+        <span className="min-w-0 flex-1 text-faint">{hint}</span>
+        {showContinue && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="h-7 shrink-0 rounded-lg bg-transparent px-2.5 text-xs font-medium text-foreground/85 hover:bg-muted/70"
+            onClick={onContinue}
+            disabled={continuing || retrying}
+          >
+            继续任务
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div
       role="status"
@@ -93,17 +126,15 @@ export function RunEndBar({
             </Button>
           )}
           {showRetry && (
-            <Button
-              type="button"
-              size="icon-sm"
-              aria-label="重试"
+            <IconAction
+              label="重试"
               variant="outline"
               className="bg-transparent"
               onClick={() => onRetry?.(retryText)}
               disabled={retrying || continuing}
             >
-              <RotateCcw aria-hidden/>
-            </Button>
+              <RotateCcw className="size-4" aria-hidden/>
+            </IconAction>
           )}
         </div>
       )}

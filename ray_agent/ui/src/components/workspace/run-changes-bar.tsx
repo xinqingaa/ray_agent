@@ -1,4 +1,4 @@
-import {Undo2, FileSearch} from '@/components/ui/icons'
+import {ChevronRight, FileSearch, Undo2} from '@/components/ui/icons'
 import {useCallback, useEffect, useState} from 'react'
 import {Button} from '@/components/ui/button'
 import {historyApi} from '@/lib/api/workspace'
@@ -7,23 +7,57 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription} fro
 import {undoAvailable} from '@/lib/workspace-changes'
 import {describeWorkspace} from '@/lib/workspace-state'
 import {useWorkspaceLive} from '@/providers/workspace-live-provider'
+import {cn} from '@/lib/utils'
 import {UndoRunDialog} from './undo-dialog'
 
+const OP_LABEL: Record<string, {label: string; tone: string}> = {
+  create: {label: '新增', tone: 'text-state-success'},
+  modify: {label: '修改', tone: 'text-signal'},
+  delete: {label: '删除', tone: 'text-state-failed'},
+}
+
+function basenameOf(relativePath: string): string {
+  const parts = relativePath.split(/[/\\]/).filter(Boolean)
+  return parts[parts.length - 1] ?? relativePath
+}
+
 /**
- * 运行结束条：这次运行在文件夹里留下了可撤销的修改时，给出“撤销本次修改”。
- * 运行进行中、工作区已归档或文件夹不可用、没有净变化时都不显示；读取失败不打扰对话。
+ * 运行文件变更条：这次运行在文件夹里留下了可撤销修改或脚本文件变化时展示。
+ * placement="top" 用于最终回复顶部紧凑摘要条（默认收起文件清单，可一键展开或撤销）；
+ * placement="footer" 保留紧凑行内按钮形态（用于无最终回复的终态或独立复用）。
  */
-export function RunChangesBar({workspace, runId}: {workspace: WorkspaceItem; runId: string}) {
+export function RunChangesBar({
+  workspace,
+  runId,
+  placement = 'footer',
+  className,
+}: {
+  workspace: WorkspaceItem
+  runId: string
+  placement?: 'top' | 'footer'
+  className?: string
+}) {
   // 写入权限或目标变化时卸载整段状态；入口消失则只隐藏提示条，保留已打开窗口的结果。
   return describeWorkspace(workspace).writable
-    ? <WritableRunChangesBar key={`${workspace.id}:${runId}`} workspaceId={workspace.id} runId={runId}/>
+    ? <WritableRunChangesBar key={`${workspace.id}:${runId}`} workspaceId={workspace.id} runId={runId} placement={placement} className={className}/>
     : null
 }
 
-function WritableRunChangesBar({workspaceId, runId}: {workspaceId: string; runId: string}) {
+function WritableRunChangesBar({
+  workspaceId,
+  runId,
+  placement,
+  className,
+}: {
+  workspaceId: string
+  runId: string
+  placement: 'top' | 'footer'
+  className?: string
+}) {
   const live = useWorkspaceLive()
   const [changes, setChanges] = useState<RunChanges | null>(null)
   const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [shell, setShell] = useState<ShellChanges | null>(null)
   const [shellOpen, setShellOpen] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -60,11 +94,16 @@ function WritableRunChangesBar({workspaceId, runId}: {workspaceId: string; runId
   }, [workspaceId, runId, signal])
 
   const available = undoAvailable(changes)
-  const count = changes?.entries.length ?? 0
-  return <>
-    {shell && shell.state !== 'not_started' && <button type="button" className="reply-foot-action" onClick={() => setShellOpen(true)}>
-      <FileSearch aria-hidden/>{shell.state === 'complete' ? `文件变化 ${shell.total}` : shell.state === 'unknown' ? '文件变化待确认' : '正在观察文件变化'}
-    </button>}
+  const entries = changes?.entries ?? []
+  const count = entries.length
+  const hasShell = Boolean(shell && shell.state !== 'not_started')
+  const shellLabel = shell?.state === 'complete'
+    ? `文件变化 ${shell.total}`
+    : shell?.state === 'unknown'
+      ? '文件变化待确认'
+      : '正在观察文件变化'
+
+  const dialogs = <>
     <Dialog open={shellOpen} onOpenChange={setShellOpen}>
       <DialogContent className="max-h-[80vh] overflow-y-auto">
         <DialogHeader><DialogTitle>脚本执行区间的文件变化</DialogTitle>
@@ -85,10 +124,68 @@ function WritableRunChangesBar({workspaceId, runId}: {workspaceId: string; runId
         {shell?.has_more && <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? '正在读取…' : '加载更多'}</Button>}
       </DialogContent>
     </Dialog>
+    <UndoRunDialog workspaceId={workspaceId} runId={runId} open={open} onOpenChange={onOpenChange} onChanged={live.requestRefresh}/>
+  </>
+
+  if (placement === 'top') {
+    if (count === 0 && !hasShell) return dialogs
+    const previewNames = entries.slice(0, 2).map(entry => basenameOf(entry.relative_path)).join('、')
+      + (count > 2 ? ` 等` : '')
+    return <>
+      <div className={cn('min-w-0 max-w-full text-xs font-[400] text-faint', expanded && 'w-full', className)}>
+        {count > 0 ? (
+          <>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(prev => !prev)}
+              className="ui-collapsible-trigger inline-flex min-w-0 max-w-full items-center gap-1 rounded-md py-0.5 text-left text-muted-foreground/85 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronRight className="ui-collapsible-chevron-side size-3 shrink-0 text-faint" aria-hidden/>
+              <span className="shrink-0">改动 {count} 个文件</span>
+              <span className="min-w-0 truncate font-mono text-[11.5px] text-faint" title={entries.map(e => e.relative_path).join('\n')}>
+                · {previewNames}
+              </span>
+            </button>
+            <div data-state={expanded ? 'open' : 'closed'} aria-hidden={!expanded || undefined} inert={!expanded} className="ui-collapsible-body">
+              <div className="ui-collapsible-clip">
+                <ul className="mt-1 ml-[7px] space-y-0.5 border-l-2 border-border/55 py-0.5 pl-3">
+                  {entries.map(entry => {
+                    const op = OP_LABEL[entry.operation] ?? {label: '变更', tone: 'text-muted-foreground'}
+                    return (
+                      <li key={`${entry.root_id}:${entry.relative_path}`} className="flex items-baseline gap-2 text-[12px]">
+                        <span className={cn('w-7 shrink-0 text-[11px] font-medium', op.tone)}>{op.label}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={entry.relative_path}>{entry.relative_path}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-md py-0.5 text-muted-foreground/85 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => setShellOpen(true)}
+          >
+            <FileSearch className="size-3 shrink-0 text-faint" aria-hidden/>
+            <span>{shellLabel}</span>
+          </button>
+        )}
+      </div>
+      {dialogs}
+    </>
+  }
+
+  return <>
+    {hasShell && <button type="button" className="reply-foot-action" onClick={() => setShellOpen(true)}>
+      <FileSearch aria-hidden/>{shellLabel}
+    </button>}
     {available && <button type="button" className="reply-foot-action" aria-label="撤销本次修改"
       title={`本次修改涉及 ${count} 个文件`} onClick={() => setOpen(true)}>
       <Undo2 aria-hidden/>撤销本次修改
     </button>}
-    <UndoRunDialog workspaceId={workspaceId} runId={runId} open={open} onOpenChange={onOpenChange} onChanged={live.requestRefresh}/>
+    {dialogs}
   </>
 }

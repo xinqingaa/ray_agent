@@ -1,9 +1,11 @@
-import {useState} from 'react'
+import {useRef, useState} from 'react'
 import {toast} from 'sonner'
 import {
   Download, Eye, Finder, Globe, MoreHorizontal, PackageOpen, Play, RotateCw, Stop, Trash2,
 } from '@/components/ui/icons'
+import {Button} from '@/components/ui/button'
 import {IconAction} from '@/components/ui/icon-action'
+import {DangerConfirmDialog} from '@/components/ui/danger-confirm-dialog'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
 import {managedPreviewsApi, type ManagedPreview} from '@/lib/api/managed-previews'
 import {downloadPreviewSource} from '@/lib/api/preview'
@@ -12,11 +14,11 @@ import type {FileView} from '@/lib/session-view'
 import {cn} from '@/lib/utils'
 
 const STATE_LABEL: Record<ManagedPreview['state'], string> = {
-  ready: '可直接打开',
+  ready: '可预览',
   running: '运行中',
-  starting: '启动中…',
-  stopped: '点击启动',
-  failed: '启动失败',
+  starting: '正在打开…',
+  stopped: '可预览',
+  failed: '打开失败',
 }
 
 function isHtmlFilename(name: string) {
@@ -56,24 +58,23 @@ export function ManagedPreviewList({
   onRevealDelivery?: (file: FileView) => void
 }) {
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<ManagedPreview | null>(null)
+  const [shownRemoving, setShownRemoving] = useState<ManagedPreview | null>(null)
+  if (removing && removing !== shownRemoving) setShownRemoving(removing)
+  const nextDialog = useRef<(() => void) | null>(null)
   const standaloneHtml = (htmlDeliveries ?? []).filter(
     file => isHtmlFilename(file.filename) && !isCoveredByManaged(file, previews),
   )
-  if (!previews.length && !standaloneHtml.length) return null
+  const empty = !previews.length && !standaloneHtml.length
+  if (empty && removing == null) return null
 
-  const runAction = async (preview: ManagedPreview, action: 'start' | 'stop' | 'restart' | 'delete' | 'zip') => {
+  const runAction = async (preview: ManagedPreview, action: 'start' | 'stop' | 'restart' | 'zip') => {
     if (busyId === preview.id) return
     setBusyId(preview.id)
     try {
       if (action === 'zip') {
         const saved = await managedPreviewsApi.exportZip(preview)
         if (saved) toast.success(`已导出「${preview.name}.zip」`)
-        return
-      }
-      if (action === 'delete') {
-        await managedPreviewsApi.remove(preview.id)
-        toast.success(`已移除预览「${preview.name}」`)
-        onDeleted?.(preview.id)
         return
       }
       const next = action === 'start'
@@ -89,6 +90,12 @@ export function ManagedPreviewList({
     }
   }
 
+  const confirmRemove = async (preview: ManagedPreview) => {
+    await managedPreviewsApi.remove(preview.id)
+    toast.success(`已移除预览「${preview.name}」`)
+    requestAnimationFrame(() => onDeleted?.(preview.id))
+  }
+
   const downloadHtml = async (file: FileView) => {
     if (onDownloadDelivery) {
       onDownloadDelivery(file)
@@ -102,9 +109,9 @@ export function ManagedPreviewList({
   }
 
   return (
-    <section aria-label="可运行预览" className="mb-3 space-y-1">
-      <h2 className="px-1.5 py-1.5 text-xs font-medium text-faint">可运行预览</h2>
-      <ul className="space-y-1">
+    <section aria-label="可运行预览" className={empty ? undefined : 'mb-3 space-y-1'}>
+      {!empty && <h2 className="px-1.5 py-1.5 text-xs font-medium text-faint">可运行预览</h2>}
+      {!empty && <ul className="space-y-1">
         {previews.map(preview => {
           const busy = busyId === preview.id
           const running = preview.state === 'running'
@@ -160,11 +167,22 @@ export function ManagedPreviewList({
                     </IconAction>
                   )
                 )}
-                <DropdownMenu>
+                <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
-                    <IconAction label={`${preview.name} 的更多操作`}><MoreHorizontal className="size-3.5" aria-hidden /></IconAction>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label={`${preview.name} 的更多操作`} className="text-muted-foreground">
+                      <MoreHorizontal className="size-3.5" aria-hidden />
+                    </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <DropdownMenuContent
+                    align="end"
+                    onCloseAutoFocus={event => {
+                      const open = nextDialog.current
+                      if (!open) return
+                      nextDialog.current = null
+                      event.preventDefault()
+                      open()
+                    }}
+                  >
                     <DropdownMenuItem onSelect={() => onOpen(preview)}>
                       <Eye />打开预览
                     </DropdownMenuItem>
@@ -182,8 +200,8 @@ export function ManagedPreviewList({
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem disabled={busy} onSelect={() => void runAction(preview, 'delete')} className="text-state-failed">
-                      <Trash2 />移除预览
+                    <DropdownMenuItem disabled={busy} onSelect={() => { nextDialog.current = () => setRemoving(preview) }} className="text-state-failed">
+                      <Trash2 />移除预览…
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -215,9 +233,11 @@ export function ManagedPreviewList({
                 <IconAction label={`打开预览 ${file.filename}`} onClick={() => onOpenDelivery?.(file)}>
                   <Eye className="size-3.5" aria-hidden />
                 </IconAction>
-                <DropdownMenu>
+                <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
-                    <IconAction label={`${file.filename} 的更多操作`}><MoreHorizontal className="size-3.5" aria-hidden /></IconAction>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label={`${file.filename} 的更多操作`} className="text-muted-foreground">
+                      <MoreHorizontal className="size-3.5" aria-hidden />
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onSelect={() => onOpenDelivery?.(file)}>
@@ -237,7 +257,20 @@ export function ManagedPreviewList({
             </li>
           )
         })}
-      </ul>
+      </ul>}
+      <DangerConfirmDialog
+        open={removing != null}
+        onOpenChange={open => { if (!open) setRemoving(null) }}
+        contentClassName="max-w-[min(360px,calc(100%-2rem))] sm:max-w-[360px] gap-3 rounded-[18px] p-5"
+        title={shownRemoving ? `移除预览「${shownRemoving.name}」？` : '移除预览？'}
+        description="仅移除预览入口，不删源文件，可在对话中随时还原。"
+        confirmLabel="移除预览"
+        busyLabel="正在移除…"
+        onConfirm={async () => {
+          if (!removing) return
+          await confirmRemove(removing)
+        }}
+      />
     </section>
   )
 }

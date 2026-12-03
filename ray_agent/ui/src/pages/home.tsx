@@ -4,7 +4,7 @@ import {toast} from 'sonner'
 import {DATA_CLEARED, draftClearedBy, INDEPENDENT_SCOPE, readDraft, writeDraft, type ClearedData} from '@/lib/drafts'
 import {useStartTask, type StartOptions} from '@/hooks/use-start-task'
 import {ChatInput, type ChatInputRef} from '@/components/chat-input'
-import {isPresetStarterPrompt, PresetCapsule, PresetPicker, PresetStarters, usePresets} from '@/components/preset-picker'
+import {isPresetStarterPrompt, PresetPicker, PresetStarters, usePresets} from '@/components/preset-picker'
 import {TaskLayout} from '@/components/task-layout'
 import type {FileInfo} from '@/lib/api/types'
 
@@ -64,7 +64,6 @@ export function HomePage() {
             onSend={handleStart}
             disabled={sending}
             placeholder={selectedPreset?.placeholder ?? '描述目标，或拖入材料'}
-            topBanner={selectedPreset ? <PresetCapsule preset={selectedPreset} disabled={sending} onClear={() => selectPreset(null)}/> : undefined}
             presets={presets}
             activePresetId={selectedPreset?.id ?? null}
             onSelectPreset={id => selectPreset(id)}
@@ -79,23 +78,22 @@ export function HomePage() {
               actions: {compact: () => toast.message('还没有可压缩的上下文')},
             }}
           />
-          {selectedPreset && (
-            <PresetStarters
-              preset={selectedPreset}
-              activePrompt={composerText}
-              disabled={sending}
-              onPick={prompt => {
-                const next = composerTextRef.current.trim() === prompt.trim() ? '' : prompt
-                syncText(next)
-                input.current?.setInputText(next)
-              }}
-            />
-          )}
           <PresetPicker
             presets={presets}
             selectedId={selectedPreset?.id ?? null}
             disabled={sending}
             onSelect={selectPreset}
+          />
+          <PresetStarters
+            preset={selectedPreset}
+            activePrompt={composerText}
+            disabled={sending}
+            onClear={() => selectPreset(null)}
+            onPick={prompt => {
+              const next = composerTextRef.current.trim() === prompt.trim() ? '' : prompt
+              syncText(next)
+              input.current?.setInputText(next)
+            }}
           />
         </div>
       </main>

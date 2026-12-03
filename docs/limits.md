@@ -185,7 +185,7 @@
 | 目录列表静态入口探测 | 每个目录列举最多探测前 200 个子目录的 `index.html` / `index.htm` | [posix.py](../ray_agent/api/app/infrastructure/external/workspace_files/posix.py) 的 `_STATIC_ENTRY_PROBE_LIMIT` |
 | 轻量受管服务并发上限 | 同一工作区或独立对话池最多同时运行 2 个；全局最多同时运行 4 个 | `managed_preview_max_per_workspace`、`managed_preview_max_global`、[preview_runtime_service.py](../ray_agent/api/app/application/services/preview_runtime_service.py) |
 | 轻量受管服务启动健康检查 | 启动就绪期限 15 秒；每 0.25 秒轮询一次回环路径 | `managed_preview_start_timeout_seconds`、`managed_preview_health_interval_seconds` |
-| 轻量受管服务停止与尾部日志 | 优雅停止 SIGTERM 宽限 2 秒；失败回传尾部日志最多 4000 字符 | `managed_preview_stop_grace_seconds`、`managed_preview_log_tail_chars` |
+| 轻量受管服务停止、空闲回收与尾部日志 | 优雅停止 SIGTERM 宽限 2 秒；无人查看空闲 5 分钟（300 秒）自动回收停止；失败回传尾部日志最多 4000 字符 | `managed_preview_stop_grace_seconds`、`managed_preview_idle_timeout_seconds`、`managed_preview_log_tail_chars` |
 | 轻量受管服务声明字段长度 | 预览名称最多 80 字符；启动命令最多 1000 字符；健康检查路径最多 512 字符 | [workspace_preview.py](../ray_agent/api/app/domain/models/workspace_preview.py) |
 
 预览不按单一文件大小整份禁用。超限时 CSV 可看已取得前缀，其他二进制降级为下载。原文件下载不受预览预算限制。

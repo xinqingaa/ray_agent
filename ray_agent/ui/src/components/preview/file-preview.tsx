@@ -24,7 +24,7 @@ function columnName(index: number) {
 
 function cellStyle(cell: PreviewCell): CSSProperties {
   const style = cell.style
-  return style ? {fontWeight:style.bold ? 600 : undefined,fontStyle:style.italic ? 'italic' : undefined,
+  return style ? {fontWeight:style.bold ? 700 : undefined,fontStyle:style.italic ? 'italic' : undefined,
     color:cell.uncached ? undefined : style.color || undefined,background:cell.uncached ? undefined : style.background || undefined,textAlign:style.align || undefined,
     whiteSpace:style.wrap ? 'pre-wrap' : 'pre',
     borderTopWidth:style.borders?.[0] ? 1 : undefined,borderRightWidth:style.borders?.[1] ? 1 : undefined,
@@ -85,7 +85,7 @@ function DocxPreview({blocks, location}: {blocks: WordBlock[]; location?: Previe
     }
     const spans = block.spans.map((span, i) => 'image' in span
       ? <img key={i} alt="文档内图片" src={span.image} className="my-2 block max-h-[65vh] max-w-full object-contain"/>
-      : <span key={i} style={{fontWeight: span.bold ? 600 : undefined, fontStyle: span.italic ? 'italic' : undefined}}>{span.text}</span>)
+      : <span key={i} style={{fontWeight: span.bold ? 700 : undefined, fontStyle: span.italic ? 'italic' : undefined}}>{span.text}</span>)
     const selected = block.block === location?.block ? 'rounded bg-signal-soft' : undefined
     if (block.list_type) {
       const tag = block.list_type === 'number' ? 'ol' : 'ul'

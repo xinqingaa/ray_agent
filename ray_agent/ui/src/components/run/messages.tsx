@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {Check, Copy, CornerDownRight, Download} from '@/components/ui/icons'
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {MarkdownContent} from '@/components/markdown-content'
 import {SkillMark} from '@/components/skill-mark'
 import {copyText} from '@/lib/clipboard'
@@ -36,20 +37,25 @@ export function CopyIconButton({text, label, className}: {text: string; label: s
       timer.current = window.setTimeout(() => setCopied(false), 1500)
     }).catch(() => {})
   }
+  const tip = copied ? '已复制' : label
   return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      aria-label={copied ? '已复制' : label}
-      title={copied ? '已复制' : label}
-      className={cn(
-        'inline-flex size-6 items-center justify-center rounded-md text-faint outline-none transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-        copied && 'text-state-success hover:text-state-success',
-        className,
-      )}
-    >
-      {copied ? <Check className="size-3.5" aria-hidden/> : <Copy className="size-3.5" aria-hidden/>}
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={tip}
+          className={cn(
+            'inline-flex size-6 items-center justify-center rounded-md text-faint outline-none transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+            copied && 'text-state-success hover:text-state-success',
+            className,
+          )}
+        >
+          {copied ? <Check className="size-3.5" aria-hidden/> : <Copy className="size-3.5" aria-hidden/>}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -57,7 +63,7 @@ export function UserMessage({text, at, skillName, skillVersion, runId, workspace
   const timeText = formatMessageTime(at)
   const fullTime = formatFullDateTime(at)
   return (
-    <div className={cn('group/msg mt-2 mb-3 flex min-w-0 flex-col items-end gap-1.5', className)}>
+    <div className={cn('group/msg mt-1.5 mb-1.5 flex min-w-0 flex-col items-end gap-1', className)}>
       {injected && (
         <span className="inline-flex items-center gap-1 text-xs text-signal">
           <CornerDownRight className="size-3" aria-hidden/>
@@ -79,9 +85,9 @@ export function UserMessage({text, at, skillName, skillVersion, runId, workspace
           actions={onDownload && <PreviewAction label={`下载 ${file.filename}`} icon={Download} onClick={() => onDownload(file)}/>}/>)}
       </div>}
       {(timeText || text) && (
-        <div className="flex h-6 items-center gap-1 opacity-0 transition-opacity duration-(--motion-fast) group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
+        <div className="flex h-5 items-center gap-1 opacity-0 transition-opacity duration-(--motion-fast) group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
           {timeText && (
-            <time className="text-xs text-faint tabular-nums" dateTime={at ? new Date(at).toISOString() : undefined} title={fullTime}>
+            <time className="text-xs font-[400] text-faint tabular-nums" dateTime={at ? new Date(at).toISOString() : undefined} title={fullTime}>
               {timeText}
             </time>
           )}
@@ -106,7 +112,7 @@ const STREAMING_CARET = "[&_.markdown-content>:last-child]:after:ml-0.5 [&_.mark
 export function NarrationBlock({text, streaming, className, deliveredFiles, onDownloadFile}: {text: string; className?: string} & StreamingProps) {
   return (
     <div
-      className={cn('text-muted-foreground [&_p]:text-meta [&_li]:text-meta', streaming && STREAMING_CARET, className)}
+      className={cn('font-[400] text-muted-foreground [&_p]:text-meta [&_li]:text-meta', streaming && STREAMING_CARET, className)}
       aria-busy={streaming || undefined}
     >
       <MarkdownContent content={text} deliveredFiles={deliveredFiles} onDownloadFile={onDownloadFile}/>

@@ -243,11 +243,15 @@ export function TaskInspector({state, label, belowSessionMode, triggerRef, child
     return () => {window.removeEventListener('keydown', escape); window.removeEventListener('pointerdown', outside)}
   }, [floating, open, setOpen, triggerRef])
 
-  // 宽度写入变量：收起时面板宽度为 0，内层保持变量宽度，开合时内容不重排。
+  // 宽屏靠拢时用宽度变量过渡且内层保持固定宽不重排；窄屏浮层保持恒定宽度，仅做位移与透明度过渡，避免宽度瞬跳吃掉动画。
+  const panelStyle = {
+    '--inspector-w': `${width.width}px`,
+    width: floating ? undefined : (open ? 'var(--inspector-w)' : 0),
+  } as CSSProperties
   return <aside ref={panel} tabIndex={-1} aria-label={label} aria-hidden={!open} inert={!open}
-    data-open={open} data-below-mode={Boolean(belowSessionMode)} data-settled={settled} data-resizing={resizing}
-    className="task-inspector" style={{'--inspector-w': `${width.width}px`, width: open ? 'var(--inspector-w)' : 0} as CSSProperties}>
-    <div className="task-inspector-paper" style={{width: 'var(--inspector-w)'}}>{children}</div>
+    data-open={open} data-floating={floating} data-below-mode={Boolean(belowSessionMode)} data-settled={settled} data-resizing={resizing}
+    className="task-inspector" style={panelStyle}>
+    <div className="task-inspector-paper" style={{width: floating ? '100%' : 'var(--inspector-w)'}}>{children}</div>
     {open && !floating && <WorkbenchResizeHandle width={width.width} min={width.min} max={width.max}
       onWidth={width.setWidth} onReset={width.reset} onResizingChange={setResizing} label={`调整${label}宽度`}/>}
   </aside>

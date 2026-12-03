@@ -20,6 +20,8 @@ export type DangerConfirmDialogProps = {
   onConfirm: () => Promise<void>
   /** 关闭后焦点回到的位置；省略时交给 Radix 回到触发元素。 */
   onRestoreFocus?: () => void
+  /** 覆盖弹框容器尺寸与内边距 */
+  contentClassName?: string
 }
 
 /**
@@ -39,6 +41,7 @@ export function DangerConfirmDialog({
   cancelLabel = '取消',
   onConfirm,
   onRestoreFocus,
+  contentClassName,
 }: DangerConfirmDialogProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,6 +74,7 @@ export function DangerConfirmDialog({
 
   return <AlertDialog open={open} onOpenChange={requestClose}>
     <AlertDialogContent
+      className={contentClassName}
       onOpenAutoFocus={event => {
         event.preventDefault()
         cancelButton.current?.focus({preventScroll: true})

@@ -12,6 +12,7 @@ from app.interfaces.schemas.managed_preview import (
     ManagedPreviewDeleteResponse,
     ManagedPreviewListResponse,
     ManagedPreviewLogsResponse,
+    ManagedPreviewRestoreRequest,
     ManagedPreviewView,
 )
 from app.interfaces.service_dependencies import get_preview_runtime_service
@@ -147,3 +148,17 @@ async def delete_managed_preview(
 ) -> Response[ManagedPreviewDeleteResponse]:
     deleted = await service.delete(preview_id)
     return Response.success(data=ManagedPreviewDeleteResponse(deleted=deleted))
+
+
+@router.post(
+    "/{preview_id}/restore",
+    response_model=Response[ManagedPreviewView],
+    summary="从会话历史事件还原已移除的项目预览登记",
+)
+async def restore_managed_preview(
+    preview_id: PreviewId,
+    body: ManagedPreviewRestoreRequest,
+    service: PreviewRuntimeService = Depends(get_preview_runtime_service),
+) -> Response[ManagedPreviewView]:
+    preview = await service.restore(preview_id, session_id=body.session_id)
+    return Response.success(data=preview)

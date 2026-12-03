@@ -251,7 +251,7 @@ export type TimelineItem =
       summary: string | null
       trigger: 'watermark' | 'overflow' | 'manual'
     })
-  | (ItemBase & {kind: 'attempt'; turnIndex: number; attempt: number; reason: string; retried: boolean; chars?: number | null})
+  | (ItemBase & {kind: 'attempt'; turnIndex: number; attempt: number; reason: string; retried: boolean; chars?: number | null; partialText?: string | null; partialReasoning?: string | null})
   | (ItemBase & {kind: 'protection'; state: 'skipped' | 'failed'; message: string})
   | (ItemBase & {kind: 'final'; text: string; summary: RunSummary | null; deliveredFiles?: FileView[]})
   | (ItemBase & {kind: 'run_end'; status: Exclude<RunStatus, 'running' | 'waiting' | 'completed'>; reason: RunReason | null; reasonText: string; retryText: string | null})

@@ -388,6 +388,8 @@ export interface AttemptEventData {
   reason: string;
   chars: number;
   retried: boolean;
+  partial_text: string | null;
+  partial_reasoning: string | null;
 }
 /**
  * 运行状态流式事件

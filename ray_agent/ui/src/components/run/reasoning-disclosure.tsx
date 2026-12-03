@@ -1,32 +1,74 @@
-import {useState} from 'react'
+import {useEffect, useId, useRef, useState} from 'react'
 import {ChevronRight} from '@/components/ui/icons'
+import {formatReasoningForPanel} from '@/lib/session-projection'
 import {cn} from '@/lib/utils'
+import {useNow} from './clock'
 import {formatDuration, formatTokens} from './format'
 
 export function ReasoningDisclosure({
   content,
   reasoningTokens,
   modelMs,
+  live = false,
+  liveSince = null,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   className,
 }: {
   content?: string | null
   reasoningTokens?: number | null
   modelMs?: number | null
+  /** 正在流式产出思考内容 */
+  live?: boolean
+  /** 流式思考开始时刻（毫秒时间戳），用于在触发行实时走秒 */
+  liveSince?: number | null
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   className?: string
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
+  const [showFull, setShowFull] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
+
+  const contentId = useId()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const followBottomRef = useRef(true)
+  const now = useNow(live && liveSince != null)
+  const liveSeconds = live && liveSince != null && now != null ? Math.max(0, Math.floor((now - liveSince) / 1000)) : null
+
   const text = content?.trim() ?? ''
   const hasTokens = reasoningTokens != null && reasoningTokens > 0
+  const panel = text ? (live ? formatReasoningForPanel(text, showFull) : {text, truncated: false, omittedBlocks: 0, totalChars: text.length}) : null
 
-  if (!text && !hasTokens) return null
+  useEffect(() => {
+    followBottomRef.current = true
+  }, [open, live])
 
-  if (!text) {
+  useEffect(() => {
+    if (!open || !live) return
+    const el = scrollRef.current
+    if (el && followBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [open, live, text])
+
+  const handleScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
+  }
+
+  if (!text && !hasTokens && !live) return null
+
+  if (!text && !live) {
     return (
-      <div className={cn('flex items-center gap-1.5 text-xs text-faint tabular-nums', className)}>
-        <span className="size-1.5 shrink-0 rounded-full bg-border" aria-hidden/>
-        <span>已思考（当前模型未返回思考摘要 · {formatTokens(reasoningTokens)}）</span>
+      <div className={cn('flex items-center gap-1.5 px-1 py-0.5 text-xs font-[400] text-faint tabular-nums', className)}>
+        <span className="size-1 shrink-0 rounded-full bg-border" aria-hidden/>
+        <span>已思考 · {formatTokens(reasoningTokens)}（当前模型未返回摘要）</span>
       </div>
     )
   }
@@ -36,27 +78,71 @@ export function ReasoningDisclosure({
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        aria-controls={contentId}
+        onClick={() => setOpen(!open)}
+        className="ui-collapsible-trigger group inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-[400] text-faint outline-none transition-colors duration-(--motion-fast) hover:bg-muted/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ChevronRight
-          className={cn(
-            'size-3.5 shrink-0 transition-transform duration-(--motion-fast) motion-reduce:transition-none',
-            open && 'rotate-90',
-          )}
-          aria-hidden
-        />
-        <span className="font-medium">思考过程</span>
-        {(modelMs != null || hasTokens) && (
-          <span className="truncate text-faint tabular-nums">
+        {live ? (
+          <span aria-hidden className="relative flex size-3.5 shrink-0 items-center justify-center">
+            <span className="absolute size-2 rounded-full bg-state-running/25 animate-[status-halo_1.8s_ease-out_infinite] motion-reduce:hidden"/>
+            <span className="size-1.5 rounded-full bg-state-running"/>
+          </span>
+        ) : (
+          <ChevronRight className="ui-collapsible-chevron-side size-3.5 shrink-0 text-faint/80" aria-hidden/>
+        )}
+        <span className={cn(live ? 'text-shimmer' : 'text-muted-foreground/90')}>
+          {live ? '正在深度思考' : '思考过程'}
+        </span>
+        {live && liveSeconds != null && liveSeconds > 0 && (
+          <span className="shrink-0 text-faint/80 tabular-nums" aria-hidden>{liveSeconds}s</span>
+        )}
+        {!live && (modelMs != null || hasTokens) && (
+          <span className="truncate text-faint/80 tabular-nums">
             {modelMs != null && <span>· {formatDuration(modelMs)}</span>}
-            {hasTokens && <span>{modelMs != null ? ' ' : '· '}{formatTokens(reasoningTokens)} 思考</span>}
+            {hasTokens && <span>{modelMs != null ? ' ' : '· '}{formatTokens(reasoningTokens)}</span>}
           </span>
         )}
+        {live && text && (
+          <ChevronRight className="ui-collapsible-chevron-side size-3 shrink-0 text-faint/75" aria-hidden/>
+        )}
       </button>
-      {open && (
-        <div className="mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-border/75 bg-muted/35 px-3.5 py-2.5 text-meta leading-relaxed whitespace-pre-wrap text-muted-foreground [scrollbar-width:thin]">
-          {text}
+      {panel && (
+        <div
+          id={contentId}
+          data-state={open ? 'open' : 'closed'}
+          aria-hidden={!open || undefined}
+          inert={!open}
+          className="ui-collapsible-body"
+        >
+          <div className="ui-collapsible-clip">
+            <div className="mt-1 ml-[7px] border-l-2 border-border/55 pl-3 py-0.5">
+              <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] font-[400] leading-[1.7] text-muted-foreground/80 [scrollbar-width:thin]"
+              >
+                {panel.text}
+              </div>
+              {live && (panel.truncated || showFull) && (
+                <div className="mt-1 flex items-center gap-2 text-[11px] font-[400] text-faint">
+                  <span>
+                    {showFull
+                      ? `完整原文（${panel.totalChars.toLocaleString()} 字）`
+                      : panel.omittedBlocks > 0
+                        ? `已省略 ${panel.omittedBlocks} 处代码草稿`
+                        : '仅显示近期内容'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowFull(prev => !prev)}
+                    className="rounded-sm text-muted-foreground underline-offset-2 outline-none transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {showFull ? '切回降噪摘要' : '查看完整原文'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

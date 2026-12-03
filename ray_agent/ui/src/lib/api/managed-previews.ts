@@ -42,6 +42,10 @@ export const managedPreviewsApi = {
     return del<ManagedPreviewDeleteResponse>(`/previews/${encodeURIComponent(previewId)}`)
   },
 
+  restore: (previewId: string, sessionId: string): Promise<ManagedPreview> => {
+    return post<ManagedPreview>(`/previews/${encodeURIComponent(previewId)}/restore`, {session_id: sessionId})
+  },
+
   exportZip: (preview: Pick<ManagedPreview, 'id' | 'name'>) => {
     const base = (preview.name || 'project').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'project'
     const zipName = base.toLowerCase().endsWith('.zip') ? base : `${base}.zip`

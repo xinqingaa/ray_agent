@@ -36,7 +36,7 @@
 .provider-checkbox { width: 16px; height: 16px; accent-color: var(--primary); }
 .provider-model-info { min-width: 0; }
 .provider-model-title, .provider-model-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
-.provider-model-title code { font-size: calc(12px * var(--font-scale)); font-weight: 500; overflow-wrap: anywhere; }
+.provider-model-title code { font-size: calc(12px * var(--font-scale)); font-weight: 600; overflow-wrap: anywhere; }
 .provider-model-title > span, .provider-model-meta, .provider-model-price { font-size: calc(11.5px * var(--font-scale)); color: var(--muted-foreground); }
 .provider-model-title .provider-model-new, .provider-model-default { color: var(--signal); background: var(--signal-soft); padding: 0 4px; border-radius: 4px; }
 .provider-model-price { min-width: 9.5rem; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

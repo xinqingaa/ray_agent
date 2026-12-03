@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     managed_preview_start_timeout_seconds: float = Field(default=15.0, gt=0)
     managed_preview_health_interval_seconds: float = Field(default=0.25, gt=0)
     managed_preview_stop_grace_seconds: float = Field(default=2.0, ge=0)
+    managed_preview_idle_timeout_seconds: float = Field(default=300.0, gt=0)
     managed_preview_log_tail_chars: int = Field(default=4000, gt=0)
 
     # 后台任务

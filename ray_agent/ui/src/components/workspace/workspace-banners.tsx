@@ -1,7 +1,8 @@
 import {useState, useSyncExternalStore} from 'react'
 import {toast} from 'sonner'
 import {Link, useParams} from '@/lib/navigation'
-import {Button} from '@/components/ui/button'
+import {ArchiveRestore, ArrowUpRight, FolderSearch, FolderX, RefreshCw, RotateCw, ShieldCheck, X} from '@/components/ui/icons'
+import {IconAction} from '@/components/ui/icon-action'
 import {formatBytes} from '@/components/run/format'
 import {useRelocateFolder} from '@/hooks/use-relocate-folder'
 import {useSessionTitle} from '@/hooks/use-session-title'
@@ -14,6 +15,7 @@ import {reportWorkspaceError} from '@/lib/workspace-mutation'
 import {describeWorkspace, formatScan} from '@/lib/workspace-state'
 import {useWorkspaceLive} from '@/providers/workspace-live-provider'
 import {useWorkspaces} from '@/providers/workspaces-provider'
+import {cn} from '@/lib/utils'
 
 const BAR = 'flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-2 text-sm'
 
@@ -36,12 +38,21 @@ function UnavailableBanner({workspace}: {workspace: WorkspaceItem}) {
   }
 
   return <div role="status" className={`${BAR} bg-state-waiting-soft`}>
-    <span className="min-w-0 flex-1">
+    <FolderX className="size-4 shrink-0 text-state-waiting" aria-hidden/>
+    <span className="min-w-0 flex-1 text-meta">
       {workspace.folder ? <>文件夹暂时不可用：<span className="break-all font-mono text-xs">{workspace.folder.path}</span>。{unavailableReason ? `${unavailableReason}。` : ''}</> : '这个工作区没有绑定文件夹。'}
       对话仍可继续，读写文件的操作暂停。
     </span>
-    <Button variant="ghost" size="sm" disabled={checking} onClick={() => void recheck()}>{checking ? '正在检查' : '重新检查'}</Button>
-    {relocate.available && <Button variant="ghost" size="sm" disabled={relocate.busy} onClick={() => void relocate.relocate()}>{relocate.busy ? '正在重新定位' : '重新定位'}</Button>}
+    <div className="flex shrink-0 items-center gap-0.5">
+      <IconAction label={checking ? '正在检查' : '重新检查'} disabled={checking} onClick={() => void recheck()} className="text-state-waiting hover:bg-state-waiting/15 hover:text-state-waiting">
+        <RefreshCw className={cn('size-4', checking && 'animate-spin motion-reduce:animate-none')} aria-hidden/>
+      </IconAction>
+      {relocate.available && (
+        <IconAction label={relocate.busy ? '正在重新定位' : '重新定位'} disabled={relocate.busy} onClick={() => void relocate.relocate()} className="text-state-waiting hover:bg-state-waiting/15 hover:text-state-waiting">
+          <FolderSearch className="size-4" aria-hidden/>
+        </IconAction>
+      )}
+    </div>
   </div>
 }
 
@@ -58,8 +69,10 @@ function ArchivedBanner({workspace}: {workspace: WorkspaceItem}) {
     } finally {setBusy(false)}
   }
   return <div role="status" className={`${BAR} bg-muted`}>
-    <span className="min-w-0 flex-1">这个工作区已归档，对话与文件夹只读。</span>
-    <Button variant="ghost" size="sm" disabled={busy} onClick={() => void restore()}>取消归档</Button>
+    <span className="min-w-0 flex-1 text-meta">这个工作区已归档，对话与文件夹只读。</span>
+    <IconAction label={busy ? '正在取消归档' : '取消归档'} disabled={busy} onClick={() => void restore()}>
+      <ArchiveRestore className="size-4" aria-hidden/>
+    </IconAction>
   </div>
 }
 
@@ -101,10 +114,24 @@ function WriteLeaseNotice({workspace}: {workspace: WorkspaceItem}) {
   }
 
   return <div role="status" className={`${BAR} bg-state-waiting-soft`}>
-    <span className="min-w-0 flex-1">{text}</span>
-    {owner && owner !== sid && <Button asChild variant="ghost" size="sm"><Link href={workspaceSessionHref(workspace.id, owner)}>查看对话</Link></Button>}
-    {notice.kind === 'blocked' && lease.writer_kind === 'process' && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void confirmRelease()}>确认旧进程已结束</Button>}
-    {notice.kind === 'blocked' && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void retry()}>{busy ? '正在收尾' : '重试收尾'}</Button>}
+    <span className="min-w-0 flex-1 text-meta">{text}</span>
+    <div className="flex shrink-0 items-center gap-0.5">
+      {owner && owner !== sid && (
+        <IconAction asChild label="查看占用对话" className="text-state-waiting hover:bg-state-waiting/15 hover:text-state-waiting">
+          <Link href={workspaceSessionHref(workspace.id, owner)}><ArrowUpRight className="size-4" aria-hidden/></Link>
+        </IconAction>
+      )}
+      {notice.kind === 'blocked' && lease.writer_kind === 'process' && (
+        <IconAction label="确认旧进程已结束并释放占用" disabled={busy} onClick={() => void confirmRelease()} className="text-state-waiting hover:bg-state-waiting/15 hover:text-state-waiting">
+          <ShieldCheck className="size-4" aria-hidden/>
+        </IconAction>
+      )}
+      {notice.kind === 'blocked' && (
+        <IconAction label={busy ? '正在收尾' : '重试收尾'} disabled={busy} onClick={() => void retry()} className="text-state-waiting hover:bg-state-waiting/15 hover:text-state-waiting">
+          <RotateCw className={cn('size-4', busy && 'animate-spin motion-reduce:animate-none')} aria-hidden/>
+        </IconAction>
+      )}
+    </div>
   </div>
 }
 
@@ -113,8 +140,10 @@ function ScanNotice({workspaceId}: {workspaceId: string}) {
   const notice = useSyncExternalStore(subscribeOpenNotice, () => readOpenNotice(workspaceId))
   if (!notice?.scan) return null
   return <div role="status" className={`${BAR} bg-muted`}>
-    <span className="min-w-0 flex-1">已打开文件夹，共 {formatScan(notice.scan, formatBytes)}。</span>
-    <Button variant="ghost" size="sm" onClick={clearOpenNotice}>知道了</Button>
+    <span className="min-w-0 flex-1 text-meta">已打开文件夹，共 {formatScan(notice.scan, formatBytes)}。</span>
+    <IconAction label="关闭提示" onClick={clearOpenNotice}>
+      <X className="size-4" aria-hidden/>
+    </IconAction>
   </div>
 }
 

@@ -587,6 +587,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/previews/{preview_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从会话历史事件还原已移除的项目预览登记 */
+        post: operations["restore_managed_preview_api_previews__preview_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/runs/{run_id}/shell-changes": {
         parameters: {
             query?: never;
@@ -3268,6 +3285,10 @@ export interface components {
              * @default false
              */
             retried: boolean;
+            /** Partial Text */
+            partial_text: string | null;
+            /** Partial Reasoning */
+            partial_reasoning: string | null;
         };
         /**
          * AttemptSSEEvent
@@ -5963,6 +5984,10 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /** ManagedPreviewRestoreRequest */
+        ManagedPreviewRestoreRequest: {
+            session_id: components["schemas"]["SessionId"];
         };
         /**
          * ManagedPreviewView
@@ -10218,6 +10243,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description 结构化错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_managed_preview_api_previews__preview_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagedPreviewRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Response_ManagedPreviewView_"];
                 };
             };
             /** @description 结构化错误 */

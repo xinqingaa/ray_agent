@@ -20,10 +20,10 @@ type DeliveryCardProps = {
 export function DeliveryCard({files, note, onPreview, onFullscreenPreview, onDownload, onDownloadAll, className}: DeliveryCardProps) {
   const images = files.filter(file => previewBodyKind(file.extension) === 'image')
   const documents = files.filter(file => previewBodyKind(file.extension) !== 'image')
-  const renderFiles = (items: FileView[]) => items.map((file) => {
+  const renderFiles = (items: FileView[], isImage: boolean) => items.map((file) => {
     const unavailable = previewUnavailableReason(file.extension)
     return (
-      <li key={file.id} className={previewBodyKind(file.extension) === 'image' ? undefined : 'rounded-[12px] border border-signal/20 bg-signal-soft/25 px-1'}>
+      <li key={file.id} className={isImage ? undefined : 'px-1'}>
         <FileRow file={file} showThumbnail onOpen={onPreview ? () => onPreview(file) : undefined}
           menu={fileMenuEntries(file, {onPreview, onFullscreenPreview, onDownload})} actions={<>
           {!unavailable && <PreviewAction label={`预览 ${file.filename}`} icon={Eye} onClick={() => onPreview?.(file)} disabled={!onPreview}/>}
@@ -33,16 +33,40 @@ export function DeliveryCard({files, note, onPreview, onFullscreenPreview, onDow
       </li>
     )
   })
-  return <div className={cn('min-w-0 space-y-3', className)}>
-    {images.length > 0 && <ul aria-label="交付图片" className="flex flex-wrap items-start gap-3">{renderFiles(images)}</ul>}
-    {documents.length > 0 && <section aria-label="交付文件" className="space-y-1.5">
-      {documents.length > 1 && <header className="flex items-center gap-2 px-1">
-        <Package className="size-4 text-state-success" aria-hidden/>
-        <h3 className="text-meta font-medium">交付 {documents.length} 个文件</h3>
-        {documents.length > 1 && <span className="ml-auto"><PreviewAction label={`打包下载 ${documents.length} 个交付文件`} icon={PackageOpen} onClick={() => onDownloadAll?.(documents)} disabled={!onDownloadAll}/></span>}
-      </header>}
-      {note && <p className="px-1 text-meta text-muted-foreground">{note}</p>}
-      <ul className="space-y-1.5">{renderFiles(documents)}</ul>
-    </section>}
-  </div>
+  return (
+    <div className={cn('min-w-0 space-y-2.5', className)}>
+      {images.length > 0 && (
+        <ul aria-label="交付图片" className="flex flex-wrap items-start gap-3">
+          {renderFiles(images, true)}
+        </ul>
+      )}
+      {documents.length > 0 && (
+        <section
+          aria-label="交付文件"
+          className="overflow-hidden rounded-xl border border-border/75 bg-muted/20"
+        >
+          <header className="flex items-center gap-1.5 border-b border-border/55 px-3 py-1.5 text-xs">
+            <Package className="size-3.5 shrink-0 text-state-success" aria-hidden/>
+            <h3 className="font-medium text-foreground/90">
+              {documents.length > 1 ? `本次交付 · ${documents.length} 个文件` : '本次交付'}
+            </h3>
+            {note && <span className="min-w-0 flex-1 truncate font-[400] text-faint" title={note}>· {note}</span>}
+            {documents.length > 1 && (
+              <span className="ml-auto shrink-0">
+                <PreviewAction
+                  label={`打包下载 ${documents.length} 个交付文件`}
+                  icon={PackageOpen}
+                  onClick={() => onDownloadAll?.(documents)}
+                  disabled={!onDownloadAll}
+                />
+              </span>
+            )}
+          </header>
+          <ul className="divide-y divide-border/45 py-0.5">
+            {renderFiles(documents, false)}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
 }

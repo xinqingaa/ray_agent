@@ -15,7 +15,7 @@ import type {FileView} from '@/lib/session-view'
 import {projectSession} from '@/lib/session-projection'
 import {formatSidebarTime} from '@/lib/utils'
 import {ChatInput, type ChatInputRef} from '@/components/chat-input'
-import {isPresetStarterPrompt, PresetCapsule, PresetPicker, PresetStarters, usePresets} from '@/components/preset-picker'
+import {isPresetStarterPrompt, PresetPicker, PresetStarters, usePresets} from '@/components/preset-picker'
 import {SessionDetailView} from '@/components/session-detail-view'
 import {Button} from '@/components/ui/button'
 import {SegmentedControl} from '@/components/ui/segmented-control'
@@ -309,7 +309,6 @@ export function WorkspaceHomePage() {
             : <>
                 <ChatInput ref={input} autoFocus={!initialPreview} workspace workspaceId={workspace.id} draftScope={scope} onInputValueChange={syncText} onSend={handleStart} disabled={sending}
                   placeholder={selectedPreset?.placeholder ?? `在${workspace.name}里开始一个任务`}
-                  topBanner={selectedPreset ? <PresetCapsule preset={selectedPreset} disabled={sending} onClear={() => selectPreset(null)}/> : undefined}
                   presets={presets}
                   activePresetId={selectedPreset?.id ?? null}
                   onSelectPreset={id => selectPreset(id)}
@@ -318,28 +317,23 @@ export function WorkspaceHomePage() {
                     submitting: sending, compacting: false,
                     actions: {compact: () => toast.message('还没有可压缩的上下文')},
                   }}/>
-                {selectedPreset && (
-                  <PresetStarters
-                    preset={selectedPreset}
-                    activePrompt={composerText}
-                    disabled={sending}
-                    onPick={prompt => {
-                      const next = composerTextRef.current.trim() === prompt.trim() ? '' : prompt
-                      syncText(next)
-                      input.current?.setInputText(next)
-                    }}
-                  />
-                )}
-                {selectedPreset && !selectedPreset.default_participate_in_memory && (
-                  <p className="mt-2 text-center text-xs text-muted-foreground">
-                    此场景默认不记入工作区记忆，进入对话后可在右上角随时调整。
-                  </p>
-                )}
                 <PresetPicker
                   presets={presets}
                   selectedId={selectedPreset?.id ?? null}
                   disabled={sending}
                   onSelect={selectPreset}
+                />
+                <PresetStarters
+                  preset={selectedPreset}
+                  activePrompt={composerText}
+                  disabled={sending}
+                  memoryNote={selectedPreset && !selectedPreset.default_participate_in_memory ? '默认不记入工作区记忆，进入对话后可在右上角调整' : null}
+                  onClear={() => selectPreset(null)}
+                  onPick={prompt => {
+                    const next = composerTextRef.current.trim() === prompt.trim() ? '' : prompt
+                    syncText(next)
+                    input.current?.setInputText(next)
+                  }}
                 />
               </>}
           {((pending ?? 0) > 0 || delivery) && <div className="task-home-links">
@@ -376,5 +370,6 @@ export function WorkspaceSessionPage() {
   const inspector = useTaskInspector(true)
   useCanonicalSessionRoute(sid, workspace.id)
   return <SessionDetailView key={sid} sessionId={sid} workspace={workspace} inspector={inspector} sourceRefresh={change.signal}
-    renderRunActions={runId => <RunChangesBar key={runId} workspace={workspace} runId={runId}/>}/>
+    renderRunTopSummary={runId => <RunChangesBar key={`top:${runId}`} workspace={workspace} runId={runId} placement="top"/>}
+    renderRunActions={runId => <RunChangesBar key={`foot:${runId}`} workspace={workspace} runId={runId} placement="footer"/>}/>
 }

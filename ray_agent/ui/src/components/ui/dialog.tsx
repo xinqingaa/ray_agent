@@ -12,7 +12,7 @@ import { mergeRefs, OverlayContainerProvider } from "./portal-container"
 
 export const DIALOG_OVERLAY_CLASS = "fixed inset-0 z-50 bg-(--scrim) backdrop-blur-[3px] duration-(--motion-mid) ease-(--motion-ease) data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=closed]:duration-(--motion-fast) motion-reduce:animate-none"
 
-export const DIALOG_PANEL_CLASS = "bg-card text-card-foreground shadow-(--float-shadow) fixed inset-0 z-50 m-auto h-fit max-h-[calc(100dvh-2rem)] grid w-full max-w-[calc(100%-3rem)] gap-4 rounded-[22px] p-6 outline-none duration-(--motion-slow) ease-(--motion-spring) data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-(--motion-fast) motion-reduce:animate-none sm:max-w-lg"
+export const DIALOG_PANEL_CLASS = "bg-card text-card-foreground shadow-(--float-shadow) fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 max-h-[calc(100dvh-2rem)] grid w-full max-w-[calc(100%-3rem)] gap-4 rounded-[22px] p-6 outline-none duration-(--motion-slow) ease-(--motion-spring) data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-(--motion-fast) motion-reduce:animate-none sm:max-w-lg"
 
 function Dialog({
   ...props

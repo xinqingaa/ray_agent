@@ -223,6 +223,28 @@
         "retried": {
           "default": false,
           "type": "boolean"
+        },
+        "partial_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial_reasoning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -235,7 +257,9 @@
         "attempt",
         "reason",
         "chars",
-        "retried"
+        "retried",
+        "partial_text",
+        "partial_reasoning"
       ],
       "title": "AttemptEventData",
       "type": "object"

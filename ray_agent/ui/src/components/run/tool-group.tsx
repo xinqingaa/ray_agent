@@ -37,24 +37,29 @@ export function ToolGroup({calls, selectedCallId, onOpen, defaultCollapsed = fal
   }
 
   const status = groupStatus(calls)
+  const open = !collapsed
 
   return (
     <div className={cn('rounded-md', className)}>
       <button
         type="button"
-        aria-expanded={!collapsed}
+        aria-expanded={open}
         aria-controls={listId}
         onClick={() => setCollapsed((v) => !v)}
-        className="flex min-h-7 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
+        className="ui-collapsible-trigger flex min-h-7 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors duration-(--motion-fast) hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ChevronRight className={cn('size-3.5 text-faint transition-transform', !collapsed && 'rotate-90')} aria-hidden/>
+        <ChevronRight className="ui-collapsible-chevron-side size-3.5 text-faint" aria-hidden/>
         <span className="text-xs font-medium text-muted-foreground">{visibility.toolCounts ? `${calls.length} 个操作` : '操作记录'}</span>
-        <span className={cn('text-xs', TONE_TEXT[status.tone])}>{status.text}</span>
+        <span className={cn('text-xs font-[400]', TONE_TEXT[status.tone])}>{status.text}</span>
       </button>
-      <div id={listId} hidden={collapsed} className="relative ml-[13px] border-l pl-1.5">
-        {calls.map((call) => (
-          <ToolCard key={call.callId} call={call} selected={selectedCallId === call.callId} onOpen={onOpen}/>
-        ))}
+      <div id={listId} data-state={open ? 'open' : 'closed'} aria-hidden={!open || undefined} inert={!open} className="ui-collapsible-body">
+        <div className="ui-collapsible-clip">
+          <div className="relative ml-[11px] border-l border-border/70 pl-1.5">
+            {calls.map((call) => (
+              <ToolCard key={call.callId} call={call} selected={selectedCallId === call.callId} onOpen={onOpen}/>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   )

@@ -10,6 +10,7 @@ import {ContextMenuSurface} from '@/components/ui/context-menu'
 import {menuItem, type MenuEntry} from '@/lib/context-menu-policy'
 import {insertText, selectAllText} from '@/lib/text-edit'
 import {Popover, PopoverAnchor, PopoverContent} from '@/components/ui/popover'
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {SlashCommandList} from '@/components/input-command-menu'
 import {presetIconComponent} from '@/components/preset-picker'
 import {skillsApi, SKILLS_CHANGED, type PresetItem, type Skill, type SkillSelection} from '@/lib/api/skills'
@@ -58,8 +59,10 @@ interface ChatInputProps {
   placeholder?: string
   /** 发送按钮左侧，例如上下文环 */
   accessory?: ReactNode | ((context: CommandContext) => ReactNode)
-  /** 输入框顶部附加栏（如当前锁定的场景胶囊） */
+  /** 输入框顶部附加栏（可选） */
   topBanner?: ReactNode
+  /** 输入框底部左侧内联徽标（如会话当前锁定场景） */
+  toolbarBadge?: ReactNode
   presets?: PresetItem[]
   activePresetId?: string | null
   onSelectPreset?: (presetId: string) => void
@@ -87,7 +90,7 @@ export interface ChatInputRef {
 }
 
 export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
-  ({ className, onInputValueChange, onSend, onAbandonSubmission, pause = false, onPause, disabled = false, autoFocus = false, workspace = false, workspaceId, sessionId, placeholder = '分配一个任务或提问任何问题...', accessory, topBanner, presets = [], activePresetId = null, onSelectPreset, draftScope, commandHost = EMPTY_HOST, savedModel = null, savedReasoning = null, runModel = null, runReasoning = null, contextTokens = null, onModelCommitted }, ref) => {
+  ({ className, onInputValueChange, onSend, onAbandonSubmission, pause = false, onPause, disabled = false, autoFocus = false, workspace = false, workspaceId, sessionId, placeholder = '分配一个任务或提问任何问题...', accessory, topBanner, toolbarBadge, presets = [], activePresetId = null, onSelectPreset, draftScope, commandHost = EMPTY_HOST, savedModel = null, savedReasoning = null, runModel = null, runReasoning = null, contextTokens = null, onModelCommitted }, ref) => {
     const {visibility} = useDeveloperMode()
     const pickDestination = useContext(TaskFilePicker)
     const [files, setFiles] = useState<FileInfo[]>([])
@@ -128,6 +131,8 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
     const [activeId, setActiveId] = useState<string | null>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const mirrorRef = useRef<HTMLDivElement>(null)
+    const measuredScopeRef = useRef<string | null>(null)
     const skillMarkRef = useRef<HTMLButtonElement>(null)
     const [skillIndent, setSkillIndent] = useState(0)
     const skillLabel = selectedSkill?.name ?? selectedSkill?.id ?? ''
@@ -230,7 +235,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
       return () => {cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', schedule)}
     }, [autoFocus, loadedScope, scope, blocked])
 
-    const resizeInput = useCallback(() => {
+    const resizeInput = useCallback((animate = true) => {
       const node = textareaRef.current
       if (!node) return
       const style = getComputedStyle(node)
@@ -239,18 +244,42 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
       const minimum = line + padding
       const viewport = window.visualViewport?.height ?? window.innerHeight
       const maximum = Math.max(minimum, Math.min(line * 12 + padding, viewport * 0.35))
-      node.style.height = 'auto'
-      const contentHeight = node.scrollHeight
-      node.style.height = `${Math.max(minimum, Math.min(contentHeight, maximum))}px`
+      const mirror = mirrorRef.current
+      let contentHeight: number
+      if (mirror && mirror.scrollHeight > 0) {
+        contentHeight = mirror.scrollHeight
+      } else {
+        const previous = node.style.height
+        node.dataset.resizing = 'true'
+        node.style.height = 'auto'
+        contentHeight = node.scrollHeight
+        node.style.height = previous
+      }
+      const next = `${Math.max(minimum, Math.min(contentHeight, maximum))}px`
+      if (!animate) {
+        node.dataset.resizing = 'true'
+        node.style.height = next
+        node.style.overflowY = contentHeight > maximum ? 'auto' : 'hidden'
+        requestAnimationFrame(() => {
+          if (textareaRef.current) delete textareaRef.current.dataset.resizing
+        })
+        return
+      }
+      delete node.dataset.resizing
+      node.style.height = next
       node.style.overflowY = contentHeight > maximum ? 'auto' : 'hidden'
     }, [])
-    useLayoutEffect(resizeInput, [resizeInput, inputValue, loadedScope])
+    useLayoutEffect(() => {
+      const scopeChanged = measuredScopeRef.current !== loadedScope
+      measuredScopeRef.current = loadedScope
+      resizeInput(!scopeChanged)
+    }, [resizeInput, inputValue, loadedScope, skillIndent])
     useEffect(() => {
       const node = textareaRef.current
       if (!node) return
       let width = -1
       let frame = 0
-      const schedule = () => {cancelAnimationFrame(frame); frame = requestAnimationFrame(resizeInput)}
+      const schedule = () => {cancelAnimationFrame(frame); frame = requestAnimationFrame(() => resizeInput(false))}
       const observer = new ResizeObserver(entries => {
         const next = entries[0]?.contentRect.width
         if (next !== width) {width = next; schedule()}
@@ -673,103 +702,109 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
           </div>
         </div>
       )}
-      {workspace && references.length > 0 && <div aria-label="知识引用" className="mx-4 mb-2 flex min-w-0 flex-wrap gap-1.5">
-        {references.map(ref => <span key={referenceKey(ref)}
-          className={cn('inline-flex max-w-full items-center gap-1.5 rounded-lg border bg-muted/45 px-2 py-1 text-xs',
-            referenceIssue?.sourceId === ref.source_id && 'border-state-failed/50 text-state-failed')}>
-          <Quote className="size-3.5 shrink-0 text-signal" aria-hidden/>
-          <span className="min-w-0 truncate" title={ref.label}>{ref.label}</span>
-          <span className="shrink-0 text-faint">v{ref.source_version}</span>
-          {ref.location && <span className="max-w-36 truncate text-faint">{ref.location}</span>}
-          <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除引用 ${ref.label}`} disabled={blocked}
-            onClick={() => {
-              writeDraft(scope, {references: references.filter(item => referenceKey(item) !== referenceKey(ref))})
-              if (referenceIssue?.sourceId === ref.source_id) setReferenceIssue(null)
-            }}><X/></Button>
-        </span>)}
-      </div>}
+      <div data-open={workspace && references.length > 0} aria-hidden={!(workspace && references.length > 0) || undefined} inert={!(workspace && references.length > 0)} className="composer-reveal">
+        <div className="composer-reveal-clip">
+          {workspace && references.length > 0 && <div aria-label="知识引用" className="mx-4 mb-2 flex min-w-0 flex-wrap gap-1.5">
+            {references.map(ref => <span key={referenceKey(ref)}
+              className={cn('inline-flex max-w-full items-center gap-1.5 rounded-lg border bg-muted/45 px-2 py-1 text-xs',
+                referenceIssue?.sourceId === ref.source_id && 'border-state-failed/50 text-state-failed')}>
+              <Quote className="size-3.5 shrink-0 text-signal" aria-hidden/>
+              <span className="min-w-0 truncate" title={ref.label}>{ref.label}</span>
+              <span className="shrink-0 text-faint">v{ref.source_version}</span>
+              {ref.location && <span className="max-w-36 truncate text-faint">{ref.location}</span>}
+              <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除引用 ${ref.label}`} disabled={blocked}
+                onClick={() => {
+                  writeDraft(scope, {references: references.filter(item => referenceKey(item) !== referenceKey(ref))})
+                  if (referenceIssue?.sourceId === ref.source_id) setReferenceIssue(null)
+                }}><X/></Button>
+            </span>)}
+          </div>}
+        </div>
+      </div>
       {referenceIssue && <p role="alert" className="mx-4 mb-2 text-xs text-state-failed">{referenceIssue.message}。移除该引用或回到知识页重新选择。</p>}
       {/* 顶部的文件列表 */}
-      {files.length > 0 && (
-        <div className="w-full px-4 mb-1">
-          <ScrollArea className="w-full whitespace-nowrap">
-            <div className="flex w-max items-start gap-3 pb-2">
-              {files.map((file) => isImageFile(file) && !missingFiles.has(file.id) ? (
-                <div key={file.id} className="group relative shrink-0 rounded-lg">
-                  <button type="button" aria-label={`查看图片 ${file.filename}`} className="block max-w-full rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={event => {
-                    event.currentTarget.focus({preventScroll: true})
-                    previewFile(file)
-                  }}>
-                    <AttachmentThumbnail id={file.id} filename={file.filename}/>
-                  </button>
-                  <div className="pointer-events-none absolute right-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                    <Button type="button" variant="secondary" size="icon-xs" aria-label={`预览 ${file.filename}`} title="预览图片" className="cursor-pointer bg-background/95 shadow-sm" onClick={event => {
-                      event.currentTarget.focus({preventScroll: true})
-                      previewFile(file)
-                    }}>
-                      <Eye className="size-3.5"/>
-                    </Button>
-                    <Button type="button" variant="secondary" size="icon-xs" aria-label={`移除 ${file.filename}`} title="移除图片" className="cursor-pointer bg-background/95 shadow-sm" disabled={blocked || uploading} onClick={() => handleRemoveFile(file.id)}>
-                      <X className="size-3.5"/>
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <Item
-                  key={file.id}
-                  variant="muted"
-                  className="p-2 flex-shrink-0 gap-2"
-                >
-                  {/* 左侧文件图标 */}
-                  <ItemMedia>
-                    <Avatar className="size-8">
-                      <AvatarGroupCount>
-                        <FileText/>
-                      </AvatarGroupCount>
-                    </Avatar>
-                  </ItemMedia>
-                  {/* 文件信息 */}
-                  <ItemContent className="gap-0">
-                    <ItemTitle className="text-sm text-foreground">{file.filename}</ItemTitle>
-                    <ItemDescription className={cn('text-xs', missingFiles.has(file.id) && 'text-state-failed')}>
-                      {missingFiles.has(file.id) ? '已失效，请移除后重新添加' : `${file.extension} · ${formatFileSize(file.size)}`}
-                    </ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      className="cursor-pointer"
-                      onClick={() => handleRemoveFile(file.id)}
-                      disabled={blocked || uploading}
-                      aria-label={`移除 ${file.filename}`}
+      <div data-open={files.length > 0} aria-hidden={files.length === 0 || undefined} inert={files.length === 0} className="composer-reveal">
+        <div className="composer-reveal-clip">
+          {files.length > 0 && (
+            <div className="w-full px-4 mb-1">
+              <ScrollArea className="w-full whitespace-nowrap">
+                <div className="flex w-max items-start gap-3 pb-2">
+                  {files.map((file) => isImageFile(file) && !missingFiles.has(file.id) ? (
+                    <div key={file.id} className="group relative shrink-0 rounded-lg">
+                      <button type="button" aria-label={`查看图片 ${file.filename}`} className="block max-w-full rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={event => {
+                        event.currentTarget.focus({preventScroll: true})
+                        previewFile(file)
+                      }}>
+                        <AttachmentThumbnail id={file.id} filename={file.filename}/>
+                      </button>
+                      <div className="pointer-events-none absolute right-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                        <Button type="button" variant="secondary" size="icon-xs" aria-label={`预览 ${file.filename}`} title="预览图片" className="cursor-pointer bg-background/95 shadow-sm" onClick={event => {
+                          event.currentTarget.focus({preventScroll: true})
+                          previewFile(file)
+                        }}>
+                          <Eye className="size-3.5"/>
+                        </Button>
+                        <Button type="button" variant="secondary" size="icon-xs" aria-label={`移除 ${file.filename}`} title="移除图片" className="cursor-pointer bg-background/95 shadow-sm" disabled={blocked || uploading} onClick={() => handleRemoveFile(file.id)}>
+                          <X className="size-3.5"/>
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Item
+                      key={file.id}
+                      variant="muted"
+                      className="p-2 flex-shrink-0 gap-2"
                     >
-                      <XCircle/>
-                    </Button>
-                  </ItemActions>
-                </Item>
-              ))}
+                      {/* 左侧文件图标 */}
+                      <ItemMedia>
+                        <Avatar className="size-8">
+                          <AvatarGroupCount>
+                            <FileText/>
+                          </AvatarGroupCount>
+                        </Avatar>
+                      </ItemMedia>
+                      {/* 文件信息 */}
+                      <ItemContent className="gap-0">
+                        <ItemTitle className="text-sm text-foreground">{file.filename}</ItemTitle>
+                        <ItemDescription className={cn('text-xs', missingFiles.has(file.id) && 'text-state-failed')}>
+                          {missingFiles.has(file.id) ? '已失效，请移除后重新添加' : `${file.extension} · ${formatFileSize(file.size)}`}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="cursor-pointer"
+                          onClick={() => handleRemoveFile(file.id)}
+                          disabled={blocked || uploading}
+                          aria-label={`移除 ${file.filename}`}
+                        >
+                          <XCircle/>
+                        </Button>
+                      </ItemActions>
+                    </Item>
+                  ))}
+                </div>
+                <ScrollBar orientation="horizontal"/>
+              </ScrollArea>
             </div>
-            <ScrollBar orientation="horizontal"/>
-          </ScrollArea>
+          )}
         </div>
-      )}
+      </div>
       {uploading && <p role="status" className="mx-4 mb-2 flex items-center gap-2 text-meta text-muted-foreground"><Loader2 className="size-3.5 animate-spin"/>正在上传附件</p>}
-      {(topBanner || planMode) && <div className="mx-3.5 mb-1.5 flex flex-wrap items-center gap-1.5">
-        {topBanner}
-        {planMode && <button type="button" disabled={blocked} aria-label="取消计划模式" title="下一次发送以计划模式运行"
-          onClick={() => {
-            setPlanMode(false)
-            textareaRef.current?.focus({preventScroll: true})
-          }}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-signal/25 bg-signal-soft/75 pl-2.5 pr-2 text-xs font-medium text-signal outline-none transition-colors duration-(--motion-fast) hover:bg-signal-soft focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-          <ListChecks className="size-3.5" aria-hidden/>计划模式<X className="size-3" aria-hidden/>
-        </button>}
-      </div>}
+      {topBanner && <div className="mx-3.5 mb-1.5 flex flex-wrap items-center gap-1.5">{topBanner}</div>}
       {/* 中间输入框 */}
       <PopoverAnchor asChild>
       <ContextMenuSurface items={composerMenu} includeEditing><div className="relative mb-1.5 px-3.5">
+        <div
+          ref={mirrorRef}
+          aria-hidden
+          style={selectedSkill ? {textIndent: skillIndent} : undefined}
+          className="pointer-events-none invisible absolute inset-x-3.5 top-0 -z-10 min-h-[1.625em] whitespace-pre-wrap break-words text-sm leading-relaxed"
+        >
+          {inputValue.endsWith('\n') ? `${inputValue} ` : inputValue || ' '}
+        </div>
         {selectedSkill && <SkillMark ref={skillMarkRef} name={selectedSkill.name ?? selectedSkill.id} skillId={selectedSkill.id} version={selectedSkill.version} workspaceId={workspaceId} className="absolute left-3.5 top-0 z-10" onRemove={blocked ? undefined : () => setSelectedSkill(null)} onExit={() => {const node = textareaRef.current; node?.focus(); node?.setSelectionRange(0, 0)}}/>}
         <textarea
           ref={textareaRef}
@@ -801,7 +836,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
           aria-expanded={slashOpen}
           aria-autocomplete={slashOpen ? 'list' : undefined}
           role={slashOpen ? 'combobox' : undefined}
-          className="block min-h-[1.625em] w-full resize-none text-sm leading-relaxed outline-none"
+          className="composer-textarea block min-h-[1.625em] w-full resize-none text-sm leading-relaxed outline-none"
           disabled={blocked}
         />
       </div></ContextMenuSurface>
@@ -818,11 +853,16 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
             onChange={handleFileSelect}
             disabled={uploading}
           />
-          <Button type="button" variant="ghost" size="icon-sm" className="composer-attach" aria-label="添加附件" title="添加附件（也可从 Finder 拖入）"
-            disabled={!commandById('upload')?.available(commandContext).available}
-            onClick={() => commandById('upload')?.run(commandContext)}>
-            <Paperclip className="size-4"/>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" className="composer-attach" aria-label="添加附件"
+                disabled={!commandById('upload')?.available(commandContext).available}
+                onClick={() => commandById('upload')?.run(commandContext)}>
+                <Paperclip className="size-4"/>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>添加附件（也可从 Finder 拖入）</TooltipContent>
+          </Tooltip>
           {usagePreferences && usagePreferences.voice !== 'off' && <VoiceInput key={scope} sessionId={sessionId} disabled={blocked} engine={usagePreferences.voice ?? null} onBusyChange={setVoiceBusy}
             focusDraft={() => {setSlash(null); textareaRef.current?.focus({preventScroll: true})}}
             fill={text => {
@@ -838,21 +878,41 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
               flashHighlight(field)
             }}/>}
           <div className="composer-shortcuts flex items-center gap-1">
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="命令、场景与 Skill" title="命令 / · 场景与 Skill @"
-              data-slash-toggle aria-expanded={slashOpen} disabled={blocked} onClick={() => {
-                if (slashOpen) {dismissedRef.current = slash; setSlash(null); return}
-                const node = textareaRef.current
-                if (!node) return
-                const cursor = node.selectionStart ?? inputValue.length
-                node.focus()
-                setActiveId(null)
-                setSlash(findSlashTrigger(inputValue, cursor, false) ?? {trigger: '/', start: cursor, end: cursor, query: ''})
-              }}><Sparkles/></Button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="计划模式" title="计划模式"
-              aria-pressed={planMode} className="aria-pressed:bg-signal-soft aria-pressed:text-signal"
-              disabled={blocked || !commandById('plan')?.available(commandContext).available}
-              onClick={() => commandById('plan')?.run(commandContext)}><ListChecks/></Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="命令、场景与 Skill"
+                  data-slash-toggle aria-expanded={slashOpen} disabled={blocked} onClick={() => {
+                    if (slashOpen) {dismissedRef.current = slash; setSlash(null); return}
+                    const node = textareaRef.current
+                    if (!node) return
+                    const cursor = node.selectionStart ?? inputValue.length
+                    node.focus()
+                    setActiveId(null)
+                    setSlash(findSlashTrigger(inputValue, cursor, false) ?? {trigger: '/', start: cursor, end: cursor, query: ''})
+                  }}><Sparkles/></Button>
+              </TooltipTrigger>
+              <TooltipContent>命令 / · 场景与 Skill @</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="计划模式"
+                  aria-pressed={planMode}
+                  disabled={blocked || !commandById('plan')?.available(commandContext).available}
+                  onClick={() => commandById('plan')?.run(commandContext)}
+                  className="composer-mode-toggle inline-flex h-8 shrink-0 items-center justify-center rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,padding] duration-(--motion-fast) hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-signal-soft aria-pressed:px-2.5 aria-pressed:text-signal"
+                >
+                  <ListChecks className="size-4 shrink-0" aria-hidden/>
+                  <span data-mode-label className="overflow-hidden whitespace-nowrap">
+                    <span>计划模式</span>
+                  </span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{planMode ? '点击关闭计划模式' : '下一次发送以计划模式运行'}</TooltipContent>
+            </Tooltip>
           </div>
+          {toolbarBadge}
         </div>
         {/* 发送/停止生成按钮 */}
         <div className="composer-submit-actions flex min-w-0 items-center gap-1">
@@ -867,23 +927,27 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
             onSelection={setModelChoice}
           />
           {typeof accessory === 'function' ? accessory(commandContext) : accessory}
-          <Button
-            type="button"
-            variant={showPause ? 'secondary' : 'default'}
-            className="size-[34px] shrink-0 cursor-pointer rounded-[11px] transition-transform active:scale-90 motion-reduce:transition-none"
-            onClick={showPause ? onPause : handleSend}
-            disabled={showPause ? pause === 'stopping' || !onPause : blocked || voiceBusy || uploading || hasMissingFiles || !inputValue.trim()}
-            aria-label={showPause ? (pause === 'stopping' ? '正在停止' : '停止生成') : '发送'}
-            title={showPause ? (pause === 'stopping' ? '正在停止' : '停止生成') : '发送'}
-          >
-            {showPause ? (
-              <Stop className="size-3.5 fill-current"/>
-            ) : sending ? (
-              <Loader2 className="size-4 animate-spin"/>
-            ) : (
-              <ArrowUp/>
-            )}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant={showPause ? 'secondary' : 'default'}
+                className="size-[34px] shrink-0 cursor-pointer rounded-[11px] transition-transform active:scale-90 motion-reduce:transition-none"
+                onClick={showPause ? onPause : handleSend}
+                disabled={showPause ? pause === 'stopping' || !onPause : blocked || voiceBusy || uploading || hasMissingFiles || !inputValue.trim()}
+                aria-label={showPause ? (pause === 'stopping' ? '正在停止' : '停止生成') : '发送'}
+              >
+                {showPause ? (
+                  <Stop className="size-3.5 fill-current"/>
+                ) : sending ? (
+                  <Loader2 className="size-4 animate-spin"/>
+                ) : (
+                  <ArrowUp/>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{showPause ? (pause === 'stopping' ? '正在停止' : '停止生成') : '发送'}</TooltipContent>
+          </Tooltip>
         </div>
       </footer>
       <FilePreviewDialog file={preview} onClose={() => setPreview(null)} onDownload={file => void downloadFile(file.id, file.filename).catch(error => toast.error(error instanceof Error ? error.message : '下载失败'))}/>

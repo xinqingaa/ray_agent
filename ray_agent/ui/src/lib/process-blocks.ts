@@ -34,7 +34,8 @@ export function foldSettledRuns(rows: TimelineRow[]): FoldedRow[] {
   for (const row of rows) {
     const runId = rowRunId(row)
     if (row.type === 'item' && (row.item.kind === 'final' || row.item.kind === 'run_end') && runId) ended.add(runId)
-    const foldable = row.type === 'process' || FOLDED_NOTICES.has(row.item.kind)
+    const hasPartialOutput = row.type === 'item' && row.item.kind === 'attempt' && Boolean(row.item.partialText || row.item.partialReasoning)
+    const foldable = row.type === 'process' || (FOLDED_NOTICES.has(row.item.kind) && !hasPartialOutput)
     if (!runId || !settled.has(runId) || ended.has(runId) || !foldable) {
       result.push(row)
       continue
@@ -54,7 +55,7 @@ export function foldSettledRuns(rows: TimelineRow[]): FoldedRow[] {
 export function foldSummary(fold: RunFold, counts: boolean): string {
   const blocks = fold.rows.flatMap(row => row.type === 'process' ? [row.block] : [])
   const tools = blocks.reduce((sum, block) => sum + block.items.reduce((n, item) => n + (item.kind === 'tools' ? item.calls.length : 0), 0), 0)
-  return ['执行过程', `${blocks.length} 轮`, counts && tools > 0 ? `${tools} 个工具` : ''].filter(Boolean).join(' · ')
+  return ['执行过程', `${blocks.length} 步`, counts && tools > 0 ? `${tools} 个工具` : ''].filter(Boolean).join(' · ')
 }
 
 export function groupProcessBlocks(items: TimelineItem[]): TimelineRow[] {

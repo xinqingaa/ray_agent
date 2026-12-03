@@ -54,3 +54,9 @@ class ManagedPreviewDeleteResponse(BaseModel):
     model_config = _STRICT
 
     deleted: bool = True
+
+
+class ManagedPreviewRestoreRequest(BaseModel):
+    model_config = _STRICT
+
+    session_id: SessionId

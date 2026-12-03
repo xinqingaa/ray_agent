@@ -355,6 +355,9 @@ class _ModelTurn:
         )
 
 
+_PARTIAL_SNAPSHOT_LIMIT = 64_000
+
+
 @dataclass
 class _Inflight:
     """进行中的那一次模型请求。停止时用它补失败尝试，请求返回后清空。"""
@@ -363,6 +366,26 @@ class _Inflight:
     started: float
     chars: int = 0
     ttft_ms: Optional[int] = None
+    text_chunks: List[str] = field(default_factory=list)
+    text_len: int = 0
+    reasoning_chunks: List[str] = field(default_factory=list)
+    reasoning_len: int = 0
+
+    def append_text(self, piece: str) -> None:
+        if not piece or self.text_len >= _PARTIAL_SNAPSHOT_LIMIT:
+            return
+        remaining = _PARTIAL_SNAPSHOT_LIMIT - self.text_len
+        clipped = piece[:remaining]
+        self.text_chunks.append(clipped)
+        self.text_len += len(clipped)
+
+    def append_reasoning(self, piece: str) -> None:
+        if not piece or self.reasoning_len >= _PARTIAL_SNAPSHOT_LIMIT:
+            return
+        remaining = _PARTIAL_SNAPSHOT_LIMIT - self.reasoning_len
+        clipped = piece[:remaining]
+        self.reasoning_chunks.append(clipped)
+        self.reasoning_len += len(clipped)
 
 
 class AgentLoop(BaseFlow):
@@ -1305,6 +1328,7 @@ class AgentLoop(BaseFlow):
         if inflight.ttft_ms is None:
             inflight.ttft_ms = max(0, int((time.monotonic() - inflight.started) * 1000))
         inflight.chars += len(text)
+        inflight.append_text(text)
         if self._publish_delta is None:
             return
         try:
@@ -1314,10 +1338,14 @@ class AgentLoop(BaseFlow):
 
     async def _on_model_progress(self, progress: ModelProgress) -> None:
         """流式思考与工具参数生成进展：经运行器推到瞬时通知通道，不落库。"""
-        if self._deltas_closed or self._publish_progress is None:
+        if self._deltas_closed:
             return
         inflight = self._inflight
         if inflight is None:
+            return
+        if progress.phase == "reasoning" and progress.delta:
+            inflight.append_reasoning(progress.delta)
+        if self._publish_progress is None:
             return
         try:
             await self._publish_progress(inflight.turn, inflight.attempt, progress)
@@ -1341,12 +1369,16 @@ class AgentLoop(BaseFlow):
         inflight = self._inflight
         if inflight is None:
             return None
+        partial_text = "".join(inflight.text_chunks).strip() or None
+        partial_reasoning = "".join(inflight.reasoning_chunks).strip() or None
         return AttemptEvent(
             turn=inflight.turn,
             attempt=inflight.attempt,
             reason=AttemptReason.CANCELLED,
             chars=inflight.chars,
             retried=False,
+            partial_text=partial_text,
+            partial_reasoning=partial_reasoning,
         )
 
     async def _request_model(self, turn: _ModelTurn) -> AsyncGenerator[BaseEvent, None]:

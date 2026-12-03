@@ -31,9 +31,9 @@ export function PlanChecklist({plans, runs, title, close, visible = true}: {
     {(title || plans.length > 1) && <header className="flex shrink-0 items-center gap-2 border-b px-4 py-2.5 sm:px-5">
       {title}
       {plans.length > 1 && <div className="ml-auto flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="切换清单">
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="上一份清单" disabled={index <= 0} onClick={() => setSelectedId(plans[index - 1].id)}><ChevronLeft className="size-4" aria-hidden/></Button>
+        <Button type="button" variant="ghost" size="icon-xs" title="上一份清单" aria-label="上一份清单" disabled={index <= 0} onClick={() => setSelectedId(plans[index - 1].id)}><ChevronLeft className="size-4" aria-hidden/></Button>
         <span className="min-w-10 text-center text-xs tabular-nums text-muted-foreground" aria-live="polite" aria-label={`第 ${index + 1} 份，共 ${plans.length} 份`}>{index + 1} / {plans.length}</span>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="下一份清单" disabled={index === plans.length - 1} onClick={() => setSelectedId(plans[index + 1].id)}><ChevronRight className="size-4" aria-hidden/></Button>
+        <Button type="button" variant="ghost" size="icon-xs" title="下一份清单" aria-label="下一份清单" disabled={index === plans.length - 1} onClick={() => setSelectedId(plans[index + 1].id)}><ChevronRight className="size-4" aria-hidden/></Button>
       </div>}
       {close}
     </header>}

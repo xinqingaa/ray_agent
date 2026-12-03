@@ -7,7 +7,7 @@ import os
 import re
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, BinaryIO, Callable, Optional
 from weakref import WeakValueDictionary
@@ -28,6 +28,7 @@ from app.domain.external.process_executor import ProcessOwner, ProcessSpec, Proc
 from app.domain.external.workspace_files import FileKind, FileLimits, RootBinding, WorkspaceFileError, WorkspaceFiles
 from app.domain.models.clock import utc_now
 from app.domain.models.error import ErrorCode
+from app.domain.models.event import PreviewEvent, ToolEvent, ToolEventStatus
 from app.domain.models.execution_settings import workspace_execution_enabled
 from app.domain.models.identity import RootedPath, relative_parts, validate_relative_path
 from app.domain.models.workspace import WorkspaceStatus
@@ -41,6 +42,7 @@ from app.domain.models.workspace_preview import (
 )
 from app.domain.repositories.uow import IUnitOfWork
 from app.domain.services.file_io import run_file_io
+from app.domain.services.tools.preview import REGISTER_PREVIEW_TOOL
 from app.domain.services.workspace_shell_guard import (
     has_project_manifest,
     inspect_external_write_shell,
@@ -160,6 +162,7 @@ class RunningPreview:
     port: Optional[int]
     state: PreviewRuntimeState
     started_at_ms: int
+    last_active_at: float = field(default_factory=time.monotonic)
     exit_code: Optional[int] = None
     error: Optional[str] = None
 
@@ -192,6 +195,7 @@ class PreviewRuntimeService:
         self._runtime: dict[str, RunningPreview] = {}
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._state_lock = asyncio.Lock()
+        self._reaper_task: Optional[asyncio.Task] = None
 
     def _roots(self) -> WorkspaceFiles:
         return self._root_files() if callable(self._root_files) else self._root_files
@@ -305,8 +309,52 @@ class PreviewRuntimeService:
         if not ok:
             raise AppException(ErrorCode.UNAVAILABLE, detail)
 
+    def _is_idle_expired(self, record: RunningPreview, now: Optional[float] = None) -> bool:
+        if record.state != "running":
+            return False
+        timeout = self._settings_provider().managed_preview_idle_timeout_seconds
+        current = time.monotonic() if now is None else now
+        return (current - record.last_active_at) >= timeout
+
+    def _ensure_reaper(self) -> None:
+        if self._reaper_task is not None and not self._reaper_task.done():
+            return
+        self._reaper_task = asyncio.create_task(self._reaper_loop(), name="managed-preview-idle-reaper")
+
+    async def _reaper_loop(self) -> None:
+        try:
+            while True:
+                active = [item for item in self._runtime.values() if item.state in ("starting", "running")]
+                if not active:
+                    return
+                timeout = self._settings_provider().managed_preview_idle_timeout_seconds
+                interval = min(30.0, max(0.05, timeout / 2.0))
+                await asyncio.sleep(interval)
+                now = time.monotonic()
+                expired_ids = [
+                    pid for pid, item in list(self._runtime.items())
+                    if self._is_idle_expired(item, now)
+                ]
+                for pid in expired_ids:
+                    try:
+                        async with self._lock_for(pid):
+                            current = self._runtime.get(pid)
+                            if current is not None and self._is_idle_expired(current, time.monotonic()):
+                                logger.info("轻量预览服务 %s 空闲超过 %.0f 秒，自动停止回收", pid, timeout)
+                                await self._stop_unlocked(pid, forget=False)
+                    except Exception:
+                        logger.exception("空闲回收预览 %s 失败", pid)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._reaper_task is asyncio.current_task():
+                self._reaper_task = None
+
     async def _reconcile_running(self, record: Optional[RunningPreview]) -> Optional[RunningPreview]:
         if record is None or record.state != "running" or not record.process_id:
+            return record
+        if self._is_idle_expired(record):
+            await self._stop_unlocked(record.preview_id, forget=False)
             return record
         try:
             executor = await self._executor_provider()
@@ -393,6 +441,8 @@ class PreviewRuntimeService:
         if row is None:
             raise NotFoundError("项目预览不存在")
         runtime = await self._reconcile_running(self._runtime.get(row.id)) if row.kind == "service" else None
+        if runtime is not None and runtime.state == "running":
+            runtime.last_active_at = time.monotonic()
         return self._to_view(row, runtime)
 
     async def register(
@@ -529,6 +579,7 @@ class PreviewRuntimeService:
 
             existing = await self._reconcile_running(self._runtime.get(preview_id))
             if existing is not None and existing.state == "running":
+                existing.last_active_at = time.monotonic()
                 return self._to_view(preview, existing)
 
             await self._check_execution_allowed(preview.workspace_id)
@@ -616,7 +667,9 @@ class PreviewRuntimeService:
                 raise AppException(ErrorCode.UNAVAILABLE, running.error) from exc
 
             running.state = "running"
+            running.last_active_at = time.monotonic()
             running.error = None
+            self._ensure_reaper()
             return self._to_view(preview, running)
 
     def _build_service_env(self, port: int, scratch_path: Optional[str]) -> dict[str, str]:
@@ -746,6 +799,8 @@ class PreviewRuntimeService:
         if preview is None:
             raise NotFoundError("项目预览不存在")
         running = await self._reconcile_running(self._runtime.get(preview_id)) if preview.kind == "service" else None
+        if running is not None and running.state == "running":
+            running.last_active_at = time.monotonic()
         state: PreviewRuntimeState = "ready" if preview.kind == "static" else (running.state if running else "stopped")
         if running is None or not running.process_id:
             return ManagedPreviewLogsResponse(preview_id=preview_id, state=state, text="", next_offset=0, truncated=False)
@@ -810,6 +865,146 @@ class PreviewRuntimeService:
                 raise NotFoundError("项目预览不存在")
             return True
 
+    @staticmethod
+    def _extract_tool_result_preview_id(event: ToolEvent) -> Optional[str]:
+        result = event.function_result
+        if result is None or result.data is None:
+            return None
+        data = result.data
+        if isinstance(data, dict):
+            direct = data.get("preview_id")
+            if isinstance(direct, str) and direct:
+                return direct
+            nested = data.get("preview")
+            if isinstance(nested, dict):
+                nested_id = nested.get("preview_id")
+                if isinstance(nested_id, str) and nested_id:
+                    return nested_id
+            return None
+        attr = getattr(data, "preview_id", None)
+        return attr if isinstance(attr, str) and attr else None
+
+    @classmethod
+    def _recover_service_args(
+        cls,
+        tool_events: list[ToolEvent],
+        preview_event: PreviewEvent,
+    ) -> tuple[Optional[str], Optional[str]]:
+        candidates = [
+            ev for ev in tool_events
+            if ev.function_name == REGISTER_PREVIEW_TOOL and isinstance(ev.function_args, dict)
+        ]
+
+        def _read_args(ev: ToolEvent) -> tuple[Optional[str], Optional[str]]:
+            raw_cmd = ev.function_args.get("start_command")
+            raw_health = ev.function_args.get("health_path")
+            cmd = raw_cmd.strip() if isinstance(raw_cmd, str) and raw_cmd.strip() else None
+            health = raw_health if isinstance(raw_health, str) and raw_health.strip() else None
+            return cmd, health
+
+        # 1. 优先按工具回执中的 preview_id 精确匹配
+        for ev in reversed(candidates):
+            if ev.status is ToolEventStatus.CALLED and cls._extract_tool_result_preview_id(ev) == preview_event.preview_id:
+                cmd, health = _read_args(ev)
+                if cmd:
+                    return cmd, health
+
+        # 2. 回退到同一次运行、序号在前的 register_preview(kind="service") 调用
+        preview_seq = preview_event.seq
+        earlier = [
+            ev for ev in candidates
+            if (preview_seq is None or ev.seq is None or ev.seq < preview_seq)
+            and ev.function_args.get("kind") == "service"
+        ]
+        for same_run in (True, False):
+            for same_name in (True, False):
+                for ev in reversed(earlier):
+                    if same_run and preview_event.run_id and ev.run_id != preview_event.run_id:
+                        continue
+                    if same_name and ev.function_args.get("name") != preview_event.name:
+                        continue
+                    cmd, health = _read_args(ev)
+                    if cmd:
+                        return cmd, health
+        return None, None
+
+    async def restore(self, preview_id: str, *, session_id: str) -> ManagedPreviewView:
+        """从会话历史事件还原已移除的项目预览登记（不修改磁盘文件，重新校验路径与启动命令）。"""
+        async with self._lock_for(preview_id):
+            async with self._read_uow_factory() as uow:
+                existing = await uow.preview.get(preview_id)
+                if existing is not None:
+                    runtime = await self._reconcile_running(self._runtime.get(existing.id)) if existing.kind == "service" else None
+                    return self._to_view(existing, runtime)
+                events = await uow.event.list(session_id, types=("preview", "tool"))
+
+            preview_event: Optional[PreviewEvent] = None
+            tool_events: list[ToolEvent] = []
+            for ev in events:
+                if isinstance(ev, PreviewEvent) and ev.preview_id == preview_id:
+                    preview_event = ev
+                elif isinstance(ev, ToolEvent):
+                    tool_events.append(ev)
+            if preview_event is None:
+                raise NotFoundError("会话历史中未找到该预览记录，无法还原")
+
+            kind: PreviewKind = "service" if preview_event.kind == "service" else "static"
+            clean_name = validate_preview_name(preview_event.name)
+            rel_clean = validate_relative_path(preview_event.relative_path or "")
+            parts = relative_parts(rel_clean)
+            _check_safe_parts(parts)
+
+            if kind == "static":
+                rel_clean, clean_entry = await self._resolve_static_entry(
+                    preview_event.root_id, rel_clean, preview_event.entry_path or ""
+                )
+                clean_command = None
+                clean_health = "/"
+            else:
+                raw_command, raw_health = self._recover_service_args(tool_events, preview_event)
+                if not raw_command:
+                    raise BadRequestError("历史记录缺少启动命令，无法自动还原，请让 Agent 重新登记预览")
+                target_entry = await self._stat(RootedPath(root_id=preview_event.root_id, relative_path=rel_clean))
+                if target_entry.kind is not FileKind.DIRECTORY:
+                    raise BadRequestError("原预览项目目录不存在或不再是目录，无法还原")
+                if preview_event.entry_path:
+                    clean_entry = validate_relative_path(preview_event.entry_path)
+                    _check_safe_parts(relative_parts(clean_entry))
+                else:
+                    clean_entry = ""
+                clean_health = validate_health_path(raw_health)
+                workspace_path, scratch_path, allowed_roots, binding = await self._context_paths(
+                    preview_event.workspace_id, session_id, preview_event.root_id
+                )
+                cwd_abs = os.path.realpath(os.path.join(binding.path, *parts))
+                clean_command = validate_start_command(
+                    raw_command,
+                    cwd_abs=cwd_abs,
+                    workspace_path=workspace_path,
+                    scratch_path=scratch_path,
+                    allowed_roots=allowed_roots,
+                )
+
+            now = utc_now()
+            restored = WorkspacePreview(
+                id=preview_id,
+                workspace_id=preview_event.workspace_id,
+                session_id=session_id,
+                run_id=preview_event.run_id,
+                name=clean_name,
+                kind=kind,
+                root_id=preview_event.root_id,
+                relative_path=rel_clean,
+                entry_path=clean_entry,
+                start_command=clean_command,
+                health_path=clean_health,
+                created_at=now,
+                updated_at=now,
+            )
+            async with self._uow_factory() as uow:
+                saved = await uow.preview.save(restored)
+            return self._to_view(saved, None)
+
     async def _stop_previews(self, ids: set[str]) -> None:
         for preview_id in ids:
             try:
@@ -835,6 +1030,10 @@ class PreviewRuntimeService:
         await self._stop_previews(ids)
 
     async def stop_all(self) -> None:
+        reaper = self._reaper_task
+        self._reaper_task = None
+        if reaper is not None and not reaper.done():
+            reaper.cancel()
         await self._stop_previews(set(self._runtime))
         if self._static_previews is not None:
             self._static_previews.release_managed_mounts()

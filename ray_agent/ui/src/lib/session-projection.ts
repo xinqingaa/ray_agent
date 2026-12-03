@@ -664,6 +664,8 @@ export function projectSession(input: ProjectSessionInput): SessionView {
         reason: str(data.reason) ?? str(data.error) ?? '',
         retried: data.retried === true,
         chars: num(data.chars),
+        partialText: str(data.partial_text)?.trim() || null,
+        partialReasoning: str(data.partial_reasoning)?.trim() || null,
       })
       continue
     }

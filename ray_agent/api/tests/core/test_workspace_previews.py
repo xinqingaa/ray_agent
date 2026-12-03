@@ -952,3 +952,76 @@ def test_lifecycle_cleanup_zip_export_and_routes(tmp_path):
             await stack.cleanup()
 
     with_database(tmp_path, run, timeout=60)
+
+
+def test_restore_removed_preview_from_session_events(tmp_path):
+    from app.domain.models.event import ToolEventStatus
+    from app.domain.models.tool_result import ToolResult
+
+    async def run(uow_factory, read_factory, _db):
+        stack = await _build_preview_stack(tmp_path, uow_factory, read_factory)
+        try:
+            ws = await stack.workspaces.create("可还原预览工作区")
+            ws = await stack.workspaces.set_local_execution(ws.workspace.id, True, ws.workspace.version)
+            root_id = ws.folder.ref.root_id
+            proj = Path(ws.folder.location) / "restore_svc"
+            _write_http_project(proj)
+            session = await stack.sessions.create_session(workspace_id=ws.workspace.id)
+            cmd = f"{shlex.quote(sys.executable)} server.py"
+
+            created, _, err = await stack.previews.register(
+                workspace_id=ws.workspace.id,
+                session_id=session.id,
+                run_id=None,
+                name="可还原服务",
+                kind="service",
+                root_id=root_id,
+                relative_path="restore_svc",
+                start_command=cmd,
+                health_path="/health",
+            )
+            assert err is None and created.state == "running"
+
+            async with uow_factory() as uow:
+                await uow.event.add(session.id, ToolEvent(
+                    tool_call_id="tc-restore-1",
+                    tool_name="preview",
+                    function_name="register_preview",
+                    function_args={
+                        "name": "可还原服务",
+                        "kind": "service",
+                        "path": "restore_svc",
+                        "start_command": cmd,
+                        "health_path": "/health",
+                    },
+                    function_result=ToolResult(success=True, data={"preview_id": created.id}),
+                    status=ToolEventStatus.CALLED,
+                ))
+                await uow.event.add(session.id, PreviewEvent(
+                    preview_id=created.id,
+                    name="可还原服务",
+                    kind="service",
+                    root_id=root_id,
+                    relative_path="restore_svc",
+                    entry_path="",
+                    workspace_id=ws.workspace.id,
+                    note="测试还原",
+                ))
+
+            assert await stack.previews.delete(created.id) is True
+            with pytest.raises(NotFoundError, match="项目预览不存在"):
+                await stack.previews.get_preview(created.id)
+
+            restored = await stack.previews.restore(created.id, session_id=session.id)
+            assert restored.id == created.id
+            assert restored.name == "可还原服务"
+            assert restored.start_command == cmd
+            assert restored.health_path == "/health"
+            assert restored.state == "stopped"
+
+            restarted = await stack.previews.start(restored.id)
+            assert restarted.state == "running" and restarted.preview_url
+        finally:
+            await stack.cleanup()
+
+    with_database(tmp_path, run, timeout=60)

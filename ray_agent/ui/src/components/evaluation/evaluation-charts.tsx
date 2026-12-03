@@ -375,7 +375,7 @@ export function StageScoreBarChart({
                       fill: barColor,
                       fillOpacity: isActive ? 1 : 0.9,
                     })}
-                    <text x={cx + 2 + pairW / 2} y={Math.max(12, slotTopY - 5)} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--foreground)" className="tabular-nums">
+                    <text x={cx + 2 + pairW / 2} y={Math.max(12, slotTopY - 5)} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--foreground)" className="tabular-nums">
                       {stage.earned}/{stage.maxPossible}
                     </text>
                   </>
@@ -390,12 +390,12 @@ export function StageScoreBarChart({
                       fill: barColor,
                       fillOpacity: isActive ? 1 : 0.9,
                     })}
-                    <text x={cx} y={Math.max(12, slotTopY - 5)} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="var(--foreground)" className="tabular-nums">
+                    <text x={cx} y={Math.max(12, slotTopY - 5)} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="var(--foreground)" className="tabular-nums">
                       {stage.earned}/{stage.maxPossible}
                     </text>
                   </>
                 )}
-                <text x={cx} y={base + 15} textAnchor="middle" fontSize={11} fill={isActive ? 'var(--foreground)' : 'var(--muted-foreground)'} fontWeight={isActive ? 600 : 400}>
+                <text x={cx} y={base + 15} textAnchor="middle" fontSize={11} fill={isActive ? 'var(--foreground)' : 'var(--muted-foreground)'} fontWeight={isActive ? 700 : 500}>
                   {shortStageLabel(stage.title)}
                 </text>
                 <text x={cx} y={base + 28} textAnchor="middle" fontSize={9.5} fill="var(--muted-foreground)" className="tabular-nums">

@@ -1848,6 +1848,62 @@
         }
       }
     },
+    "/api/previews/{preview_id}/restore": {
+      "post": {
+        "tags": [
+          "项目预览"
+        ],
+        "summary": "从会话历史事件还原已移除的项目预览登记",
+        "operationId": "restore_managed_preview_api_previews__preview_id__restore_post",
+        "parameters": [
+          {
+            "name": "preview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "description": "应用内项目预览身份",
+              "title": "Preview Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManagedPreviewRestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_ManagedPreviewView_"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "结构化错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{session_id}/runs/{run_id}/shell-changes": {
       "get": {
         "tags": [
@@ -10084,6 +10140,28 @@
             "type": "boolean",
             "title": "Retried",
             "default": false
+          },
+          "partial_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Text"
+          },
+          "partial_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Reasoning"
           }
         },
         "type": "object",
@@ -10097,7 +10175,9 @@
           "attempt",
           "reason",
           "chars",
-          "retried"
+          "retried",
+          "partial_text",
+          "partial_reasoning"
         ],
         "title": "AttemptEventData",
         "description": "失败的模型请求。reason 是稳定代码，chars 是已推送的文本字符数。"
@@ -17266,6 +17346,18 @@
           "truncated"
         ],
         "title": "ManagedPreviewLogsResponse"
+      },
+      "ManagedPreviewRestoreRequest": {
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/SessionId"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id"
+        ],
+        "title": "ManagedPreviewRestoreRequest"
       },
       "ManagedPreviewView": {
         "properties": {

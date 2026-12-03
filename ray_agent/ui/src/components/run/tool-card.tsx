@@ -159,6 +159,7 @@ function ToolDetail({call, onOpen}: {call: ToolCallView; onOpen?: (callId: strin
 export function ToolCard({call, selected, onOpen, defaultExpanded = false, className}: ToolCardProps) {
   const {visibility} = useDeveloperMode()
   const [expanded, setExpanded] = useState(defaultExpanded)
+  const [visited, setVisited] = useState(defaultExpanded)
   const detailId = useId()
   const running = call.status === 'running'
   const now = useNow(running)
@@ -203,12 +204,13 @@ export function ToolCard({call, selected, onOpen, defaultExpanded = false, class
       <button
         type="button"
         aria-expanded={expanded}
-        aria-controls={expanded ? detailId : undefined}
+        aria-controls={detailId}
         onClick={() => {
+          if (!visited) setVisited(true)
           setExpanded((v) => !v)
           if (canOpen) onOpen?.(call.callId)
         }}
-        className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
+        className="ui-collapsible-trigger flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors duration-(--motion-fast) hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className={cn('flex size-5 shrink-0 items-center justify-center', TONE_TEXT[status.tone])}>
           <StatusIcon className="size-3.5" strokeWidth={2.5} aria-hidden/>
@@ -218,7 +220,7 @@ export function ToolCard({call, selected, onOpen, defaultExpanded = false, class
         <span className="flex min-w-24 flex-1 items-baseline gap-2">
           <span className="shrink-0 text-meta font-medium">{call.verb}</span>
           {call.target && !url && (visibility.toolDetails || call.family !== 'shell') && (
-            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={call.argSummary || call.target}>
+            <span className="min-w-0 truncate font-mono text-xs font-[400] text-muted-foreground" title={call.argSummary || call.target}>
               {call.target}
             </span>
           )}
@@ -228,12 +230,12 @@ export function ToolCard({call, selected, onOpen, defaultExpanded = false, class
             {result.fullOutputPath ? '完整输出已保存' : '结果已截断'}
           </span>
         )}
-        {visibility.toolMetrics && summary && <span className="hidden shrink-0 text-xs text-muted-foreground @lg/tool:inline">{summary}</span>}
-        {visibility.toolMetrics && <span className={cn('w-14 shrink-0 text-right text-xs tabular-nums', running ? 'text-state-running' : 'text-muted-foreground')}>
+        {visibility.toolMetrics && summary && <span className="hidden shrink-0 text-xs font-[400] text-muted-foreground @lg/tool:inline">{summary}</span>}
+        {visibility.toolMetrics && <span className={cn('w-14 shrink-0 text-right text-xs font-[400] tabular-nums', running ? 'text-state-running' : 'text-muted-foreground')}>
           {duration}
         </span>}
         <ChevronRight
-          className={cn('size-3.5 shrink-0 text-faint transition-transform', expanded && 'rotate-90')}
+          className="ui-collapsible-chevron-side size-3.5 shrink-0 text-faint"
           aria-hidden
         />
       </button>
@@ -241,17 +243,21 @@ export function ToolCard({call, selected, onOpen, defaultExpanded = false, class
       {note && !expanded && (
         <p className={cn('pb-1 pl-9 pr-2 text-xs', TONE_TEXT[status.tone])}>{note}</p>
       )}
-      {expanded && (
-        <div id={detailId}>
-          {note && <p className={cn('pl-9 pr-2 text-xs', TONE_TEXT[status.tone])}>{note}</p>}
-          {visibility.toolDetails ? <ToolDetail call={call} onOpen={onOpen}/> : <div className="space-y-2 pb-2 pl-9 text-xs text-muted-foreground">
-            {result?.truncated && <p>内容未完整展示</p>}
-            {readable && <ClampedText text={readable} limit={RESULT_CLAMP}/>}
-            {canOpen && onOpen && <Button type="button" variant="ghost" size="xs" onClick={() => onOpen(call.callId)}>查看内容</Button>}
-            {!readable && !note && !canOpen && <p>{running ? '正在执行' : status.label}</p>}
-          </div>}
+      <div id={detailId} data-state={expanded ? 'open' : 'closed'} aria-hidden={!expanded || undefined} inert={!expanded} className="ui-collapsible-body">
+        <div className="ui-collapsible-clip">
+          {visited && (
+            <div>
+              {note && <p className={cn('pl-9 pr-2 text-xs', TONE_TEXT[status.tone])}>{note}</p>}
+              {visibility.toolDetails ? <ToolDetail call={call} onOpen={onOpen}/> : <div className="space-y-2 pb-2 pl-9 text-xs font-[400] text-muted-foreground">
+                {result?.truncated && <p>内容未完整展示</p>}
+                {readable && <ClampedText text={readable} limit={RESULT_CLAMP}/>}
+                {canOpen && onOpen && <Button type="button" variant="ghost" size="xs" onClick={() => onOpen(call.callId)}>查看内容</Button>}
+                {!readable && !note && !canOpen && <p>{running ? '正在执行' : status.label}</p>}
+              </div>}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div></ContextMenuSurface>
   )
 }

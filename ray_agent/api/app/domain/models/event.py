@@ -281,6 +281,8 @@ class AttemptEvent(BaseEvent):
     reason: AttemptReason
     chars: int = 0  # 这次尝试已经推送的文本字符数，不含推理内容
     retried: bool = False  # 这次失败之后还会再请求一次
+    partial_text: Optional[str] = None  # 用户停止前已流式推送的可见文本片段（仅展示用，不进入模型历史）
+    partial_reasoning: Optional[str] = None  # 用户停止前已流式推送的思考片段（仅展示用，不进入模型历史）
 
 
 class RunEvent(BaseEvent):
