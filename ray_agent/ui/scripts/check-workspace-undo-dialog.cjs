@@ -146,6 +146,20 @@ async function main() {
   assert.ok(shellBackBtn, '内嵌脚本变化面板仅保留 < 图标返回按钮');
   await act(async () => shellBackBtn.props.onClick());
   assert.equal(backHits, 2);
+  // 冲突文件在卡片中仅渲染唯一复选框，且 Diff 隐藏 --- 当前 / +++ 撤销后 头行
+  const conflictEntry = {...entry, status: 'conflict', conflict_reason: 'modified', can_force: true};
+  changes = {...changes, entries: [conflictEntry]};
+  historyApi.preview = async () => ({kind: 'diff', diff: '--- 当前\n+++ 撤销后\n@@ -1,1 +1,1 @@\n-old line\n+new line', truncated: false});
+  let conflictPanel;
+  await act(async () => {
+    conflictPanel = create(React.createElement(UndoRunPanel, {workspaceId: 'w', runId: 'run', onBack: () => {}, onChanged: () => {}}));
+  });
+  assert.equal(conflictPanel.root.findAllByType('input').length, 1, '冲突文件只保留一个复选框');
+  const conflictDiffText = text(conflictPanel.root);
+  assert.doesNotMatch(conflictDiffText, /--- 当前|\+\+\+ 撤销后/, 'Diff 隐藏原始 git 头行');
+  assert.match(conflictDiffText, /-old line.*\+new line/);
+  await act(async () => conflictPanel.unmount());
+
   await act(async () => {inlineRoot.unmount(); undoPanel.unmount(); shellPanel.unmount();});
   console.log('PASS: 撤销窗口状态、内嵌工作台变更与 Shell 观察的截断、未知、分页和无撤销边界');
 }

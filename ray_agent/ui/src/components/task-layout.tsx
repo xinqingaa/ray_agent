@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject} from 'react'
-import {Eye, Folder, FolderOpen, History, Inbox, PanelRight, Paperclip} from '@/components/ui/icons'
+import {Eye, Folder, FolderOpen, Inbox, PanelRight, Paperclip} from '@/components/ui/icons'
 import {IconAction} from '@/components/ui/icon-action'
 import {SegmentedControl} from '@/components/ui/segmented-control'
 import {useWorkbenchWidth, WorkbenchResizeHandle} from '@/components/workbench/resize-handle'
@@ -9,7 +9,7 @@ import {TaskFilePicker} from '@/lib/task-file-picker'
 
 const INSPECTOR_FLOAT_BREAKPOINT = 1160
 
-export type InspectorView = 'folder' | 'delivered' | 'workbench' | 'recent'
+export type InspectorView = 'folder' | 'delivered' | 'workbench'
 
 export function TaskInspectorTabs({value, workspace, onChange, onClose, onActions}: {
   value: InspectorView; workspace: boolean; onChange: (value: InspectorView) => void; onClose?: () => void;
@@ -21,7 +21,6 @@ export function TaskInspectorTabs({value, workspace, onChange, onClose, onAction
         ...(workspace ? [{value: 'folder' as const, label: '文件夹', icon: Folder}] : []),
         {value: 'delivered', label: '成果', icon: Inbox},
         {value: 'workbench', label: '查看', icon: Eye},
-        ...(workspace ? [{value: 'recent' as const, label: '变更', icon: History}] : []),
       ]}/>
     <div ref={onActions} className="flex min-w-0 flex-1 items-center justify-end"/>
     {onClose && <IconAction label="收起右侧面板" className="size-7 shrink-0 max-[540px]:hidden" onClick={onClose}><PanelRight/></IconAction>}

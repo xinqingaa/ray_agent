@@ -1,7 +1,9 @@
 import {useEffect, useRef, useState} from 'react'
-import {ChevronLeft, Bookmark, FileText, Loader2, MessageCircle, Quote} from '@/components/ui/icons'
+import {ArrowUpRight, Bookmark, ChevronLeft, ChevronRight, FileText, Finder, FolderSearch, Loader2, MessageCircle, Quote} from '@/components/ui/icons'
 import {cn} from '@/lib/utils'
 import {Button} from '@/components/ui/button'
+import {IconAction} from '@/components/ui/icon-action'
+import {MarkdownContent} from '@/components/markdown-content'
 import {PreviewAction} from '@/components/preview/action'
 import {FilePreview} from '@/components/preview/file-preview'
 import {fileExtension, FileTypeBadge} from '@/components/run/file-icon'
@@ -11,7 +13,7 @@ import {documentsApi, type DocumentLocator, type DocumentSource} from '@/lib/api
 import {memoryApi} from '@/lib/api/memory'
 import {ApiError} from '@/lib/api/fetch'
 import type {RootSource} from '@/lib/api/preview'
-import {isDesktop, revealInFileManager} from '@/lib/platform'
+import {fileManagerName, isDesktop, revealInFileManager} from '@/lib/platform'
 import type {KnowledgeReference, MemoryType, SearchHitView} from '@/lib/api/types'
 import {sourceLocation} from '@/lib/document-location'
 import type {DraftReference} from '@/lib/drafts'
@@ -100,10 +102,13 @@ function SourceExcerpt({source, query}: {source: DocumentSource; query: string})
       </table>
     </div>
   }
+  const isMarkdown = source.format === 'markdown' || /\.(?:md|mdx)$/i.test(source.relative_path)
   return <div className="knowledge-paper">
     {sourceLocation(source.locator) && <p className="knowledge-paper-location">{sourceLocation(source.locator)}</p>}
     {source.locator.heading && <p className="mb-2 text-xs font-medium">{source.locator.heading}</p>}
-    <div className="whitespace-pre-wrap wrap-anywhere"><HitText text={source.body} query={query}/></div>
+    {isMarkdown && !query.trim()
+      ? <MarkdownContent content={source.body} className="whitespace-normal text-[13px] leading-relaxed"/>
+      : <div className="whitespace-pre-wrap wrap-anywhere"><HitText text={source.body} query={query}/></div>}
   </div>
 }
 
@@ -119,10 +124,18 @@ function originalSource(source: DocumentSource): RootSource {
     location, expectedRevision: source.preview_revision ?? undefined}
 }
 
-export function KnowledgeSource({workspaceId, reference, query = '', refresh, match, onQuote, onBack, onOpenFile, showOriginal = false, highlightToken = 0}: {
+export type KnowledgeSourcePager = {
+  index: number
+  total: number
+  onPrev: () => void
+  onNext: () => void
+}
+
+export function KnowledgeSource({workspaceId, reference, query = '', refresh, match, onQuote, onBack, onOpenFile, showOriginal = false, highlightToken = 0, pager}: {
   workspaceId: string; reference: KnowledgeReference; query?: string; refresh?: number
   match?: unknown; onQuote?: (ref: DraftReference) => void; onBack?: () => void
   onOpenFile?: (source: RootSource) => void; showOriginal?: boolean; highlightToken?: number
+  pager?: KnowledgeSourcePager
 }) {
   const {state, retry} = useKnowledgeSource(workspaceId, reference, true, refresh)
   const matched = match === 'hybrid' ? '全文与语义匹配' : match === 'semantic' ? '语义相近' : match === 'full_text' ? '全文匹配' : ''
@@ -138,26 +151,84 @@ export function KnowledgeSource({workspaceId, reference, query = '', refresh, ma
     const timer = window.setTimeout(() => setPulsing(false), 1900)
     return () => window.clearTimeout(timer)
   }, [highlightToken, state])
-  return <div className="knowledge-source">
-    {onBack && (
-      <div className="mb-1 flex min-h-8 items-center">
-        <PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1"/>
-      </div>
-    )}
-    {!state ? <p role="status" className="flex items-center gap-2 text-meta text-faint"><Loader2 className="size-4 animate-spin motion-reduce:animate-none"/>正在读取来源</p>
-      : 'error' in state ? <div role="alert" className="space-y-2 rounded-xl border p-3">
+  const pagerBar = pager && pager.total > 1 ? (
+    <nav aria-label="来源翻页" className="flex items-center justify-center gap-3 pt-1 text-xs">
+      <IconAction label="上一处" disabled={pager.index <= 0} onClick={pager.onPrev}>
+        <ChevronLeft className="size-4" aria-hidden/>
+      </IconAction>
+      <span className="min-w-10 text-center tabular-nums text-muted-foreground">{pager.index + 1} / {pager.total}</span>
+      <IconAction label="下一处" disabled={pager.index >= pager.total - 1} onClick={pager.onNext}>
+        <ChevronRight className="size-4" aria-hidden/>
+      </IconAction>
+    </nav>
+  ) : null
+
+  return <div
+    className="knowledge-source"
+    onKeyDown={event => {
+      if (!pager || pager.total <= 1 || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (event.key === 'ArrowLeft' && pager.index > 0) {
+        event.preventDefault()
+        pager.onPrev()
+      } else if (event.key === 'ArrowRight' && pager.index < pager.total - 1) {
+        event.preventDefault()
+        pager.onNext()
+      }
+    }}
+  >
+    {!state ? <>
+      {onBack && <div className="flex min-h-8 items-center"><PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1"/></div>}
+      <p role="status" className="flex items-center gap-2 text-meta text-faint"><Loader2 className="size-4 animate-spin motion-reduce:animate-none"/>正在读取来源</p>
+    </> : 'error' in state ? <div className="space-y-2">
+      {onBack && <div className="flex min-h-8 items-center"><PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1"/></div>}
+      <div role="alert" className="space-y-2 rounded-xl border p-3">
         <p className="font-medium">{state.unavailable ? '来源不可读' : '读取来源失败'}</p>
         <p className="text-meta text-muted-foreground">{state.error}</p>
         {!state.unavailable && <Button variant="outline" size="sm" onClick={retry}>重试</Button>}
-      </div> : state.value.kind === 'document' ? (() => {
+      </div>
+    </div> : state.value.kind === 'document' ? (() => {
         const source = state.value.data
         const label = sourceLocation(source.locator)
+        const subtitle = [
+          `v${source.revision}`,
+          label,
+          source.stale ? '历史版本' : '',
+          source.format === 'xlsx' && !source.locator.cell_range ? '仅定位到工作表' : '',
+          matched,
+        ].filter(Boolean).join(' · ')
+        const canRevealSource = !onOpenFile && isDesktop()
         return <>
-          <header className="knowledge-source-head">
+          <header className="flex min-h-9 items-center gap-1.5 pb-1">
+            {onBack && <PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1 shrink-0"/>}
             <FileTypeBadge extension={fileExtension(source.relative_path)} compact/>
-            <strong className="min-w-0 wrap-anywhere font-medium">{source.title || source.relative_path}</strong>
-            <span className="text-xs tabular-nums text-faint">v{source.revision}</span>
-            {label && <span className="text-xs text-faint">{label}</span>}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium" title={source.title || source.relative_path} dir="auto">
+                {source.title || source.relative_path}
+              </p>
+              {subtitle && <p className={cn('truncate text-[11px] tabular-nums', source.stale ? 'text-state-waiting' : 'text-faint')}>
+                {subtitle}
+              </p>}
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {onQuote && !source.stale && (
+                <PreviewAction label="引用到新任务" icon={Quote} onClick={() => onQuote(draftDocument(source))}/>
+              )}
+              {!source.stale && onOpenFile && (
+                <PreviewAction label="打开原文件" icon={FolderSearch} onClick={() => onOpenFile(originalSource(source))}/>
+              )}
+              {canRevealSource && (
+                <PreviewAction
+                  label={source.stale ? '在文件夹中显示当前文件' : `在 ${fileManagerName()} 中显示`}
+                  icon={Finder}
+                  onClick={() => {
+                    void revealInFileManager(source.root_id, source.relative_path)
+                      .catch(error => toast.error(error instanceof Error ? error.message : '无法在文件夹中定位'))
+                  }}
+                />
+              )}
+            </div>
           </header>
           <div ref={highlightRef} className={cn('rounded-xl transition-colors', pulsing && 'citation-pulse-highlight')}>
             <SourceExcerpt source={source} query={query}/>
@@ -166,19 +237,6 @@ export function KnowledgeSource({workspaceId, reference, query = '', refresh, ma
             <div className={cn('h-[min(50vh,32rem)] min-h-56 overflow-hidden rounded-xl', pulsing && 'citation-pulse-highlight')}>
               <FilePreview source={originalSource(source)}/>
             </div>}
-          <div className="knowledge-source-actions">
-            {onQuote && !source.stale && <Button size="sm" onClick={() => onQuote(draftDocument(source))}><Quote/>引用到新任务</Button>}
-            {!source.stale && onOpenFile && <Button size="sm" variant="ghost"
-              onClick={() => onOpenFile(originalSource(source))}>在文件夹中打开</Button>}
-            {!onOpenFile && isDesktop() && <Button size="sm" variant="ghost" onClick={() => {
-              void revealInFileManager(source.root_id, source.relative_path)
-                .catch(error => toast.error(error instanceof Error ? error.message : '无法在文件夹中定位'))
-            }}>{source.stale ? '在文件夹中显示当前文件' : '在文件夹中显示'}</Button>}
-          </div>
-          <p className={source.stale ? 'text-xs text-state-waiting' : 'text-xs text-faint'}>
-            {[matched, source.stale ? '历史版本 · 已保存的解析片段' : '当前版本',
-              source.format === 'xlsx' && !source.locator.cell_range ? '此版本仅可定位到工作表' : ''].filter(Boolean).join(' · ')}
-          </p>
         </>
       })() : (() => {
         const hit = state.value.data
@@ -187,20 +245,27 @@ export function KnowledgeSource({workspaceId, reference, query = '', refresh, ma
         const href = hit.source_type === 'memory' ? `${workspaceBackgroundHref(workspaceId)}#memory-${encodeURIComponent(hit.source_id)}`
           : `${workspaceSessionHref(workspaceId, hit.source_id)}${typeof event === 'number' && event > 0 ? `#event-${event}` : ''}`
         return <>
-          <header className="knowledge-source-head"><Icon className="size-4 text-faint" aria-hidden/>
-            <strong className="font-medium">{sourceTitle(hit)}</strong><span className="text-xs text-faint">{sourceCaption(hit)}</span>
+          <header className="flex min-h-9 items-center gap-1.5 pb-1">
+            {onBack && <PreviewAction label="返回" icon={ChevronLeft} onClick={onBack} className="-ml-1 shrink-0"/>}
+            <Icon className="size-4 shrink-0 text-faint" aria-hidden/>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{sourceTitle(hit)}</p>
+              <p className="truncate text-[11px] text-faint">{[sourceCaption(hit), matched].filter(Boolean).join(' · ')}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {onQuote && <PreviewAction label="引用到新任务" icon={Quote} onClick={() => onQuote({
+                source_type: hit.source_type, source_id: hit.source_id, source_version: hit.source_version, label: sourceTitle(hit),
+              })}/>}
+              <IconAction asChild label={hit.source_type === 'memory' ? '在背景中查看' : '打开原对话'}>
+                <Link href={href}><ArrowUpRight className="size-4" aria-hidden/></Link>
+              </IconAction>
+            </div>
           </header>
           <p className="knowledge-paper">
             <HitText text={hit.snippet} query={query}/>
           </p>
-          <div className="knowledge-source-actions">
-            {onQuote && <Button size="sm" onClick={() => onQuote({
-              source_type: hit.source_type, source_id: hit.source_id, source_version: hit.source_version, label: sourceTitle(hit),
-            })}><Quote/>引用到新任务</Button>}
-            <Button asChild variant="ghost" size="sm"><Link href={href}>{hit.source_type === 'memory' ? '在背景中查看' : '打开对话'}</Link></Button>
-          </div>
-          {matched && <p className="text-xs text-faint">{matched}</p>}
         </>
       })()}
+    {pagerBar}
   </div>
 }

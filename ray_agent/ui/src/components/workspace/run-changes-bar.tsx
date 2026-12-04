@@ -258,13 +258,13 @@ function WritableRunChangesBar({
           <ResultTag
             icon={<FileSearch className="size-3 shrink-0 text-state-waiting" aria-hidden/>}
             label={visibility.toolDetails
-              ? (shell.state === 'complete' ? `脚本变更 ${shell.total}` : '脚本变更')
-              : (shell.state === 'complete' ? `变更 ${shell.total} 个文件` : shell.state === 'unknown' ? '变更待确认' : '观察文件变化')}
+              ? (shell.state === 'complete' ? `脚本改动 ${shell.total}` : '脚本改动')
+              : (shell.state === 'complete' ? `脚本改动 ${shell.total} 个文件` : shell.state === 'unknown' ? '脚本改动待确认' : '观察脚本改动')}
             badge={visibility.toolDetails ? stateBadge : null}
             badgeTone={shell.state === 'complete' && !shellPartial ? 'success' : 'waiting'}
             tooltip={shell.entries.length > 0
               ? formatPathTooltip(shell.entries.map(entry => entry.relative_path))
-              : '点击查看脚本执行区间的文件变化'}
+              : '点击查看脚本执行期间的磁盘改动'}
             onClick={openShell}
           />
         )}

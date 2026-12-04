@@ -2,8 +2,9 @@ import {useEffect, useRef, useState} from 'react'
 import {memoryApi} from '@/lib/api/memory'
 import {Link} from '@/lib/navigation'
 import {workspaceBackgroundHref} from '@/lib/workspace-route'
-import {Bookmark, Sparkles} from '@/components/ui/icons'
-import {Button} from '@/components/ui/button'
+import {ArrowUpRight, Bookmark, Sparkles, Undo2} from '@/components/ui/icons'
+import {IconAction} from '@/components/ui/icon-action'
+import {MEMORY_TYPE_LABEL} from '@/lib/memory-labels'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {ApiError} from '@/lib/api/fetch'
@@ -90,17 +91,45 @@ export function RunMemoryNotice({workspaceId, sessionId, sequence, follow, readO
         <TooltipContent>{active.length > 0 ? `本次记住了 ${active.length} 条工作区记忆` : '已撤回记忆'}</TooltipContent>
       </Tooltip>
       <PopoverContent align="start" sideOffset={6} aria-label="这次记住了"
-        className="w-[min(21.25rem,calc(100vw-1.5rem))] gap-0 rounded-xl p-3 shadow-(--float-shadow)">
-        <h4 className="flex items-center gap-2 text-sm font-medium"><Bookmark className="size-4 text-muted-foreground" aria-hidden/>这次记住了</h4>
-        {active.length ? <ul className="mt-2 max-h-56 divide-y overflow-y-auto overscroll-contain">
-          {active.map(item => <li key={item.id} className="flex items-start gap-2 py-2">
-            <p className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{item.content}</p>
-            {!readOnly && <Button type="button" variant="ghost" size="xs" disabled={busy !== null} onClick={() => void retract(item)}>
-              {busy === item.id ? '撤回中' : '撤回'}
-            </Button>}
-          </li>)}
-        </ul> : <p role="status" className="my-2 text-xs text-muted-foreground">这次记住的条目已撤回。</p>}
-        <Link href={active.length ? `${background}#memory-${active[0].id}` : `${background}?view=memory`} className="reply-foot-action mt-1">在背景中查看</Link>
+        className="w-[min(22.5rem,calc(100vw-1.5rem))] gap-0 overflow-hidden rounded-xl border border-border/80 p-2.5 shadow-(--float-shadow)">
+        <div className="flex items-center justify-between gap-2 px-1 pb-2">
+          <h4 className="flex items-center gap-1.5 text-[13px] font-medium">
+            <Bookmark className="size-3.5 text-signal" aria-hidden/>
+            这次记住了
+            {active.length > 0 && (
+              <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                {active.length}
+              </span>
+            )}
+          </h4>
+          <IconAction asChild label="在背景中查看">
+            <Link href={active.length ? `${background}#memory-${active[0].id}` : `${background}?view=memory`}>
+              <ArrowUpRight className="size-3.5" aria-hidden/>
+            </Link>
+          </IconAction>
+        </div>
+        {active.length ? (
+          <ul className="max-h-60 space-y-1.5 overflow-y-auto overscroll-contain">
+            {active.map(item => (
+              <li key={item.id} className="group flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 transition-colors hover:bg-muted/70">
+                <span className="shrink-0 rounded-[5px] bg-background/90 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground ring-1 ring-border/50">
+                  {MEMORY_TYPE_LABEL[item.memory_type] ?? item.memory_type}
+                </span>
+                <p className="min-w-0 flex-1 truncate text-xs text-foreground" title={item.content}>{item.content}</p>
+                {!readOnly && (
+                  <IconAction
+                    label={busy === item.id ? '撤回中' : '撤回记忆'}
+                    disabled={busy !== null}
+                    className="size-6 shrink-0 text-muted-foreground opacity-75 hover:text-foreground group-hover:opacity-100"
+                    onClick={() => void retract(item)}
+                  >
+                    <Undo2 className="size-3.5" aria-hidden/>
+                  </IconAction>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : <p role="status" className="px-1.5 py-2 text-xs text-muted-foreground">这次记住的条目已撤回。</p>}
       </PopoverContent>
     </Popover>}
     {candidates.length > 0 && <Tooltip>

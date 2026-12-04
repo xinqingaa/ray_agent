@@ -66,6 +66,8 @@ export type TimelineHandlers = WorkspaceFileLinks & {
   /** 工作区会话：在最终回复下展示本次参考 */
   showRunReferences?: boolean
   onToggleReferences?: (trigger: HTMLButtonElement, open: boolean, settled?: boolean) => void
+  onInspectReferences?: (payload: {runId: string; replyText: string}) => void
+  inspectedReferencesRunId?: string | null
   workspaceId?: string
   sourceRefresh?: number
   onOpenSource?: (reference: KnowledgeReference) => void
@@ -249,6 +251,7 @@ export function TimelineItemView({
           status={item.status}
           decidedAt={item.decidedAt}
           submitting={submitting}
+          workspaceRootPath={handlers.workspaceRootPath}
           onApprove={handlers.onApprove ? () => handlers.onApprove?.(item.call.callId) : undefined}
           onReject={handlers.onReject ? () => handlers.onReject?.(item.call.callId) : undefined}
           onOpen={handlers.onOpenCall ? () => handlers.onOpenCall?.(item.call.callId) : undefined}
@@ -345,6 +348,8 @@ export function TimelineItemView({
               <RunReferences runId={item.runId!} replyText={item.text} hideWhenEmpty
                 workspaceId={handlers.workspaceId} onOpenSource={handlers.onOpenSource} sourceRefresh={handlers.sourceRefresh}
                 onToggle={handlers.onToggleReferences}
+                onInspect={handlers.onInspectReferences}
+                active={handlers.inspectedReferencesRunId === item.runId}
                 memoryNotice={handlers.renderMemoryNotice?.(item.runId!)}
                 actions={copyAction} trailingActions={<>{timeNode}{runActions}</>} metrics={metrics}/>
             ) : (copyAction || timeNode || runActions || metrics) ? (

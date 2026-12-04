@@ -101,7 +101,7 @@ export type FolderPanelRef = {
   target: string
 }
 
-export function FolderPanel({workspace, deliveries, previews, onOpenManagedPreview, onOpenFullscreenManagedPreview, onPreviewUpdated, onPreviewDeleted, onAskAgentFix, onOpenDelivery, onOpenFullscreenDelivery, deliveryStatus, deliveryLabel = '本次交付', deliveryEmpty = '这个对话还没有交付文件。', onClose, embedded = false, onOpenWorkingStyle, className, selectedTab, toolbarTarget, readPaths, initialPreview, onBackToKnowledge, visible = true, ref}: {
+export function FolderPanel({workspace, deliveries, previews, onOpenManagedPreview, onOpenFullscreenManagedPreview, onPreviewUpdated, onPreviewDeleted, onAskAgentFix, onOpenDelivery, onOpenFullscreenDelivery, onOpenRootFile, onOpenHistory, onRunsChange, deliveryStatus, deliveryLabel = '本次交付', deliveryEmpty = '这个对话还没有交付文件。', onClose, embedded = false, onOpenWorkingStyle, className, selectedTab, toolbarTarget, readPaths, initialPreview, onBackToKnowledge, visible = true, ref}: {
   workspace: WorkspaceItem
   /** 会话里的交付文件；工作区首页没有会话，传空则不显示“本次成果” */
   deliveries?: FileView[]
@@ -116,6 +116,11 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   deliveryStatus?: {loading: boolean; refreshing?: boolean; error?: string | null; retry: () => void}
   onOpenDelivery?: (file: FileView) => void
   onOpenFullscreenDelivery?: (file: FileView) => void
+  /** 会话工作台中传入：点击文件树条目或静态站点时统一推入「查看」Tab */
+  onOpenRootFile?: (source: RootSource | {kind: 'root_dir'; rootId: string; path: string; title: string; entryPath?: string}) => void
+  /** 仅存在修改记录时在文件夹工具栏出现，点击进入「查看」修改记录列表 */
+  onOpenHistory?: (runs: ModifiedRun[]) => void
+  onRunsChange?: (runs: ModifiedRun[]) => void
   onClose?: () => void
   /** 嵌在带切换栏的面板里时用更矮的标题行 */
   embedded?: boolean
@@ -181,13 +186,13 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
   // 最近修改过文件夹的运行：随变化批次与租约的释放重读（运行结束没有单独的推送，租约释放是它的信号）
   const leaseId = live.lease?.id ?? null
   useEffect(() => {
-    if (!condition.writable) {setRuns([]); return}
+    if (!condition.writable) {setRuns([]); onRunsChange?.([]); return}
     let cancelled = false
     historyApi.modifiedRuns(workspace.id)
-      .then(next => {if (!cancelled) setRuns(next)})
+      .then(next => {if (!cancelled) {setRuns(next); onRunsChange?.(next)}})
       .catch(() => {})
     return () => {cancelled = true}
-  }, [workspace.id, condition.writable, live.change.signal, leaseId])
+  }, [workspace.id, condition.writable, live.change.signal, leaseId, onRunsChange])
 
   // 仅打开文件夹面板且有后台索引任务时刷新进度。
   useEffect(() => {
@@ -338,7 +343,12 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
     openFile: relativePath => {
       if (!folder) return
       setSelected({path: relativePath, kind: 'file'})
-      open({kind: 'root', rootId: folder.root_id, path: relativePath, filename: relativePath.split('/').at(-1) || relativePath, size: null})
+      const source = {kind: 'root' as const, rootId: folder.root_id, path: relativePath, filename: relativePath.split('/').at(-1) || relativePath, size: null}
+      if (onOpenRootFile) {
+        onOpenRootFile(source)
+        return
+      }
+      open(source)
       setOpenedOn('folder')
     },
     openChange: next => setActiveChange(next),
@@ -354,13 +364,17 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
 
   const openRoot = (path: string, entry: RootEntry) => {
     if (!folder) return
-    open({kind: 'root', rootId: folder.root_id, path, filename: entry.name, size: entry.size})
+    const source = {kind: 'root' as const, rootId: folder.root_id, path, filename: entry.name, size: entry.size}
+    if (onOpenRootFile) onOpenRootFile(source)
+    else open(source)
   }
 
   const openStaticSite = (path: string, entryPath?: string) => {
     if (!folder) return
     const siteTitle = path ? (path.split('/').at(-1) || path) : folderName(folder.path)
-    open({kind: 'root_dir', rootId: folder.root_id, path, title: siteTitle, entryPath})
+    const source = {kind: 'root_dir' as const, rootId: folder.root_id, path, title: siteTitle, entryPath}
+    if (onOpenRootFile) onOpenRootFile(source)
+    else open(source)
   }
 
   const chooseFiles = (directory = target) => {
@@ -422,7 +436,9 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
     onAdd={editable ? () => chooseFiles() : undefined}
     onNewFolder={editable && !uploading ? () => startCreate(target) : undefined}
     revealLabel={`在 ${fileManagerName()} 中显示${revealPath ? '' : '文件夹'}`}
-    onReveal={canReveal && revealPath !== null ? () => void reveal(revealPath) : undefined}/>
+    onReveal={canReveal && revealPath !== null ? () => void reveal(revealPath) : undefined}
+    onShowHistory={showRecent && onOpenHistory ? () => onOpenHistory(runs) : undefined}
+    historyCount={runs.length}/>
 
   const header = <header className={cn('flex shrink-0 items-center gap-1 px-2.5', embedded ? 'min-h-9' : 'min-h-12 border-b')}>
     <div className="min-w-0 flex-1">
@@ -503,7 +519,11 @@ export function FolderPanel({workspace, deliveries, previews, onOpenManagedPrevi
         // 右键菜单与「更多」菜单共用这一份定义
         const entries: MenuEntry[] = [
           ...(rootId && inFolder ? [menuItem('查看文件夹中的当前版本', FolderSearch,
-            () => open({kind: 'root', rootId, path: inFolder, filename: file.filename, size: null}))] : []),
+            () => {
+              const source = {kind: 'root' as const, rootId, path: inFolder, filename: file.filename, size: null}
+              if (onOpenRootFile) onOpenRootFile(source)
+              else open(source)
+            })] : []),
           ...(canReveal && inFolder ? [menuItem(`在 ${fileManagerName()} 中显示`, Finder, () => reveal(inFolder))] : []),
           menuItem('下载交付版本', Download, async () => {
             try {await downloadPreviewSource({kind: 'attachment', id: file.id, filename: file.filename})}

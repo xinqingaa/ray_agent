@@ -2,8 +2,10 @@ import type {KnowledgeReference, PlanAcceptance, WorkspaceItem} from '@/lib/api/
 
 import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {toast} from 'sonner'
-import {ArrowDown, ChevronDown, Code2, Download, History, MessageCircle, PanelRight, Pencil} from '@/components/ui/icons'
+import {ArrowDown, ChevronDown, ChevronLeft, Code2, Download, History, MessageCircle, PanelRight, Pencil} from '@/components/ui/icons'
 import {Button} from '@/components/ui/button'
+import {PreviewAction} from '@/components/preview/action'
+import {ScrollArea} from '@/components/ui/scroll-area'
 import {SegmentedControl} from '@/components/ui/segmented-control'
 import {ChatInput, type ChatInputRef} from '@/components/chat-input'
 import {PresetCapsule, usePresets} from '@/components/preset-picker'
@@ -14,9 +16,10 @@ import {ContextRing} from '@/components/run/context-ring'
 import {PlanBar} from '@/components/run/plan-bar'
 import {PlanListDialog} from '@/components/run/plan-list-dialog'
 import {UserMessage} from '@/components/run/messages'
+import {RunReferencesPanel} from '@/components/run/run-references'
 import {RUN_INPUT_HINT, RunStatus} from '@/components/run/run-status'
 import {Timeline, type TimelineHandlers} from '@/components/run/timeline-item'
-import {downloadFileBatch, type ManagedPreviewSource} from '@/lib/api/preview'
+import {downloadFileBatch, type ManagedPreviewSource, type RootDirSource, type RootSource} from '@/lib/api/preview'
 import {managedPreviewsApi, type ManagedPreview} from '@/lib/api/managed-previews'
 import {FilePreviewDialog} from '@/components/preview/file-preview-dialog'
 import {filterDeliveriesExcludingPreviews, ManagedPreviewList} from '@/components/preview/managed-preview-list'
@@ -24,12 +27,15 @@ import {isHtmlFilename, managedPreviewMenuEntries, standaloneHtmlMenuEntries} fr
 import {downloadSessionFile, Workbench} from '@/components/workbench/workbench'
 import {describeWorkspace} from '@/lib/workspace-state'
 import {FolderPanel, type FolderPanelRef, type FolderPanelTab} from '@/components/workspace/folder-panel'
-import type {WorkspaceChangeTarget} from '@/components/workspace/run-changes-bar'
+import {RecentChanges} from '@/components/workspace/recent-changes'
+import {ShellChangesPanel, type WorkspaceChangeTarget} from '@/components/workspace/run-changes-bar'
+import {UndoRunPanel} from '@/components/workspace/undo-dialog'
 import {TaskInspector, TaskInspectorTabs, TaskLayout, type TaskInspectorState} from '@/components/task-layout'
 import {TopbarActions, TopbarTitle} from '@/components/sidebar-chrome'
 import {FilePreview} from '@/components/preview/file-preview'
 import {FileRow, fileMenuEntries} from '@/components/preview/file-row'
 import {RunMemoryNotice} from '@/components/run/run-memory-notice'
+import {useWorkspaceLive} from '@/providers/workspace-live-provider'
 import {useLocation, useNavigate} from 'react-router'
 import {workspaceBackgroundHref, workspaceSessionHref} from '@/lib/workspace-route'
 import {cn} from '@/lib/utils'
@@ -53,7 +59,7 @@ import type {StartOptions} from '@/hooks/use-start-task'
 import {normalizeEvents} from '@/lib/session-events'
 import {planBarMode} from '@/lib/session-projection'
 import {ApiError} from '@/lib/api/fetch'
-import type {FileInfo, SSEEventOf} from '@/lib/api/types'
+import type {FileInfo, ModifiedRun, SSEEventOf} from '@/lib/api/types'
 import type {FileView, TimelineItem, ToolCallView} from '@/lib/session-view'
 
 export interface SessionDetailViewProps {
@@ -69,6 +75,35 @@ export interface SessionDetailViewProps {
 }
 
 type ApprovalSubmitting = {callId: string; decision: 'approve' | 'reject'}
+
+type InspectorReturnDest =
+  | {kind: 'tab'; tab: FolderPanelTab}
+  | {kind: 'references'; payload: {runId: string; replyText: string}}
+  | {kind: 'history'}
+  | null
+
+function WorkspaceChangeInspector({
+  workspaceId,
+  target,
+  onBack,
+}: {
+  workspaceId: string
+  target: WorkspaceChangeTarget
+  onBack: () => void
+}) {
+  const live = useWorkspaceLive()
+  return target.kind === 'undo' ? (
+    <UndoRunPanel
+      workspaceId={workspaceId}
+      runId={target.runId}
+      kind={target.runKind}
+      onBack={onBack}
+      onChanged={live.requestRefresh}
+    />
+  ) : (
+    <ShellChangesPanel workspaceId={workspaceId} runId={target.runId} onBack={onBack}/>
+  )
+}
 
 /** 把文字追加到输入框末尾（已有内容之后空一行），并把焦点放回输入框。 */
 function appendComposerText(input: ChatInputRef | null, text: string) {
@@ -187,12 +222,19 @@ export function SessionDetailView({
   const [runLogRequest, setRunLogRequest] = useState<{runId: string} | null>(null)
   const [inspection, setInspection] = useState<{callId: string | null; request: number} | null>(null)
   const {open: workbenchOpen, setOpen: setWorkbenchOpen, floating: inspectorFloating} = inspector
-  const [panelView, setPanelView] = useState<FolderPanelTab | 'workbench'>(workspace ? 'folder' : 'workbench')
-  const returnTabRef = useRef<FolderPanelTab | 'workbench' | null>(null)
+  const [panelView, setPanelView] = useState<'folder' | 'delivered' | 'workbench'>(workspace ? 'folder' : 'workbench')
+  const [returnDest, setReturnDest] = useState<InspectorReturnDest>(null)
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null)
   const [inspectorSource, setInspectorSource] = useState<KnowledgeReference | null>(null)
+  const [inspectorSourceSiblings, setInspectorSourceSiblings] = useState<KnowledgeReference[]>([])
+  const [inspectorNavDir, setInspectorNavDir] = useState<'forward' | 'back'>('forward')
   const [inspectorFile, setInspectorFile] = useState<FileView | null>(null)
   const [inspectorPreview, setInspectorPreview] = useState<ManagedPreviewSource | null>(null)
+  const [inspectorRootFile, setInspectorRootFile] = useState<RootSource | RootDirSource | null>(null)
+  const [inspectorReferences, setInspectorReferences] = useState<{runId: string; replyText: string} | null>(null)
+  const [inspectorChange, setInspectorChange] = useState<WorkspaceChangeTarget | null>(null)
+  const [inspectorHistory, setInspectorHistory] = useState(false)
+  const [historyRuns, setHistoryRuns] = useState<ModifiedRun[]>([])
   const [managedPreviews, setManagedPreviews] = useState<ManagedPreview[]>([])
   const [managedPreviewsLoadedFor, setManagedPreviewsLoadedFor] = useState<string | null>(null)
   const [restoringPreviewId, setRestoringPreviewId] = useState<string | null>(null)
@@ -601,38 +643,74 @@ export function SessionDetailView({
     return () => window.clearTimeout(timer)
   }, [hash, mode, view?.events])
 
-  const closeInspectorDetail = useCallback(() => {
+  const clearAllInspectorViews = useCallback(() => {
     setInspectorSource(null)
+    setInspectorSourceSiblings([])
     setInspectorFile(null)
     setInspectorPreview(null)
+    setInspectorRootFile(null)
+    setInspectorReferences(null)
+    setInspectorChange(null)
+    setInspectorHistory(false)
     setInspection(null)
-    const ret = returnTabRef.current
-    returnTabRef.current = null
-    if (ret) setPanelView(ret)
   }, [])
 
-  const openWorkspaceChange = useCallback((target: WorkspaceChangeTarget) => {
-    returnTabRef.current = null
-    setInspectorSource(null)
-    setInspectorFile(null)
-    setInspectorPreview(null)
-    setInspection(null)
-    folderPanel.current?.closePreview()
-    folderPanel.current?.openChange(target)
-    setPanelView('recent')
-    setWorkbenchOpen(true)
-  }, [setWorkbenchOpen])
+  const closeInspectorDetail = useCallback(() => {
+    setInspectorNavDir('back')
+    clearAllInspectorViews()
+    if (!returnDest) return
+    setReturnDest(null)
+    if (returnDest.kind === 'tab') {
+      if (returnDest.tab === 'folder' || returnDest.tab === 'delivered') {
+        setPanelView(returnDest.tab)
+      }
+    } else if (returnDest.kind === 'references') {
+      setInspectorReferences(returnDest.payload)
+    } else if (returnDest.kind === 'history') {
+      setInspectorHistory(true)
+    }
+  }, [clearAllInspectorViews, returnDest])
 
-  const previewFile = useCallback((file: FileView, returnTo: FolderPanelTab | 'workbench' | null = null) => {
-    returnTabRef.current = returnTo
-    setInspectorSource(null)
-    setInspectorPreview(null)
-    setInspection(null)
+  const openWorkspaceChange = useCallback((target: WorkspaceChangeTarget, nextReturn: InspectorReturnDest = null) => {
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setReturnDest(nextReturn)
+    folderPanel.current?.closePreview()
+    setInspectorChange(target)
+    setPanelView('workbench')
+    setWorkbenchOpen(true)
+  }, [clearAllInspectorViews, setWorkbenchOpen])
+
+  const openRootSource = useCallback((source: RootSource | RootDirSource, nextReturn: InspectorReturnDest = null) => {
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setReturnDest(nextReturn)
+    folderPanel.current?.closePreview()
+    setInspectorRootFile(source)
+    setPanelView('workbench')
+    setWorkbenchOpen(true)
+  }, [clearAllInspectorViews, setWorkbenchOpen])
+
+  const openHistoryList = useCallback((runs: ModifiedRun[]) => {
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setHistoryRuns(runs)
+    setReturnDest({kind: 'tab', tab: 'folder'})
+    folderPanel.current?.closePreview()
+    setInspectorHistory(true)
+    setPanelView('workbench')
+    setWorkbenchOpen(true)
+  }, [clearAllInspectorViews, setWorkbenchOpen])
+
+  const previewFile = useCallback((file: FileView, nextReturn: InspectorReturnDest = null) => {
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setReturnDest(nextReturn)
     folderPanel.current?.closePreview()
     setPanelView('workbench')
     setWorkbenchOpen(true)
     setInspectorFile(file)
-  }, [setWorkbenchOpen])
+  }, [clearAllInspectorViews, setWorkbenchOpen])
 
   const previewEventsCount = useMemo(
     () => events.filter(event => event.type === 'preview').length,
@@ -703,10 +781,8 @@ export function SessionDetailView({
       const restored = await managedPreviewsApi.restore(previewId, sessionId)
       upsertManagedPreview(restored)
       toast.success(`已还原预览「${restored.name}」`)
-      returnTabRef.current = null
-      setInspectorSource(null)
-      setInspectorFile(null)
-      setInspection(null)
+      clearAllInspectorViews()
+      setReturnDest(null)
       folderPanel.current?.closePreview()
       setPanelView('workbench')
       setWorkbenchOpen(true)
@@ -721,7 +797,7 @@ export function SessionDetailView({
     } finally {
       setRestoringPreviewId(current => (current === previewId ? null : current))
     }
-  }, [restoringPreviewId, sessionId, setWorkbenchOpen, upsertManagedPreview])
+  }, [clearAllInspectorViews, restoringPreviewId, sessionId, setWorkbenchOpen, upsertManagedPreview])
 
   const refreshAll = useCallback(async () => {
     await Promise.all([
@@ -789,17 +865,32 @@ export function SessionDetailView({
 
   const openInspectorPreview = useCallback((
     source: ManagedPreviewSource,
-    returnTo: FolderPanelTab | 'workbench' | null = null,
+    nextReturn: InspectorReturnDest = null,
   ) => {
-    returnTabRef.current = returnTo
-    setInspectorSource(null)
-    setInspectorFile(null)
-    setInspection(null)
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setReturnDest(nextReturn)
     folderPanel.current?.closePreview()
     setPanelView('workbench')
     setWorkbenchOpen(true)
     setInspectorPreview(source)
-  }, [setWorkbenchOpen])
+  }, [clearAllInspectorViews, setWorkbenchOpen])
+
+  const openInspectorReferences = useCallback((payload: {runId: string; replyText: string}) => {
+    if (workbenchOpen && panelView === 'workbench' && inspectorReferences?.runId === payload.runId) {
+      setInspectorNavDir('back')
+      clearAllInspectorViews()
+      setReturnDest(null)
+      return
+    }
+    setInspectorNavDir('forward')
+    clearAllInspectorViews()
+    setReturnDest(null)
+    folderPanel.current?.closePreview()
+    setInspectorReferences(payload)
+    setPanelView('workbench')
+    setWorkbenchOpen(true)
+  }, [clearAllInspectorViews, inspectorReferences?.runId, panelView, setWorkbenchOpen, workbenchOpen])
 
   const handlers = useMemo<TimelineHandlers>(() => ({
     sessionId: view?.id,
@@ -807,14 +898,13 @@ export function SessionDetailView({
     quoteText: text => appendComposerText(composer.current, text),
     fillDraft: text => appendComposerText(composer.current, text),
     selectedCallId: focus?.callId ?? null,
-    // 工作区与独立对话统一把步骤、文件、预览、引用收口到「查看」页
+    // 工作区与独立对话统一把步骤、文件、预览、引用、修改收口到「查看」页
     onOpenCall: (callId) => {
-      returnTabRef.current = null
+      setInspectorNavDir('forward')
+      clearAllInspectorViews()
+      setReturnDest(null)
       setInspection(current => ({callId, request: (current?.request ?? 0) + 1}))
       setPanelView('workbench')
-      setInspectorFile(null)
-      setInspectorSource(null)
-      setInspectorPreview(null)
       folderPanel.current?.closePreview()
       setWorkbenchOpen(true)
     },
@@ -1009,50 +1099,31 @@ export function SessionDetailView({
     onReject: (callId) => void handleApproval(callId, 'reject'),
     approvalSubmitting,
     showRunReferences: workspace != null,
-    onToggleReferences: (trigger, open, settled) => {
-      const el = scrollRef.current
-      if (!el || !el.contains(trigger)) return
-      if (settled && !el.hasAttribute('data-reference-reading')) return
-      // 展开改变内容高度，程序滚动和浏览器锚定都不能把它当作用户回到底部。
-      el.setAttribute('data-reference-reading', '')
-      stickRef.current = false
-      const toolbar = trigger.closest('[data-run-reference-toolbar]')
-      if (!toolbar) return
-      requestAnimationFrame(() => {
-        if (!trigger.isConnected || trigger.getAttribute('aria-expanded') !== String(open)
-          || !el.hasAttribute('data-reference-reading')) return
-        const viewport = el.getBoundingClientRect()
-        const anchor = toolbar.getBoundingClientRect()
-        // 本次参考面板只在底部空间不足时露出开头，运行详情保持当前视口。
-        const offset = open ? Math.max(0, anchor.bottom + 74 - viewport.bottom) : Math.min(0, anchor.top - viewport.top - 8)
-        if (offset) el.scrollTop += offset
-      })
-    },
+    onInspectReferences: openInspectorReferences,
+    inspectedReferencesRunId: workbenchOpen && panelView === 'workbench' ? (inspectorReferences?.runId ?? null) : null,
     workspaceId: workspace?.id,
     workspaceRootPath: workspace?.folder?.path,
     workspaceRootId: workspace?.folder?.root_id,
     allowedLoopbackUrls,
     onOpenWorkspaceFile: workspace?.folder ? relativePath => {
-      returnTabRef.current = null
-      setInspectorSource(null)
-      setInspectorFile(null)
-      setInspectorPreview(null)
-      setInspection(null)
-      folderPanel.current?.closeChange()
-      setPanelView('folder')
-      setWorkbenchOpen(true)
-      folderPanel.current?.openFile(relativePath)
+      openRootSource({
+        kind: 'root',
+        rootId: workspace.folder!.root_id,
+        path: relativePath,
+        filename: relativePath.split('/').at(-1) || relativePath,
+        size: null,
+      })
     } : undefined,
     sourceRefresh,
     highlightedRunId,
-    onOpenSource: workspace ? reference => {
+    onOpenSource: workspace ? (reference, siblings?: KnowledgeReference[]) => {
       const openInspectorSource = () => {
-        returnTabRef.current = null
+        const currentRefs = inspectorReferences
+        setInspectorNavDir('forward')
+        clearAllInspectorViews()
+        setReturnDest(currentRefs ? {kind: 'references', payload: currentRefs} : null)
         folderPanel.current?.closePreview()
-        folderPanel.current?.closeChange()
-        setInspectorFile(null)
-        setInspectorPreview(null)
-        setInspection(null)
+        setInspectorSourceSiblings(siblings ?? [])
         setInspectorSource(reference)
         setSourceHighlight(value => value + 1)
         setPanelView('workbench')
@@ -1086,9 +1157,9 @@ export function SessionDetailView({
             readOnly={workspace.status === 'archived' || workspace.status === 'deleting'}/>
         : null
     },
-    renderRunActions: runId => !view?.activeRun && runId === run?.id ? renderRunActions?.(runId, openWorkspaceChange) : null,
-    renderRunTopSummary: runId => !view?.activeRun && runId === run?.id ? renderRunTopSummary?.(runId, openWorkspaceChange) : null,
-  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, highlightedRunId, navigate, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewFile, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, renderRunTopSummary, openWorkspaceChange, visibility.developerView, managedPreviewMap, managedPreviewsLoadedFor, restoringPreviewId, restoreManagedPreview, previewActionBusyId, runManagedPreviewAction, buildPreviewSource, openInspectorPreview, allowedLoopbackUrls])
+    renderRunActions: runId => !view?.activeRun && runId === run?.id ? renderRunActions?.(runId, target => openWorkspaceChange(target)) : null,
+    renderRunTopSummary: runId => !view?.activeRun && runId === run?.id ? renderRunTopSummary?.(runId, target => openWorkspaceChange(target)) : null,
+  }), [view?.id, view?.runs, view?.timeline, view?.events, view?.plan?.sourceRunId, focus?.callId, view?.activeRun, view?.streamingItemId, submitting, retrying, continuingRunId, hiddenRunIds, hiddenUserIds, sessionId, workspace, readOnlyReason, sourceRefresh, highlightedRunId, navigate, downloadOne, downloadAll, deliver, resumeInput, findUnconsumedInput, previewFile, acceptedPlans, view?.planHistory, handleApproval, approvalSubmitting, finishedSequences, latestCompletedId, setWorkbenchOpen, run?.id, renderRunActions, renderRunTopSummary, openWorkspaceChange, clearAllInspectorViews, openRootSource, openInspectorReferences, workbenchOpen, panelView, inspectorReferences, visibility.developerView, managedPreviewMap, managedPreviewsLoadedFor, restoringPreviewId, restoreManagedPreview, previewActionBusyId, runManagedPreviewAction, buildPreviewSource, openInspectorPreview, allowedLoopbackUrls])
 
   const toggleParticipate = useCallback(async (participate: boolean) => {
     if (!workspace || participationRequest.current) return
@@ -1190,15 +1261,20 @@ export function SessionDetailView({
   const regularDeliveries = filterDeliveriesExcludingPreviews(deliveries, managedPreviews)
   const hasHtmlDeliveries = Boolean(deliveries?.some(file => isHtmlFilename(file.filename)))
   const hasSoloPreviews = managedPreviews.length > 0 || hasHtmlDeliveries
-  const hasWorkbenchDetail = Boolean((inspectorSource && workspace) || inspectorPreview || inspectorFile)
+  const hasWorkbenchDetail = Boolean(
+    (inspectorSource && workspace)
+    || inspectorPreview
+    || inspectorFile
+    || inspectorRootFile
+    || inspectorReferences
+    || (inspectorChange && workspace)
+    || (inspectorHistory && workspace),
+  )
   const panel = <div className="flex h-full min-h-0 flex-col">
     <TaskInspectorTabs value={panelView} workspace={workspace != null} onActions={setToolbarTarget}
       onChange={next => {
-        returnTabRef.current = null
-        setInspectorSource(null)
-        setInspectorFile(null)
-        setInspectorPreview(null)
-        setInspection(null)
+        setReturnDest(null)
+        clearAllInspectorViews()
         folderPanel.current?.closePreview()
         folderPanel.current?.closeChange()
         setPanelView(next)
@@ -1209,7 +1285,10 @@ export function SessionDetailView({
         toolbarTarget={panelView === 'workbench' ? null : toolbarTarget} readPaths={readPaths} visible={workbenchOpen && panelView !== 'workbench'}
         deliveries={deliveries}
         previews={managedPreviews}
-        onOpenManagedPreview={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, 'delivered')}
+        onOpenRootFile={source => openRootSource(source, {kind: 'tab', tab: panelView === 'delivered' ? 'delivered' : 'folder'})}
+        onOpenHistory={openHistoryList}
+        onRunsChange={setHistoryRuns}
+        onOpenManagedPreview={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, {kind: 'tab', tab: 'delivered'})}
         onOpenFullscreenManagedPreview={item => {
           setPreviewedFile(null)
           setFullscreenPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})
@@ -1218,7 +1297,7 @@ export function SessionDetailView({
         onPreviewDeleted={removeManagedPreview}
         onAskAgentFix={askAgentFix}
         deliveryStatus={{loading: false, refreshing, error: refreshError, retry: () => void refreshAll()}}
-        onOpenDelivery={file => previewFile(file, 'delivered')}
+        onOpenDelivery={file => previewFile(file, {kind: 'tab', tab: 'delivered'})}
         onOpenFullscreenDelivery={file => {
           setFullscreenPreview(null)
           setPreviewedFile(file)
@@ -1233,12 +1312,12 @@ export function SessionDetailView({
       <ManagedPreviewList
         previews={managedPreviews}
         htmlDeliveries={deliveries}
-        onOpen={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, 'delivered')}
+        onOpen={item => openInspectorPreview({kind: 'managed', previewId: item.id, sessionId, initial: item}, {kind: 'tab', tab: 'delivered'})}
         onOpenFullscreen={item => {
           setPreviewedFile(null)
           setFullscreenPreview({kind: 'managed', previewId: item.id, sessionId, initial: item})
         }}
-        onOpenDelivery={file => previewFile(file, 'delivered')}
+        onOpenDelivery={file => previewFile(file, {kind: 'tab', tab: 'delivered'})}
         onOpenDeliveryFullscreen={file => {
           setFullscreenPreview(null)
           setPreviewedFile(file)
@@ -1257,7 +1336,7 @@ export function SessionDetailView({
         </h2>
         {regularDeliveries.map(file => <FileRow key={file.id} file={file} versionLabel="交付版本"
           menu={fileMenuEntries(file, {
-            onPreview: f => previewFile(f, 'delivered'),
+            onPreview: f => previewFile(f, {kind: 'tab', tab: 'delivered'}),
             onFullscreenPreview: f => {
               setFullscreenPreview(null)
               setPreviewedFile(f)
@@ -1265,13 +1344,77 @@ export function SessionDetailView({
             onDownload: f => void downloadOne(f),
           })}
           actions={<IconAction label={`下载 ${file.filename}`} onClick={() => void downloadOne(file)}><Download className="size-4" aria-hidden/></IconAction>}
-          onOpen={() => previewFile(file, 'delivered')}/>)}
+          onOpen={() => previewFile(file, {kind: 'tab', tab: 'delivered'})}/>)}
       </> : !hasSoloPreviews ? <p className="py-8 text-center text-meta text-muted-foreground">这个对话还没有交付文件。</p> : null}
     </div>}
-    {panelView === 'workbench' && inspectorSource && workspace && workbenchOpen && (
+    {panelView === 'workbench' && inspectorReferences && (
       <div
-        key={`src:${referenceKey(inspectorSource)}`}
-        className="inspector-detail-enter min-h-0 flex-1 overflow-y-auto p-3"
+        key={`refs:${inspectorReferences.runId}`}
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1')}
+      >
+        <RunReferencesPanel
+          runId={inspectorReferences.runId}
+          replyText={inspectorReferences.replyText}
+          workspaceId={workspace?.id}
+          sourceRefresh={sourceRefresh}
+          onBack={closeInspectorDetail}
+          onOpenSource={(reference, siblings) => {
+            if (!workspace) return
+            const currentRefs = inspectorReferences
+            setInspectorNavDir('forward')
+            clearAllInspectorViews()
+            setReturnDest(currentRefs ? {kind: 'references', payload: currentRefs} : null)
+            folderPanel.current?.closePreview()
+            setInspectorSourceSiblings(siblings ?? [])
+            setInspectorSource(reference)
+            setSourceHighlight(value => value + 1)
+            setPanelView('workbench')
+            setWorkbenchOpen(true)
+          }}
+        />
+      </div>
+    )}
+    {panelView === 'workbench' && inspectorSource && workspace && workbenchOpen && (() => {
+      const sourceIndex = inspectorSourceSiblings.findIndex(item => referenceKey(item) === referenceKey(inspectorSource))
+      const sourcePager = sourceIndex >= 0 && inspectorSourceSiblings.length > 1 ? {
+        index: sourceIndex,
+        total: inspectorSourceSiblings.length,
+        onPrev: () => {
+          if (sourceIndex <= 0) return
+          setInspectorNavDir('back')
+          setInspectorSource(inspectorSourceSiblings[sourceIndex - 1])
+          setSourceHighlight(value => value + 1)
+        },
+        onNext: () => {
+          if (sourceIndex >= inspectorSourceSiblings.length - 1) return
+          setInspectorNavDir('forward')
+          setInspectorSource(inspectorSourceSiblings[sourceIndex + 1])
+          setSourceHighlight(value => value + 1)
+        },
+      } : undefined
+      return (
+        <div
+          key={`src:${referenceKey(inspectorSource)}`}
+          className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1 overflow-y-auto px-3.5 pt-2 pb-4')}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.preventDefault()
+              closeInspectorDetail()
+            }
+          }}
+        >
+          <KnowledgeSource key={referenceKey(inspectorSource)} workspaceId={workspace.id} reference={inspectorSource}
+            showOriginal refresh={sourceRefresh} highlightToken={sourceHighlight}
+            pager={sourcePager}
+            onOpenFile={source => openRootSource(source, returnDest)}
+            onBack={closeInspectorDetail}/>
+        </div>
+      )
+    })()}
+    {panelView === 'workbench' && inspectorRootFile && (
+      <div
+        key={`root:${inspectorRootFile.kind}:${inspectorRootFile.path}`}
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1')}
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault()
@@ -1279,14 +1422,24 @@ export function SessionDetailView({
           }
         }}
       >
-        <KnowledgeSource key={referenceKey(inspectorSource)} workspaceId={workspace.id} reference={inspectorSource}
-          showOriginal refresh={sourceRefresh} highlightToken={sourceHighlight} onBack={closeInspectorDetail}/>
+        <FilePreview
+          source={inspectorRootFile}
+          onBack={closeInspectorDetail}
+          backLabel="返回"
+          onReveal={isDesktop() ? () => {
+            void revealInFileManager(inspectorRootFile.rootId, inspectorRootFile.path)
+              .catch(err => toast.error(err instanceof Error ? err.message : '无法显示位置'))
+          } : undefined}
+          onPreviewChange={upsertManagedPreview}
+          onPreviewDeleted={removeManagedPreview}
+          onAskAgentFix={askAgentFix}
+        />
       </div>
     )}
     {panelView === 'workbench' && inspectorPreview && (
       <div
         key={`preview:${inspectorPreview.previewId}:${inspectorPreview.initialShowLogs ? 'logs' : 'view'}`}
-        className="inspector-detail-enter min-h-0 flex-1"
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1')}
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault()
@@ -1306,7 +1459,7 @@ export function SessionDetailView({
     {panelView === 'workbench' && inspectorFile && !inspectorPreview && (
       <div
         key={`file:${inspectorFile.id}`}
-        className="inspector-detail-enter min-h-0 flex-1"
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1')}
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault()
@@ -1317,6 +1470,42 @@ export function SessionDetailView({
         <FilePreview source={{kind: 'attachment', id: inspectorFile.id, filename: inspectorFile.filename, size: inspectorFile.size}}
           allowDownload={inspectorFile.source !== 'upload'}
           onBack={closeInspectorDetail}/>
+      </div>
+    )}
+    {panelView === 'workbench' && inspectorHistory && workspace && (
+      <div
+        key="change-history"
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'flex min-h-0 flex-1 flex-col')}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            closeInspectorDetail()
+          }
+        }}
+      >
+        <header className="flex min-h-9 shrink-0 items-center gap-1.5 px-3 pt-1">
+          <PreviewAction label="返回" icon={ChevronLeft} onClick={closeInspectorDetail} className="-ml-1 shrink-0"/>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">修改记录</h2>
+        </header>
+        <ScrollArea className="min-h-0 flex-1 px-2 pb-3">
+          {historyRuns.length > 0 ? (
+            <RecentChanges
+              workspaceId={workspace.id}
+              runs={historyRuns}
+              onSelectRun={selectedRun => openWorkspaceChange({kind: 'undo', runId: selectedRun.run_id, runKind: selectedRun.kind}, {kind: 'history'})}
+            />
+          ) : (
+            <p className="px-2 py-8 text-center text-meta text-muted-foreground">暂无可查看的修改记录。</p>
+          )}
+        </ScrollArea>
+      </div>
+    )}
+    {panelView === 'workbench' && inspectorChange && workspace && (
+      <div
+        key={`change:${inspectorChange.kind}:${inspectorChange.runId}`}
+        className={cn(inspectorNavDir === 'back' ? 'inspector-detail-back' : 'inspector-detail-enter', 'min-h-0 flex-1')}
+      >
+        <WorkspaceChangeInspector workspaceId={workspace.id} target={inspectorChange} onBack={closeInspectorDetail}/>
       </div>
     )}
     <div className={cn('min-h-0 flex-1', (panelView !== 'workbench' || hasWorkbenchDetail) && 'hidden')}>
@@ -1391,11 +1580,8 @@ export function SessionDetailView({
         attach={!view || readOnlyReason || mode !== 'conversation' || waitingApproval || submitting ? undefined : files => composer.current?.addFiles(files)}
         addToFolder={!workspaceState?.writable || mode !== 'conversation' ? undefined : (files, directory) => {
           folderPanel.current?.addFiles(files, directory)
-          returnTabRef.current = null
-          setInspectorFile(null)
-          setInspectorSource(null)
-          setInspectorPreview(null)
-          setInspection(null)
+          setReturnDest(null)
+          clearAllInspectorViews()
           folderPanel.current?.closeChange()
           setPanelView('folder')
           setWorkbenchOpen(true)

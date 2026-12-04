@@ -1,10 +1,10 @@
 export const WORKBENCH_WIDTH_KEY = 'rayagent.workbenchWidth'
-export const WORKBENCH_DEFAULT_PX = 320
-const WORKBENCH_WIDE_PX = 400
+export const WORKBENCH_DEFAULT_PX = 420
+const WORKBENCH_WIDE_PX = 520
 
 export function workbenchBounds(viewportWidth: number) {
-  const min = 260
-  const max = Math.max(min, Math.min(560, viewportWidth - 56))
+  const min = 360
+  const max = Math.max(min, Math.min(680, viewportWidth - 56))
   return {min, max}
 }
 

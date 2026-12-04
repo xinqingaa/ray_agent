@@ -25,6 +25,7 @@ function load(file) {
   if(name === '@/components/run/file-icon') return {previewUnavailableReason:()=>null};
   if(name === './clock') return {useNow:()=>0};
   if(name === '@/components/preview/file-row') return {FileRow:props=>React.createElement('div',{},props.file.filename,props.actions,props.children)};
+  if(name === '@/components/markdown-content') return {MarkdownContent:props=>React.createElement('div',{},props.content)};
   if(name.startsWith('@/components/ui/')) return ui;
   if(name.startsWith('@tauri-apps/')) return require(name);
   if(['@/components/workbench/managed-project-pane','@/components/preview/file-preview','@/components/preview/image-preview','@/components/preview/file-row','@/components/preview/action'].includes(name)) return ui;

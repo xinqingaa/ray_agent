@@ -151,9 +151,21 @@ console.log('PASS: 工具后的思考状态、状态切换与终态；实际 Mar
 
 // 实际展开组件配合延迟请求，防止首个响应被自己的 loading 更新取消。
 const {act, create} = req('react-test-renderer');
-const {RunReferences} = load('src/components/run/run-references.tsx');
+const {RunReferences, RunReferencesPanel, summarizeOmissions} = load('src/components/run/run-references.tsx');
 const {memoryApi} = load('src/lib/api/memory.ts');
 require('./dom-env.cjs').setupDom();
+assert.deepEqual(
+  summarizeOmissions([
+    {kind: 'retrieval', reason: 'over_hit_limit'},
+    {kind: 'retrieval', reason: 'over_hit_limit'},
+    {kind: 'retrieval', reason: 'over_char_budget'},
+  ]),
+  [
+    {reason: 'over_hit_limit', label: '超出单轮命中上限', count: 2},
+    {reason: 'over_char_budget', label: '超出上下文字符预算', count: 1},
+  ],
+  '相同未采用原因自动去重合并并转为中文说明',
+);
 async function assertReferenceLoading() {
   const requests = [];
   memoryApi.contextManifest = id => new Promise((resolve, reject) => requests.push({id, resolve, reject}));
@@ -232,6 +244,55 @@ async function assertReferenceLoading() {
   await act(async () => { toggleContext(); });
   assert.match(contents(), /重试恢复/);
   await act(async () => { tree.unmount(); });
+
+  // 右侧工作台形态：点击触发器只通知外部打开参考面板，不在聊天流原地撑开嵌套盒子
+  const inspected = [];
+  let inspectBtnTree;
+  await act(async () => {
+    inspectBtnTree = create(React.createElement(RunReferences, {
+      runId: 'four',
+      replyText,
+      onInspect: payload => inspected.push(payload),
+    }));
+  });
+  await act(async () => {
+    inspectBtnTree.root.findByProps({'aria-label': '本次参考'}).props.onClick({defaultPrevented: false});
+  });
+  assert.deepEqual(inspected, [{runId: 'four', replyText}]);
+  assert.equal(inspectBtnTree.root.findAllByProps({className: 'run-reference-reveal'}).length, 0);
+  await act(async () => { inspectBtnTree.unmount(); });
+
+  let panelBackHits = 0;
+  let refPanel;
+  await act(async () => {
+    refPanel = create(React.createElement(RunReferencesPanel, {
+      runId: 'panel-run',
+      replyText,
+      onBack: () => { panelBackHits += 1; },
+      onOpenSource: () => {},
+    }));
+  });
+  await act(async () => {
+    requests.at(-1).resolve({
+      instruction_body: '方式内容',
+      instruction_version: 2,
+      resident_memories: resident,
+      citation_sources: [explicit],
+      explicit_hits: [],
+      retrieval_hits: [historical],
+      omissions: Array.from({length: 8}, () => ({kind: 'retrieval', reason: 'over_hit_limit'})),
+    });
+  });
+  const panelJson = JSON.stringify(refPanel.toJSON());
+  assert.match(panelJson, /参考来源/);
+  assert.match(panelJson, /相关参考/);
+  assert.doesNotMatch(panelJson, /over_hit_limit|方式内容|常驻条目/);
+  await act(async () => {
+    refPanel.root.findByProps({label: '返回'}).props.onClick();
+  });
+  assert.equal(panelBackHits, 1);
+  await act(async () => { refPanel.unmount(); });
+
   console.log('PASS: 本次参考的角标顺序、直接摘录、文件名预览、来源去重、详情开合、迟到响应与重试');
 }
 async function assertWorkspaceLinks() {

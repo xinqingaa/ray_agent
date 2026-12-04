@@ -19,19 +19,19 @@ assert.match(css, new RegExp(`@media \\(max-width: ${width - 1}px\\) \\{\\s+\\.t
 assert.doesNotMatch(css, /@media \(max-width: 1280px\) \{\s+\.task-layout/);
 
 // —— 纯函数：范围与读取
-assert.equal(WORKBENCH_DEFAULT_PX, 320);
+assert.equal(WORKBENCH_DEFAULT_PX, 420);
 assert.equal(WORKBENCH_WIDTH_KEY, 'rayagent.workbenchWidth');
-assert.equal(clampWorkbenchWidth(100, 1400), 260);
-assert.equal(clampWorkbenchWidth(9000, 1000), 560);
+assert.equal(clampWorkbenchWidth(100, 1400), 360);
+assert.equal(clampWorkbenchWidth(9000, 1000), 680);
 assert.equal(clampWorkbenchWidth(500, 1400), 500);
-assert.equal(readWorkbenchWidth(null, 1400), 320);
-assert.equal(readWorkbenchWidth('', 1400), 320);
+assert.equal(readWorkbenchWidth(null, 1400), 420);
+assert.equal(readWorkbenchWidth('', 1400), 420);
 assert.equal(readWorkbenchWidth('500', 1400), 500);
-assert.equal(readWorkbenchWidth('100', 1400), 260);
-assert.equal(readWorkbenchWidth('nope', 1400), 320);
-assert.deepEqual(workbenchBounds(1400), {min: 260, max: 560});
-assert.deepEqual(workbenchBounds(500), {min: 260, max: 444});
-assert.deepEqual(workbenchBounds(316), {min: 260, max: 260});
+assert.equal(readWorkbenchWidth('100', 1400), 360);
+assert.equal(readWorkbenchWidth('nope', 1400), 420);
+assert.deepEqual(workbenchBounds(1400), {min: 360, max: 680});
+assert.deepEqual(workbenchBounds(500), {min: 360, max: 444});
+assert.deepEqual(workbenchBounds(316), {min: 360, max: 360});
 
 // —— 实际控件：外观分区与分隔条共用的 hook
 const {window, document, act, flush, createRoot} = setupDom();
@@ -89,54 +89,54 @@ async function main() {
   });
   await flush(2);
 
-  assert.equal(selector().textContent, '320 px');
+  assert.equal(selector().textContent, '420 px');
   assert.equal(input(), null);
   openOptions();
-  assert.deepEqual(options().slice(0,-1).map(node => node.textContent), ['紧凑 · 260 px','标准 · 320 px','较宽 · 400 px','最宽 · 560 px']);
+  assert.deepEqual(options().slice(0,-1).map(node => node.textContent), ['紧凑 · 360 px','标准 · 420 px','较宽 · 520 px','最宽 · 680 px']);
   act(() => options()[2].click());
-  assert.equal(stored(), '400');
-  assert.equal(probe().textContent, '400');
+  assert.equal(stored(), '520');
+  assert.equal(probe().textContent, '520');
 
   await openCustom();
-  assert.equal(input().value, '400');
+  assert.equal(input().value, '520');
   for (const invalid of ['9999','100','300.5','']) {
     setCustom(invalid);
     submit();
-    assert.equal(stored(), '400', '非法值不保存也不被自动夹回');
-    assert.equal(probe().textContent, '400');
-    assert.match(hint(), /260–560 px/);
+    assert.equal(stored(), '520', '非法值不保存也不被自动夹回');
+    assert.equal(probe().textContent, '520');
+    assert.match(hint(), /360–680 px/);
   }
-  setCustom('333');
+  setCustom('450');
   submit();
   assert.equal(input(), null);
-  assert.equal(stored(), '333');
-  assert.equal(selector().textContent, '333 px');
-  assert.equal(probe().textContent, '333');
+  assert.equal(stored(), '450');
+  assert.equal(selector().textContent, '450 px');
+  assert.equal(probe().textContent, '450');
 
-  act(() => writeWorkbenchWidth(560));
+  act(() => writeWorkbenchWidth(680));
   window.innerWidth = 500;
   act(() => window.dispatchEvent(new window.Event('resize')));
   await flush(1);
   assert.equal(probe().getAttribute('data-max'), '444');
   assert.equal(selector().textContent, '444 px');
-  assert.equal(stored(), '560', '缩窄窗口保留已保存的宽度');
+  assert.equal(stored(), '680', '缩窄窗口保留已保存的宽度');
   openOptions();
   assert.equal(options().at(-2).textContent, '最宽 · 444 px');
   act(() => options().at(-1).click());
   await flush(2);
   setCustom('500');
   submit();
-  assert.equal(stored(), '560');
-  assert.match(hint(), /260–444 px/);
+  assert.equal(stored(), '680');
+  assert.match(hint(), /360–444 px/);
 
   window.innerWidth = 1400;
   act(() => window.dispatchEvent(new window.Event('resize')));
   await flush(1);
-  assert.equal(probe().textContent, '560');
+  assert.equal(probe().textContent, '680');
   act(() => document.querySelector('[aria-label="恢复默认工作台宽度"]').click());
-  assert.equal(stored(), '320');
-  assert.equal(probe().textContent, '320');
-  assert.equal(selector().textContent, '320 px');
+  assert.equal(stored(), '420');
+  assert.equal(probe().textContent, '420');
+  assert.equal(selector().textContent, '420 px');
   assert.equal(input(), null);
 
   act(() => root.unmount());

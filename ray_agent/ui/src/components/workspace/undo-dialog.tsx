@@ -60,20 +60,29 @@ function ChangePreviewBlock({workspaceId, runId, path}: {workspaceId: string; ru
   if (state.phase === 'loading') return <Skeleton className="mt-2 h-16 w-full"/>
   if (state.phase === 'error') return <p role="alert" className="mt-2 text-xs text-state-failed">{state.message}</p>
   const {preview} = state
-  return <div className="mt-2 space-y-1.5">
+  const diffLines = preview.kind === 'diff'
+    ? preview.diff.split('\n').filter(line => !line.startsWith('--- ') && !line.startsWith('+++ '))
+    : []
+  return <div className="space-y-1.5">
     {preview.kind === 'directory' && <p className="text-xs text-muted-foreground">{preview.removes_file ? '撤销会移除这个空文件夹（运行新建的文件夹）。' : '撤销会重新建立这个文件夹（运行删除的空文件夹）。'}</p>}
     {preview.removes_file && preview.kind !== 'directory' && <p className="text-xs text-muted-foreground">撤销会移除这个文件（运行新建的文件）。</p>}
     {preview.kind === 'unchanged' && <p className="text-xs text-muted-foreground">撤销不会改变这个文件的内容。</p>}
     {preview.kind === 'binary' && <p className="text-xs text-muted-foreground">二进制文件，不显示内容。当前 {sizeText(preview.current_size)}，撤销后 {sizeText(preview.restore_size)}。</p>}
     {preview.kind === 'too_large' && <p className="text-xs text-muted-foreground">文件过大，不显示内容差异。当前 {sizeText(preview.current_size)}，撤销后 {sizeText(preview.restore_size)}。</p>}
     {preview.kind === 'diff' && <>
-      <pre tabIndex={0} aria-label="撤销后的内容差异" className="max-h-60 overflow-auto rounded-lg border border-border/65 bg-muted/50 py-2 font-mono text-xs leading-5">
-        {preview.diff.split('\n').map((line, index) => <span key={index} className={cn(
-          'block min-w-max px-2 whitespace-pre',
-          line.startsWith('+') && !line.startsWith('+++') && 'bg-state-success-soft text-state-success',
-          line.startsWith('-') && !line.startsWith('---') && 'bg-state-failed-soft text-state-failed',
-          line.startsWith('@@') && 'text-muted-foreground',
-        )}>{line || ' '}</span>)}
+      <pre tabIndex={0} aria-label="撤销后的内容差异" className="max-h-60 overflow-auto rounded-lg border border-border/70 bg-background font-mono text-[11.5px] leading-[1.6]">
+        {diffLines.map((line, index) => {
+          const isHunk = line.startsWith('@@')
+          const isAdd = line.startsWith('+')
+          const isDel = line.startsWith('-')
+          return <span key={index} className={cn(
+            'block min-w-max px-2.5 whitespace-pre',
+            isHunk && 'border-y border-border/50 bg-muted/55 py-0.5 text-[11px] text-faint first:border-t-0',
+            isAdd && 'bg-state-success-soft/55 text-state-success',
+            isDel && 'bg-state-failed-soft/55 text-state-failed',
+            !isHunk && !isAdd && !isDel && 'text-foreground/85',
+          )}>{line || ' '}</span>
+        })}
       </pre>
       {preview.truncated && <p className="text-xs text-muted-foreground">差异过长，只显示了前面一部分。</p>}
     </>}
@@ -93,38 +102,36 @@ function EntryRow({workspaceId, runId, entry, selection, disabled, defaultShowin
   const checked = selection.selected.has(entry.relative_path)
   const conflict = entry.status === 'conflict'
   const restored = entry.status === 'restored'
-  return <li className={cn('rounded-[13px] px-2 py-1.5', conflict ? 'bg-state-waiting-soft' : 'hover:bg-muted/55', restored && 'opacity-65')}>
-    <div className="flex min-h-11 items-center gap-2.5">
-      <input type="checkbox" className="size-4 shrink-0 accent-signal" checked={checked} disabled={disabled || restored || conflict}
-        aria-label={`撤销 ${entry.relative_path}`} onChange={event => onSelect(entry, event.target.checked)}/>
+  const checkboxDisabled = disabled || restored || (conflict && !entry.can_force)
+  return <li className={cn('overflow-hidden rounded-xl border border-border/75 bg-card transition-colors', restored && 'opacity-65')}>
+    <div className="flex min-h-10 items-center gap-2 px-2.5 py-2 hover:bg-muted/35">
+      <input type="checkbox" className="size-4 shrink-0 accent-signal" checked={checked} disabled={checkboxDisabled}
+        aria-label={conflict && entry.can_force ? `仍要覆盖并撤销 ${entry.relative_path}` : `撤销 ${entry.relative_path}`}
+        onChange={event => onSelect(entry, event.target.checked)}/>
       {entry.kind === 'directory'
         ? <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden/>
         : <FileTypeBadge extension={fileExtension(entry.relative_path)} compact/>}
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="min-w-0 font-mono text-xs leading-5 wrap-anywhere" dir="auto">{entry.relative_path}</span>
-          {entry.kind === 'directory' && <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">文件夹</span>}
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{OPERATION[entry.operation]}</span>
-        </div>
-        <p className={cn('text-xs leading-5', conflict ? 'text-state-waiting' : 'text-muted-foreground')}>
-          {conflict ? conflictText(entry)
-            : restored ? '已经是运行前的状态' : actionText(entry)}
-          {entry.writes > 1 && <span className="ml-2 text-faint">写入 {entry.writes} 次</span>}
-        </p>
-      </div>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={entry.relative_path} dir="auto">
+        {entry.relative_path}
+      </span>
+      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{OPERATION[entry.operation]}</span>
+      {conflict && <span className="shrink-0 rounded-md bg-state-waiting-soft px-1.5 py-0.5 text-[11px] text-state-waiting">有冲突</span>}
       {!restored && <Button type="button" variant="ghost" size="icon-sm" aria-label="查看变化" title="查看撤销后的差异"
-        aria-expanded={showing} onClick={() => setShowing(value => !value)} className="text-muted-foreground">
-        <ChevronDown className={cn('size-4 transition-transform motion-reduce:transition-none', showing && 'rotate-180')} aria-hidden/>
+        aria-expanded={showing} onClick={() => setShowing(value => !value)} className="size-7 text-muted-foreground">
+        <ChevronDown className={cn('size-3.5 transition-transform motion-reduce:transition-none', showing && 'rotate-180')} aria-hidden/>
       </Button>}
     </div>
-    {conflict && <div className="pt-1 pl-7 text-xs">
-      {entry.can_force ? <label className="flex items-start gap-2 pb-1 text-state-waiting">
-        <input type="checkbox" className="mt-0.5 size-3.5 shrink-0 accent-signal" checked={checked} disabled={disabled}
-          onChange={event => onSelect(entry, event.target.checked)}/>
-        仍要覆盖当前内容，会丢掉运行后的改动
-      </label> : <p className="text-muted-foreground">这一项不能强行覆盖，请自行处理。</p>}
-    </div>}
-    {showing && <div className="pl-7"><ChangePreviewBlock workspaceId={workspaceId} runId={runId} path={entry.relative_path}/></div>}
+    {conflict ? (
+      <p className="border-t border-state-waiting/20 bg-state-waiting-soft/45 px-2.5 py-1.5 text-xs text-state-waiting">
+        {conflictText(entry)}{entry.can_force ? ' · 勾选左侧后将覆盖当前版本' : ' · 无法自动覆盖，请自行处理'}
+      </p>
+    ) : (
+      <p className="px-2.5 pb-1.5 pl-8 text-xs text-faint">
+        {restored ? '已经是运行前的状态' : actionText(entry)}
+        {entry.writes > 1 && <span className="ml-2">· 写入 {entry.writes} 次</span>}
+      </p>
+    )}
+    {showing && <div className="border-t border-border/50 bg-muted/20 p-2.5"><ChangePreviewBlock workspaceId={workspaceId} runId={runId} path={entry.relative_path}/></div>}
   </li>
 }
 
@@ -242,10 +249,10 @@ export function UndoRunPanel({workspaceId, runId, kind = 'run', onBack, onChange
   const title = undoing
     ? '撤回这次撤销'
     : manual
-      ? '撤销文件操作'
-      : changes?.session_title
-        ? `变更 · ${changes.session_title}`
-        : '本次修改详情'
+      ? '文件操作记录'
+      : entries.length > 0
+        ? `本次修改 · ${entries.length} 个文件`
+        : '本次修改'
 
   return (
     <section
@@ -262,30 +269,30 @@ export function UndoRunPanel({workspaceId, runId, kind = 'run', onBack, onChange
         <PreviewAction label="返回" icon={ChevronLeft} disabled={submitting} onClick={onBack} className="-ml-1 shrink-0"/>
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={title} dir="auto">{title}</h2>
       </header>
-      <p className="shrink-0 px-3 pb-2 text-xs leading-relaxed text-muted-foreground">
-        {undoing ? '恢复到撤销前的状态，覆盖前备份当前版本。'
-          : manual ? '恢复前备份当前版本，不影响对话和记忆。'
-          : '只恢复文件内容，保留对话和记忆。恢复或移除前会备份当前版本。'}
+      <p className="shrink-0 px-3 pb-2 text-xs leading-relaxed text-faint">
+        {undoing ? '恢复到撤销前的状态，覆盖前自动备份。'
+          : manual ? '恢复前自动备份，不影响对话和记忆。'
+          : '仅恢复文件内容，保留对话和记忆。'}
       </p>
 
-      <div className="min-h-0 flex-1 flex flex-col px-2">
+      <div className="min-h-0 flex-1 flex flex-col px-3">
         {load.phase === 'loading' && (
-          <div role="status" aria-label="正在读取修改记录" className="space-y-2 px-1">
-            <Skeleton className="h-12 w-full"/>
-            <Skeleton className="h-12 w-full"/>
+          <div role="status" aria-label="正在读取修改记录" className="space-y-2">
+            <Skeleton className="h-14 w-full"/>
+            <Skeleton className="h-14 w-full"/>
           </div>
         )}
-        {load.phase === 'error' && <p role="alert" className="px-1 text-sm text-state-failed">{load.message}</p>}
-        {blocked && <p role="status" className="mx-1 rounded-md bg-state-waiting-soft px-3 py-2 text-sm text-state-waiting">这次运行还在进行，结束后才能撤销。</p>}
+        {load.phase === 'error' && <p role="alert" className="text-sm text-state-failed">{load.message}</p>}
+        {blocked && <p role="status" className="rounded-md bg-state-waiting-soft px-3 py-2 text-sm text-state-waiting">这次运行还在进行，结束后才能撤销。</p>}
         {nothing && !results && (
-          <p role="status" className="px-1 py-4 text-sm text-muted-foreground">
+          <p role="status" className="py-4 text-sm text-muted-foreground">
             {undoing ? '这次撤销涉及的文件都已回到撤销之前的状态，没有可撤回的内容。' : '这次运行修改的文件都已是运行前的状态，没有可撤销的内容。'}
           </p>
         )}
 
         {changes && !blocked && !results && entries.length > 0 && (
           <ScrollArea className="min-h-0 flex-1">
-            <ul className="space-y-1 pb-2">
+            <ul className="space-y-2 pb-2">
               {entries.map(entry => (
                 <EntryRow
                   key={entry.relative_path}
@@ -310,7 +317,7 @@ export function UndoRunPanel({workspaceId, runId, kind = 'run', onBack, onChange
               ))}
             </ul>
             {summary && (
-              <p role="status" className="px-1 py-2 text-xs text-muted-foreground">
+              <p role="status" className="py-2 text-xs text-muted-foreground">
                 已处理 {summary.done} 项{summary.unchanged ? `，${summary.unchanged} 项无需改动` : ''}
                 {summary.conflicts ? `，${summary.conflicts} 项冲突未处理` : ''}{summary.failed ? `，${summary.failed} 项失败` : ''}。对话和记忆保持不变。
               </p>
@@ -319,22 +326,23 @@ export function UndoRunPanel({workspaceId, runId, kind = 'run', onBack, onChange
         )}
 
         {failure && (
-          <p role="alert" className="mx-1 mb-2 rounded-md bg-state-failed-soft px-3 py-2 text-xs text-state-failed">
+          <p role="alert" className="mb-2 rounded-md bg-state-failed-soft px-3 py-2 text-xs text-state-failed">
             {failure.lease ? <LeaseConflict lease={failure.lease}/> : failure.message}
           </p>
         )}
       </div>
 
-      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 px-3 py-2.5">
-        <Button variant={results ? 'default' : 'ghost'} size="sm" disabled={submitting} onClick={onBack}>
-          {results ? '完成' : '取消'}
-        </Button>
-        {changes && !blocked && !results && entries.length > 0 && !nothing && (
-          <Button size="sm" disabled={submitting || items.length === 0} onClick={() => void submit(items)}>
-            {submitting ? (undoing ? '正在撤回' : '正在撤销') : `${undoing ? '撤回' : '撤销'}选中的 ${items.length} 项`}
-          </Button>
-        )}
-      </footer>
+      {(results || (changes && !blocked && entries.length > 0 && !nothing)) && (
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 px-3 py-2.5">
+          {results ? (
+            <Button size="sm" disabled={submitting} onClick={onBack}>完成</Button>
+          ) : (
+            <Button size="sm" disabled={submitting || items.length === 0} onClick={() => void submit(items)}>
+              {submitting ? (undoing ? '正在撤回…' : '正在撤销…') : `${undoing ? '撤回' : '撤销'}选中 (${items.length})`}
+            </Button>
+          )}
+        </footer>
+      )}
     </section>
   )
 }

@@ -228,9 +228,14 @@ export function WorkingStyleSettings({workspace, onSummary}: {
   return <section aria-label="工作方式" className="background-block">
     <header className="background-block-header">
       <div>
-        <h2 className="text-base font-semibold">{instruction?.instruction_version != null
-          ? <>当前版本 <span className="tabular-nums">v{instruction.instruction_version}</span></>
-          : '工作方式'}</h2>
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h2 className="text-base font-semibold">工作方式</h2>
+          {instruction?.instruction_version != null && (
+            <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+              v{instruction.instruction_version}
+            </span>
+          )}
+        </div>
         <p className="mt-1 text-xs text-muted-foreground">修改从下一次运行生效，进行中的任务沿用原版本。</p>
       </div>
       <div className="background-block-actions">
@@ -258,8 +263,8 @@ export function WorkingStyleSettings({workspace, onSummary}: {
         void load()
       }}>重新读取</Button>
     </div>}
-    {instruction && <>
-      <div className="background-style-doc" data-editing={editing}>
+    {instruction && <div className="background-style-card" data-editing={editing}>
+      <div className="px-5 py-4">
         {editing ? <textarea ref={editor} value={body} readOnly={saving} autoFocus rows={1} maxLength={maxChars}
           aria-label="工作方式正文" placeholder="写下这个工作区的工作方式"
           onChange={event => setBody(event.target.value)}
@@ -273,16 +278,31 @@ export function WorkingStyleSettings({workspace, onSummary}: {
               void saveInstruction(body)
             }
           }}/>
-          : instruction.body.trim() ? <MarkdownContent content={instruction.body}/> : <p className="text-sm text-muted-foreground">
-            还没有设置工作方式，可点击右上角编辑图标写下 Agent 在本工作区应遵守的规则和偏好。
-          </p>}
+          : instruction.body.trim() ? <MarkdownContent content={instruction.body}/> : (
+            <div className="py-4 text-center">
+              <p className="text-sm text-muted-foreground">还没有设置工作方式，可写下 Agent 在本工作区应遵守的规则和偏好。</p>
+              {!readonly && <Button size="sm" variant="outline" className="mt-3" onClick={() => setEditing(true)}>
+                <Pencil className="size-3.5" aria-hidden/>设置工作方式
+              </Button>}
+            </div>
+          )}
       </div>
-      {editing ? <p className="background-style-meta tabular-nums">{saving ? '正在保存' : `${body.length}/${maxChars}`}</p>
-        : instruction.instruction_version != null && <div className="background-style-meta">
-        {instruction.updated_at != null && <span>{parseEventTime(instruction.updated_at)?.toLocaleDateString('zh-CN')}</span>}
-        {instruction.source && <span>{CHANGE_SOURCE[instruction.source]}</span>}
-      </div>}
-    </>}
+      {(editing || instruction.instruction_version != null) && (
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-5 py-2.5 text-xs text-faint">
+          {editing ? <>
+            <span>⌘↵ 保存 · Esc 取消</span>
+            <span className="tabular-nums">{saving ? '正在保存…' : `${body.length} / ${maxChars}`}</span>
+          </> : <>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {instruction.updated_at != null && <span>{parseEventTime(instruction.updated_at)?.toLocaleDateString('zh-CN')}</span>}
+              {instruction.updated_at != null && instruction.source && <span aria-hidden>·</span>}
+              {instruction.source && <span>{CHANGE_SOURCE[instruction.source]}</span>}
+            </div>
+            {instruction.body.trim() && <span className="tabular-nums">{instruction.body.length} 字</span>}
+          </>}
+        </footer>
+      )}
+    </div>}
 
     {proposals.length > 0 && <div className="space-y-2 pt-1">
       {proposals.map(proposal => {

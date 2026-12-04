@@ -112,8 +112,8 @@ async function main() {
   assert.ok(bar && actionsWrap, '顶栏与操作容器已挂载');
   assert.deepEqual(
     Array.from(bar.querySelectorAll('[role="tab"]')).map(tab => tab.getAttribute('aria-label')),
-    ['文件夹', '成果', '查看', '变更'],
-    '工作区右侧工作台保留统一且分工明确的 4 个页签',
+    ['文件夹', '成果', '查看'],
+    '工作区右侧工作台收口为统一清晰的 3 个页签',
   );
 
   // 宽裕空间（96px）：全部 3 个图标直接可见，没有 >> 溢出入口

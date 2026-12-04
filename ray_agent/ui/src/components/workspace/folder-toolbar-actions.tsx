@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef, useState} from 'react'
-import {ChevronsRight, Finder, FolderPlus, Plus, type UiIcon} from '@/components/ui/icons'
+import {ChevronsRight, Finder, FolderPlus, History, Plus, type UiIcon} from '@/components/ui/icons'
 import {IconAction} from '@/components/ui/icon-action'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
 import {cn} from '@/lib/utils'
@@ -36,14 +36,16 @@ type ToolbarAction = {
   onClick: () => void
 }
 
-/** 文件夹面板头部的操作：添加文件、新建文件夹（都放进所选目录，没有选择时是根目录）与在系统中显示。 */
-export function FolderToolbarActions({directory, adding, onAdd, onNewFolder, revealLabel, onReveal, collapsible = false}: {
+/** 文件夹面板头部的操作：添加文件、新建文件夹（都放进所选目录，没有选择时是根目录）、系统显示与条件性修改历史。 */
+export function FolderToolbarActions({directory, adding, onAdd, onNewFolder, revealLabel, onReveal, onShowHistory, historyCount, collapsible = false}: {
   directory: string
   adding?: boolean
   onAdd?: () => void
   onNewFolder?: () => void
   revealLabel: string
   onReveal?: () => void
+  onShowHistory?: () => void
+  historyCount?: number
   /** 嵌在右侧面板顶栏时按剩余宽度自适应收拢，溢出图标收进半透明「>>」菜单。 */
   collapsible?: boolean
 }) {
@@ -74,6 +76,15 @@ export function FolderToolbarActions({directory, adding, onAdd, onNewFolder, rev
       menuLabel: revealLabel,
       icon: Finder,
       onClick: onReveal,
+    })
+  }
+  if (onShowHistory) {
+    items.push({
+      id: 'history',
+      label: historyCount ? `修改记录（${historyCount}）` : '修改记录',
+      menuLabel: '修改记录',
+      icon: History,
+      onClick: onShowHistory,
     })
   }
 
